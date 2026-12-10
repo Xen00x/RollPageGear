@@ -1,0 +1,101 @@
+ROLLPAGEGAME (RPG) — LICENSES, CREDITS & LEGAL NOTICES
+Website: https://rollpagegear.com/
+
+===============================================================================
+1. APPLICATION SOURCE CODE (MIT LICENSE)
+===============================================================================
+Copyright (c) 2026 RollPageGame (https://rollpagegear.com/)
+Licensed under the MIT License. See /LICENSE for full text.
+
+RollPageGame (RPG) is an independent, 5E compatible open-source application.
+It is not affiliated with, endorsed by, or sponsored by Wizards of the Coast LLC.
+
+Original Artwork & PWA Icon:
+The RollPageGame ("RPG") emblem icon (icon-192.png, icon-512.png,
+apple-touch-icon.png) and custom ornamental border SVGs are original assets
+created for RollPageGame and distributed under the MIT License with this
+application.
+
+===============================================================================
+2. BUILT-IN RULES CONTENT — SRD 5.1 & SRD 5.2 (CC-BY-4.0)
+===============================================================================
+The built-in core rules data located in /compendium/*.json contains material
+licensed under the Creative Commons Attribution 4.0 International License
+(CC-BY-4.0):
+
+  System Reference Document 5.1 ("SRD 5.1"):
+  This work includes material taken from the System Reference Document 5.1
+  ("SRD 5.1") by Wizards of the Coast LLC and available at
+  https://dnd.wizards.com/resources/systems-reference-document. The SRD 5.1 is
+  licensed under the Creative Commons Attribution 4.0 International License
+  available at https://creativecommons.org/licenses/by/4.0/legalcode.
+
+  System Reference Document 5.2 ("SRD 5.2"):
+  This work includes material from the System Reference Document 5.2 ("SRD 5.2")
+  by Wizards of the Coast LLC, available at
+  https://www.dndbeyond.com/srd. The SRD 5.2 is licensed under the Creative
+  Commons Attribution 4.0 International License, available at
+  https://creativecommons.org/licenses/by/4.0/legalcode.
+
+Statement of Modifications (CC BY 4.0 Section 3(a)(1)(B)):
+- Converted SRD 5.1 and SRD 5.2 rules text into normalized, Zod-validated JSON
+  shards (spells.json, classes.json, species.json, backgrounds.json, feats.json,
+  items.json, rules.json) for local offline IndexedDB storage and MiniSearch
+  indexing.
+- Reformatted structured paragraphs, tables, and inline roll/reference tags
+  (e.g., dice formulas and cross-links) for interactive rendering.
+- Excluded non-SRD optional features, lore passages, and editorial sidebars so
+  that only SRD 5.1 and SRD 5.2 content is distributed in the built-in bundle.
+
+===============================================================================
+3. SELF-HOSTED FONTS (SIL OPEN FONT LICENSE 1.1)
+===============================================================================
+Bundled via Fontsource under the SIL Open Font License, Version 1.1:
+- Cinzel — Copyright 2011 The Cinzel Project Authors (Natanael Gama)
+  Package: @fontsource/cinzel
+- Cinzel Decorative — Copyright 2011 The Cinzel Project Authors (Natanael Gama)
+  Package: @fontsource/cinzel-decorative
+- Almendra — Copyright 2011 The Almendra Project Authors (Ana Sanfelippo)
+  Package: @fontsource/almendra
+
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+the Font Software, to use, study, copy, merge, embed, modify, redistribute, and
+sell modified and unmodified copies of the Font Software, subject to the
+following conditions:
+1) Neither the Font Software nor any of its individual components, in Original
+   or Modified Versions, may be sold by itself.
+2) Original or Modified Versions of the Font Software may be bundled,
+   redistributed and/or sold with any software, provided that each copy contains
+   the above copyright notice and this license.
+3) No Modified Version of the Font Software may use the Reserved Font Name(s)
+   unless explicit written permission is granted by the corresponding Copyright
+   Holder.
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font Software
+   shall not be used to promote, endorse or advertise any Modified Version,
+   except to acknowledge the contribution(s) of the Copyright Holder(s) and the
+   Author(s) or with their explicit written permission.
+5) The Font Software, modified or unmodified, in part or in whole, must be
+   distributed entirely under this license, and must not be distributed under
+   any other license.
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF COPYRIGHT, PATENT, TRADEMARK, OR
+OTHER RIGHT.
+
+===============================================================================
+4. THIRD-PARTY RUNTIME DEPENDENCIES (VERIFIED AGAINST PACKAGE-LOCK.JSON)
+===============================================================================
+- react (19.x) & react-dom (19.x) — MIT License (Meta Platforms, Inc.)
+- lucide-react (0.483.0) — ISC License (Lucide Contributors)
+  Portions derived from Feather Icons — MIT License (Cole Bemis)
+- dexie (4.x) & dexie-react-hooks (1.x) — Apache License 2.0 (David Fahlander)
+- minisearch (7.x) — MIT License (Luca Ongaro)
+- zustand (5.x) — MIT License (Paul Henschel / Poimandres)
+- zod (3.x) — MIT License (Colin McDonnell)
+- vaul (1.x) — MIT License (Emil Kowalski)
+- @radix-ui/react-slot (1.x) — MIT License (WorkOS / Radix UI)
+- class-variance-authority (0.7.x) — Apache License 2.0 (Joe Bell)
+- clsx (2.x) — MIT License (Luke Edwards)
+- tailwind-merge (2.x) — MIT License (Dany Castillo)
+- workbox-window / vite-plugin-pwa — MIT License (Google LLC / Anthony Fu)

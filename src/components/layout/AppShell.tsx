@@ -1,0 +1,305 @@
+import * as React from 'react';
+import {
+  AlertCircle,
+  Anvil,
+  Axe,
+  BookOpen,
+  Brain,
+  CheckCircle2,
+  ChevronDown,
+  Dices,
+  Crosshair,
+  Eye,
+  Flame,
+  Hand,
+  HardDriveDownload,
+  Loader2,
+  Leaf,
+  Music2,
+  Palette,
+  ShieldCheck,
+  Skull,
+  Sparkles,
+  Sun,
+  Swords,
+  UserRound,
+  UsersRound,
+  VenetianMask,
+  Zap,
+  type LucideIcon,
+} from 'lucide-react';
+import { BottomTabBar } from '@/components/layout/BottomTabBar';
+import { ThemeSettingsSheet } from '@/components/layout/ThemeSettingsSheet';
+import { Badge } from '@/components/ui/badge';
+import type { Edition } from '@/db/schemas';
+import { EntityPreviewSheet } from '@/features/compendium/EntityPreviewSheet';
+import { DiceToast } from '@/features/dice/DiceToast';
+import { DiceTraySheet } from '@/features/dice/DiceTraySheet';
+import { useRollStore } from '@/features/dice/rollStore';
+import { useAppStore } from '@/store/appStore';
+import { applyThemeToDom, saveThemeConfig } from '@/theme/themeConfig';
+
+const classIcons = new Map<string, LucideIcon>([
+  ['artificer', Anvil], ['barbarian', Axe], ['bard', Music2],
+  ['cleric', Sun], ['death knight', Skull], ['demon hunter', Eye],
+  ['druid', Leaf], ['evoker', Flame], ['fighter', Swords],
+  ['hunter', Crosshair], ['mage', Sparkles], ['monk', Hand],
+  ['mystic', Brain], ['paladin', ShieldCheck], ['priest', Sun],
+  ['ranger', Crosshair], ['rogue', VenetianMask], ['shaman', Zap],
+  ['sorcerer', Flame], ['warlock', Eye], ['warrior', Axe], ['wizard', BookOpen],
+]);
+
+export interface CharacterHeaderSummary {
+  name: string;
+  className?: string;
+  subtitle: string;
+  edition: Edition;
+  pendingCount: number;
+}
+
+export interface AppShellProps {
+  children: React.ReactNode;
+  characterSummary?: CharacterHeaderSummary | null;
+  onOpenCharacterSwitcher?: () => void;
+}
+
+export function AppShell({
+  children,
+  characterSummary,
+  onOpenCharacterSwitcher,
+}: AppShellProps): React.JSX.Element {
+  const ClassIcon = classIcons.get(characterSummary?.className?.trim().toLowerCase() ?? '') ?? UserRound;
+  const activeTab = useAppStore((s) => s.activeTab);
+  const setActiveTab = useAppStore((s) => s.setActiveTab);
+  const syncStatus = useAppStore((s) => s.syncStatus);
+  const syncProgress = useAppStore((s) => s.syncProgress);
+  const syncError = useAppStore((s) => s.syncError);
+  const manifest = useAppStore((s) => s.manifest);
+  const previewTarget = useAppStore((s) => s.previewTarget);
+  const closeEntityPreview = useAppStore((s) => s.closeEntityPreview);
+  const setBackupOpen = useAppStore((s) => s.setBackupOpen);
+  const themeConfig = useAppStore((s) => s.themeConfig);
+  const setThemeConfig = useAppStore((s) => s.setThemeConfig);
+  const isThemeSettingsOpen = useAppStore((s) => s.isThemeSettingsOpen);
+  const setThemeSettingsOpen = useAppStore((s) => s.setThemeSettingsOpen);
+
+  const totalCompendiumCount = React.useMemo(() => {
+    if (!manifest) return 0;
+    const c = manifest.counts;
+    return (
+      c.spell +
+      c.class +
+      c.subclass +
+      c.species +
+      c.background +
+      c.feat +
+      c.item +
+      c.rule
+    );
+  }, [manifest]);
+
+  // Desktop keyboard shortcuts: Alt+1..5 switches tabs, Alt+D toggles Dice Tray
+  React.useEffect(() => {
+    const TAB_BY_DIGIT: Record<string, typeof activeTab> = {
+      '1': 'overview',
+      '2': 'actions',
+      '3': 'spells',
+      '4': 'inventory',
+      '5': 'compendium',
+    };
+
+    const handleGlobalKeyDown = (event: KeyboardEvent): void => {
+      if (!event.altKey || event.ctrlKey || event.metaKey) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      const nextTab = TAB_BY_DIGIT[event.key];
+      if (nextTab) {
+        event.preventDefault();
+        setActiveTab(nextTab);
+        return;
+      }
+
+      if (event.key.toLowerCase() === 'd') {
+        event.preventDefault();
+        const rollStore = useRollStore.getState();
+        rollStore.setTrayOpen(!rollStore.isTrayOpen);
+      }
+    };
+
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+  }, [setActiveTab]);
+
+  return (
+    <div className="fantasy-backdrop relative flex h-full w-full flex-col overflow-hidden text-foreground">
+      <header className="order-1 shrink-0 border-b border-[var(--fantasy-border-outer)] bg-[var(--fantasy-surface)]/95 shadow-[0_4px_18px_rgba(0,0,0,0.6),inset_0_-1px_0_var(--fantasy-border-inner)] lg:shadow-none backdrop-blur-md pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-3 py-1.5 md:px-5 lg:px-6 lg:py-2">
+          {characterSummary ? (
+            <button
+              type="button"
+              onClick={onOpenCharacterSwitcher}
+              aria-label={`Switch character: ${characterSummary.name}`}
+              className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2.5 rounded-[3px] px-1.5 py-1 text-left transition-colors touch-manipulation hover:bg-white/5 active:translate-y-[1px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fantasy-accent)]"
+            >
+              <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-[2px] border border-[var(--fantasy-accent)]/70 bg-[var(--fantasy-accent-glow)] text-[var(--fantasy-gold)] shadow-[inset_0_1px_0_rgba(255,244,214,0.2),inset_0_-1px_0_rgba(0,0,0,0.6)]">
+                <ClassIcon aria-hidden="true" className="h-5 w-5" />
+                {characterSummary.pendingCount > 0 ? (
+                  <span
+                    aria-label={`Pending choices: ${characterSummary.pendingCount}`}
+                    className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-[1px] border border-[var(--fantasy-surface)] bg-[var(--fantasy-accent)] shadow-[0_0_6px_var(--fantasy-accent)]"
+                  />
+                ) : null}
+              </div>
+
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="font-display truncate text-sm font-bold tracking-wide text-[var(--fantasy-gold)]">
+                    {characterSummary.name}
+                  </span>
+                  <Badge
+                    variant={
+                      characterSummary.edition === '2024'
+                        ? 'edition2024'
+                        : 'edition2014'
+                    }
+                    className="shrink-0 px-1.5 py-0 text-[10px]"
+                  >
+                    {characterSummary.edition}
+                  </Badge>
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--fantasy-muted)]" />
+                </div>
+
+                <div className="flex items-center gap-1.5 text-[11px] leading-tight text-[var(--fantasy-muted)]">
+                  <span className="truncate">{characterSummary.subtitle}</span>
+                  {syncStatus === 'syncing' ? (
+                    <span className="inline-flex shrink-0 items-center gap-1 text-[var(--fantasy-gold)]">
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                      <span>
+                        {syncProgress ? `${syncProgress.percent}%` : 'Syncing...'}
+                      </span>
+                    </span>
+                  ) : syncStatus === 'error' ? (
+                    <span
+                      className="inline-flex shrink-0 items-center gap-0.5 text-red-400"
+                      title={syncError ?? 'Sync Error'}
+                    >
+                      <AlertCircle className="h-3 w-3" />
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+            </button>
+          ) : (
+            <button type="button" onClick={onOpenCharacterSwitcher} aria-label="Open Characters" className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2.5 rounded-[3px] px-1.5 py-1 text-left transition-colors touch-manipulation hover:bg-white/5 active:translate-y-[1px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fantasy-accent)]">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[2px] border border-[var(--fantasy-accent)]/70 bg-[var(--fantasy-accent-glow)] text-[var(--fantasy-gold)] shadow-[inset_0_1px_0_rgba(255,244,214,0.2),inset_0_-1px_0_rgba(0,0,0,0.6)]">
+                <UsersRound aria-hidden="true" className="h-5 w-5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h1 className="font-display truncate text-sm font-bold tracking-wide text-[var(--fantasy-gold)]">
+                  Characters <ChevronDown className="inline h-4 w-4" />
+                </h1>
+                <div className="flex items-center gap-1.5 text-[11px] leading-tight text-[var(--fantasy-muted)]">
+                  {syncStatus === 'syncing' ? (
+                    <span className="inline-flex items-center gap-1 text-[var(--fantasy-gold)]">
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                      <span>
+                        {syncProgress
+                          ? `${syncProgress.stage} (${syncProgress.percent}%)`
+                          : 'Syncing...'}
+                      </span>
+                    </span>
+                  ) : syncStatus === 'ready' ? (
+                    <span className="inline-flex items-center gap-1 text-emerald-400">
+                      <CheckCircle2 className="h-3 w-3" />
+                      <span>Offline Ready: {totalCompendiumCount}</span>
+                    </span>
+                  ) : syncStatus === 'error' ? (
+                    <span
+                      className="inline-flex items-center gap-1 text-red-400"
+                      title={syncError ?? 'Sync Error'}
+                    >
+                      <AlertCircle className="h-3 w-3" />
+                      <span className="truncate">Sync Error</span>
+                    </span>
+                  ) : (
+                    <span>Offline Ready</span>
+                  )}
+                </div>
+              </div>
+            </button>
+          )}
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setThemeSettingsOpen(true)}
+              aria-label="Theme & Atmosphere"
+              title="Theme & Atmosphere"
+              className="fantasy-btn-iron inline-flex min-h-[42px] min-w-[42px] shrink-0 items-center justify-center gap-1.5 rounded-[2px] px-2 text-[var(--fantasy-gold)] transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fantasy-accent)] md:px-3"
+            >
+              <Palette className="h-[18px] w-[18px] shrink-0" />
+              <span className="hidden text-xs font-bold md:inline">Theme</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setBackupOpen(true)}
+              aria-label="Open Backup & Export"
+              title="Backup & Export"
+              className="fantasy-btn-iron inline-flex min-h-[42px] min-w-[42px] shrink-0 items-center justify-center gap-1.5 rounded-[2px] px-2 text-foreground transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fantasy-accent)] md:px-3"
+            >
+              <HardDriveDownload className="h-[18px] w-[18px] shrink-0" />
+              <span className="hidden text-xs font-bold md:inline">Backup</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => useRollStore.getState().setTrayOpen(true)}
+              aria-label="Open Dice Tray"
+              title="Dice Tray (Alt+D)"
+              className="fantasy-btn-primary inline-flex min-h-[42px] min-w-[42px] shrink-0 items-center justify-center gap-1.5 rounded-[2px] px-2 transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fantasy-accent)] md:px-3"
+            >
+              <Dices className="h-[18px] w-[18px] shrink-0" />
+              <span className="hidden text-xs font-bold md:inline">Dice</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main
+        role="tabpanel"
+        id={`app-tabpanel-${activeTab}`}
+        aria-labelledby={`app-tab-${activeTab}`}
+        className="order-2 lg:order-3 flex-1 overflow-y-auto overscroll-contain pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
+      >
+        <div className="mx-auto w-full max-w-6xl px-3 pt-3 pb-[calc(5.75rem+env(safe-area-inset-bottom))] md:px-5 md:pt-4 lg:px-6 lg:py-5">
+          {children}
+        </div>
+      </main>
+
+      <DiceToast />
+      <BottomTabBar activeTab={activeTab} onSelectTab={setActiveTab} />
+      <DiceTraySheet />
+      <EntityPreviewSheet target={previewTarget} onClose={closeEntityPreview} />
+      <ThemeSettingsSheet
+        open={isThemeSettingsOpen}
+        onOpenChange={setThemeSettingsOpen}
+        config={themeConfig}
+        onChange={(next) => {
+          setThemeConfig(next);
+          applyThemeToDom(next);
+          void saveThemeConfig(next);
+        }}
+      />
+    </div>
+  );
+}

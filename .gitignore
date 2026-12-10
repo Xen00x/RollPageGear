@@ -1,0 +1,26 @@
+# Dependencies & Build Output
+node_modules/
+dist/
+coverage/
+.vite/
+
+# Local private data, personal exports & local-only helper scripts
+data/
+local-exports/
+antigravity_master_spec_workflow.md
+scripts/fetch-5etools.ts
+scripts/export-local-assets.ts
+docs/IMPLEMENTATION_PLAN.md
+docs/REVIEW_LOG.md
+
+# Environment & Logs
+.env
+.env.*
+*.log
+npm-debug.log*
+
+# Editor & OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,729 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  /* =========================================================================
+     Default Theme Tokens: Obsidian Grimoire + Silver
+     ========================================================================= */
+  :root,
+  .dark,
+  [data-skin='grimoire'] {
+    --background: 20 10% 7%;
+    --foreground: 38 45% 90%;
+    --card: 12 11% 11%;
+    --card-foreground: 38 45% 90%;
+    --popover: 15 11% 10%;
+    --popover-foreground: 38 45% 90%;
+    --primary: 213 27% 84%;
+    --primary-foreground: 215 25% 12%;
+    --secondary: 20 11% 16%;
+    --secondary-foreground: 38 35% 88%;
+    --muted: 20 10% 15%;
+    --muted-foreground: 33 16% 62%;
+    --accent: 18 14% 19%;
+    --accent-foreground: 38 45% 92%;
+    --destructive: 2 72% 45%;
+    --destructive-foreground: 40 80% 95%;
+    --border: 215 16% 34%;
+    --input: 20 14% 24%;
+    --ring: 213 27% 84%;
+    --radius: 0.1875rem;
+
+    --dnd-bg: #131112;
+    --dnd-card: #1b1717;
+    --dnd-gold: #e2e8f0;
+    --dnd-crimson: #b92b27;
+    --dnd-emerald: #22a54f;
+    --dnd-foreground: #f3ead8;
+
+    --fantasy-accent: #cbd5e1;
+    --fantasy-accent-strong: #475569;
+    --fantasy-accent-glow: rgba(203, 213, 225, 0.22);
+    --fantasy-gold: #e2e8f0;
+    --fantasy-btn-from: #353b45;
+    --fantasy-btn-mid: #353b45;
+    --fantasy-btn-to: #353b45;
+    --fantasy-btn-text: #f1f5f9;
+    --fantasy-btn-shadow: 0 1px 2px #000000;
+    --fantasy-card-top: #211c1c;
+    --fantasy-card-bottom: #151212;
+    --fantasy-surface: #1b1717;
+    --fantasy-muted: #a69887;
+    --fantasy-border-outer: #535d6a;
+    --fantasy-border-inner: rgba(221, 229, 240, 0.24);
+    --fantasy-rivet: #7d6d5f;
+  }
+
+  /* =========================================================================
+     Skin: Iron Tavern Gate (Aged Oak + Hammered Wrought Iron)
+     ========================================================================= */
+  [data-skin='tavern'] {
+    --background: 28 41% 7%;
+    --foreground: 39 56% 90%;
+    --card: 28 36% 12%;
+    --card-foreground: 39 56% 90%;
+    --popover: 28 38% 11%;
+    --popover-foreground: 39 56% 90%;
+    --secondary: 28 20% 18%;
+    --secondary-foreground: 39 45% 89%;
+    --muted: 28 24% 16%;
+    --muted-foreground: 33 22% 63%;
+    --accent: 28 24% 21%;
+    --accent-foreground: 39 56% 92%;
+    --border: 30 10% 27%;
+    --input: 30 15% 26%;
+
+    --dnd-bg: #1a120b;
+    --dnd-card: #241911;
+    --dnd-foreground: #f4ead5;
+
+    --fantasy-gold: #f0c975;
+    --fantasy-card-top: #2c2016;
+    --fantasy-card-bottom: #1b130c;
+    --fantasy-surface: #241911;
+    --fantasy-muted: #b49f86;
+    --fantasy-border-outer: #4a433c;
+    --fantasy-border-inner: rgba(154, 141, 126, 0.36);
+    --fantasy-rivet: #9b8e7e;
+  }
+
+  /* =========================================================================
+     5 Accent Palettes (Orthogonal across both skins)
+     ========================================================================= */
+  [data-accent='crimson'] {
+    --primary: 2 65% 44%;
+    --primary-foreground: 42 100% 94%;
+    --ring: 2 65% 44%;
+    --fantasy-accent: #b92b27;
+    --fantasy-accent-strong: #841b18;
+    --fantasy-accent-glow: rgba(185, 43, 39, 0.28);
+    --fantasy-gold: #e8c782;
+    --fantasy-btn-from: #b9302b;
+    --fantasy-btn-mid: #8b1e1a;
+    --fantasy-btn-to: #5c100d;
+    --fantasy-btn-text: #f3cf68;
+    --fantasy-btn-shadow: 0 1px 2px #000000;
+  }
+
+  [data-skin='grimoire'][data-accent='crimson'] {
+    --border: 4 38% 31%;
+    --fantasy-border-outer: #6c2824;
+    --fantasy-border-inner: rgba(232, 199, 130, 0.22);
+  }
+
+  [data-accent='emerald'] {
+    --primary: 141 66% 39%;
+    --primary-foreground: 138 60% 96%;
+    --ring: 141 66% 39%;
+    --fantasy-accent: #22a54f;
+    --fantasy-accent-strong: #156d33;
+    --fantasy-accent-glow: rgba(34, 165, 79, 0.26);
+    --fantasy-gold: #ebd089;
+    --fantasy-btn-from: #279d4e;
+    --fantasy-btn-mid: #197437;
+    --fantasy-btn-to: #0f4c23;
+    --fantasy-btn-text: #f3cf68;
+    --fantasy-btn-shadow: 0 1px 2px #000000;
+  }
+
+  [data-skin='grimoire'][data-accent='emerald'] {
+    --border: 144 36% 26%;
+    --fantasy-border-outer: #26593a;
+    --fantasy-border-inner: rgba(235, 208, 137, 0.2);
+  }
+
+  [data-accent='violet'] {
+    --primary: 258 90% 66%;
+    --primary-foreground: 264 100% 97%;
+    --ring: 258 90% 66%;
+    --fantasy-accent: #8b5cf6;
+    --fantasy-accent-strong: #5b2fc9;
+    --fantasy-accent-glow: rgba(139, 92, 246, 0.28);
+    --fantasy-gold: #ecd49a;
+    --fantasy-btn-from: #7e53db;
+    --fantasy-btn-mid: #5d33b8;
+    --fantasy-btn-to: #3e1d85;
+    --fantasy-btn-text: #f3cf68;
+    --fantasy-btn-shadow: 0 1px 2px #000000;
+  }
+
+  [data-skin='grimoire'][data-accent='violet'] {
+    --border: 258 34% 34%;
+    --fantasy-border-outer: #4c3775;
+    --fantasy-border-inner: rgba(236, 212, 154, 0.2);
+  }
+
+  [data-accent='silver'] {
+    --primary: 213 27% 84%;
+    --primary-foreground: 215 25% 12%;
+    --ring: 213 27% 84%;
+    --fantasy-accent: #cbd5e1;
+    --fantasy-accent-strong: #475569;
+    --fantasy-accent-glow: rgba(203, 213, 225, 0.22);
+    --fantasy-gold: #e2e8f0;
+    --fantasy-btn-from: #353b45;
+    --fantasy-btn-mid: #353b45;
+    --fantasy-btn-to: #353b45;
+    --fantasy-btn-text: #f1f5f9;
+    --fantasy-btn-shadow: 0 1px 2px #000000;
+  }
+
+  [data-skin='grimoire'][data-accent='silver'] {
+    --border: 215 16% 34%;
+    --fantasy-border-outer: #535d6a;
+    --fantasy-border-inner: rgba(221, 229, 240, 0.24);
+  }
+
+  [data-accent='sapphire'] {
+    --primary: 217 91% 60%;
+    --primary-foreground: 216 100% 97%;
+    --ring: 217 91% 60%;
+    --fantasy-accent: #3b82f6;
+    --fantasy-accent-strong: #1d4ed8;
+    --fantasy-accent-glow: rgba(59, 130, 246, 0.28);
+    --fantasy-gold: #d5e2f7;
+    --fantasy-btn-from: #3c7be0;
+    --fantasy-btn-mid: #2456b3;
+    --fantasy-btn-to: #15367d;
+    --fantasy-btn-text: #f3cf68;
+    --fantasy-btn-shadow: 0 1px 2px #000000;
+  }
+
+  [data-skin='grimoire'][data-accent='sapphire'] {
+    --border: 218 42% 32%;
+    --fantasy-border-outer: #2f4b7a;
+    --fantasy-border-inner: rgba(213, 226, 247, 0.22);
+  }
+
+  /* Keep wrought-iron frames intact on Tavern regardless of accent */
+  [data-skin='tavern'][data-accent='crimson'],
+  [data-skin='tavern'][data-accent='emerald'],
+  [data-skin='tavern'][data-accent='violet'],
+  [data-skin='tavern'][data-accent='silver'],
+  [data-skin='tavern'][data-accent='sapphire'] {
+    --border: 30 10% 27%;
+    --fantasy-border-outer: #4a433c;
+    --fantasy-border-inner: rgba(154, 141, 126, 0.36);
+  }
+
+  * {
+    @apply border-border;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    height: 100dvh;
+    margin: 0;
+    padding: 0;
+    overscroll-behavior: none;
+    background-color: var(--dnd-bg);
+    color: var(--dnd-foreground);
+  }
+
+  /* Fix iOS Home Screen Standalone PWA bottom dead-zone bug:
+     100dvh/100% can stop ~59px short of the physical bottom edge under black-translucent;
+     100vh in standalone mode spans the full physical screen edge-to-edge. */
+  @media (display-mode: standalone), (display-mode: fullscreen) {
+    html,
+    body,
+    #root {
+      height: 100vh !important;
+      min-height: 100vh !important;
+    }
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-family:
+      -apple-system,
+      BlinkMacSystemFont,
+      'SF Pro Text',
+      'Segoe UI',
+      Roboto,
+      Helvetica,
+      Arial,
+      sans-serif;
+  }
+
+  /* Prevent iOS Safari automatic zoom when focusing form fields */
+  input,
+  select,
+  textarea {
+    font-size: max(16px, 1rem);
+  }
+}
+
+@layer components {
+  .font-display {
+    font-family: 'Cinzel Decorative', 'Almendra', 'Cinzel', Georgia, serif;
+    letter-spacing: 0.04em;
+  }
+
+  .font-fantasy {
+    font-family: 'Cinzel', 'Almendra', Georgia, serif;
+    letter-spacing: 0.04em;
+  }
+
+  /* Grimoire obsidian vignette backdrop */
+  .fantasy-backdrop {
+    background-color: #131112;
+    background-image:
+      radial-gradient(ellipse 85% 45% at 50% 0%, var(--fantasy-accent-glow) 0%, transparent 70%),
+      radial-gradient(ellipse 100% 90% at 50% 100%, rgba(0, 0, 0, 0.65) 0%, transparent 70%);
+  }
+
+  /* Tavern aged-oak wood-plank backdrop */
+  [data-skin='tavern'] .fantasy-backdrop {
+    background-color: #1a120b;
+    background-image:
+      radial-gradient(ellipse 90% 50% at 50% 0%, rgba(240, 178, 90, 0.1) 0%, transparent 65%),
+      radial-gradient(ellipse 85% 55% at 50% 100%, rgba(0, 0, 0, 0.72) 0%, transparent 70%),
+      repeating-linear-gradient(
+        180deg,
+        rgba(255, 214, 165, 0.025) 0px,
+        rgba(255, 214, 165, 0.025) 2px,
+        transparent 2px,
+        transparent 44px,
+        rgba(0, 0, 0, 0.36) 44px,
+        rgba(0, 0, 0, 0.36) 46px
+      ),
+      repeating-linear-gradient(
+        90deg,
+        rgba(0, 0, 0, 0.18) 0px,
+        transparent 1px,
+        transparent 160px
+      );
+  }
+
+  /* =========================================================================
+     Switchable Ornamental Fantasy Borders (flat matte surface, zero overlap)
+     ========================================================================= */
+  :root,
+  [data-border='gothic'] {
+    --border-corner-tl: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='none' stroke='black' stroke-width='2' stroke-linecap='square' d='M1.5 29 V1.5 H29'/%3E%3Cpath fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' d='M1.5 10.5 C4.5 9.5 7 7 8.5 4.8 C10.5 2.5 14 2.5 17 4.2 C19.5 5.6 22 4.8 24 3'/%3E%3Cpath fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' d='M10.5 1.5 C9.5 4.5 7 7 4.8 8.5 C2.5 10.5 2.5 14 4.2 17 C5.6 19.5 4.8 22 3 24'/%3E%3Cpath fill='black' d='M3.2 3.2 L7 3.2 L5.2 5.2 L3.2 7 Z'/%3E%3Ccircle cx='27.2' cy='2.8' r='1.3' fill='black'/%3E%3Ccircle cx='2.8' cy='27.2' r='1.3' fill='black'/%3E%3C/svg%3E");
+    --border-corner-bl: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cg transform='translate(0 32) scale(1 -1)'%3E%3Cpath fill='none' stroke='black' stroke-width='2' stroke-linecap='square' d='M1.5 29 V1.5 H29'/%3E%3Cpath fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' d='M1.5 10.5 C4.5 9.5 7 7 8.5 4.8 C10.5 2.5 14 2.5 17 4.2 C19.5 5.6 22 4.8 24 3'/%3E%3Cpath fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' d='M10.5 1.5 C9.5 4.5 7 7 4.8 8.5 C2.5 10.5 2.5 14 4.2 17 C5.6 19.5 4.8 22 3 24'/%3E%3Cpath fill='black' d='M3.2 3.2 L7 3.2 L5.2 5.2 L3.2 7 Z'/%3E%3Ccircle cx='27.2' cy='2.8' r='1.3' fill='black'/%3E%3Ccircle cx='2.8' cy='27.2' r='1.3' fill='black'/%3E%3C/g%3E%3C/svg%3E");
+  }
+
+  [data-border='arcane'] {
+    --border-corner-tl: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='none' stroke='black' stroke-width='1.9' d='M1.5 29 V1.5 H29'/%3E%3Cpath fill='none' stroke='black' stroke-width='1.2' d='M5 21 V5 H21'/%3E%3Cpath fill='none' stroke='black' stroke-width='1.4' d='M1.5 10.5 A9 9 0 0 0 10.5 1.5'/%3E%3Cpath fill='black' d='M4.8 2.2 L5.7 3.9 L7.4 4.8 L5.7 5.7 L4.8 7.4 L3.9 5.7 L2.2 4.8 L3.9 3.9 Z'/%3E%3Cpath fill='none' stroke='black' stroke-width='1.3' d='M15 1.5 V5 M20.5 1.5 V4 M1.5 15 H5 M1.5 20.5 H4'/%3E%3Cpath fill='black' d='M25.5 2.8 L27.5 1 L29.5 2.8 L27.5 4.6 Z M2.8 25.5 L4.6 27.5 L2.8 29.5 L1 27.5 Z'/%3E%3C/svg%3E");
+    --border-corner-bl: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cg transform='translate(0 32) scale(1 -1)'%3E%3Cpath fill='none' stroke='black' stroke-width='1.9' d='M1.5 29 V1.5 H29'/%3E%3Cpath fill='none' stroke='black' stroke-width='1.2' d='M5 21 V5 H21'/%3E%3Cpath fill='none' stroke='black' stroke-width='1.4' d='M1.5 10.5 A9 9 0 0 0 10.5 1.5'/%3E%3Cpath fill='black' d='M4.8 2.2 L5.7 3.9 L7.4 4.8 L5.7 5.7 L4.8 7.4 L3.9 5.7 L2.2 4.8 L3.9 3.9 Z'/%3E%3Cpath fill='none' stroke='black' stroke-width='1.3' d='M15 1.5 V5 M20.5 1.5 V4 M1.5 15 H5 M1.5 20.5 H4'/%3E%3Cpath fill='black' d='M25.5 2.8 L27.5 1 L29.5 2.8 L27.5 4.6 Z M2.8 25.5 L4.6 27.5 L2.8 29.5 L1 27.5 Z'/%3E%3C/g%3E%3C/svg%3E");
+  }
+
+  [data-border='necro'] {
+    --border-corner-tl: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='none' stroke='black' stroke-width='2' stroke-linejoin='miter' d='M1.5 29 V5.5 L5.5 1.5 H29'/%3E%3Cpath fill='black' d='M0.8 0.8 L5.2 1.8 L1.8 5.2 Z'/%3E%3Cpath fill='none' stroke='black' stroke-width='1.4' d='M3 10.5 L6.5 6.5 L10.5 3'/%3E%3Cpath fill='black' d='M9.5 1.5 L14 6.2 L12.4 1.5 Z M17.5 1.5 L21.4 5.2 L20 1.5 Z M24.8 1.5 L29.5 1.5 L26.5 4.2 Z'/%3E%3Cpath fill='black' d='M1.5 9.5 L6.2 14 L1.5 12.4 Z M1.5 17.5 L5.2 21.4 L1.5 20 Z M1.5 24.8 L1.5 29.5 L4.2 26.5 Z'/%3E%3C/svg%3E");
+    --border-corner-bl: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cg transform='translate(0 32) scale(1 -1)'%3E%3Cpath fill='none' stroke='black' stroke-width='2' stroke-linejoin='miter' d='M1.5 29 V5.5 L5.5 1.5 H29'/%3E%3Cpath fill='black' d='M0.8 0.8 L5.2 1.8 L1.8 5.2 Z'/%3E%3Cpath fill='none' stroke='black' stroke-width='1.4' d='M3 10.5 L6.5 6.5 L10.5 3'/%3E%3Cpath fill='black' d='M9.5 1.5 L14 6.2 L12.4 1.5 Z M17.5 1.5 L21.4 5.2 L20 1.5 Z M24.8 1.5 L29.5 1.5 L26.5 4.2 Z'/%3E%3Cpath fill='black' d='M1.5 9.5 L6.2 14 L1.5 12.4 Z M1.5 17.5 L5.2 21.4 L1.5 20 Z M1.5 24.8 L1.5 29.5 L4.2 26.5 Z'/%3E%3C/g%3E%3C/svg%3E");
+  }
+
+  [data-border='druid'] {
+    --border-corner-tl: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' d='M1.8 28.5 V6.2 Q1.8 1.8 6.2 1.8 H28.5'/%3E%3Cpath fill='black' d='M9 2.4 C11.8 1.2 16 2.6 18 5.8 C14.2 6.5 10.6 5.2 9 2.4 Z'/%3E%3Cpath fill='black' d='M19.8 2.2 C22.4 1.2 26 2.1 28 4.8 C24.8 5.6 21.4 4.5 19.8 2.2 Z'/%3E%3Cpath fill='black' d='M2.4 9 C1.2 11.8 2.6 16 5.8 18 C6.5 14.2 5.2 10.6 2.4 9 Z'/%3E%3Cpath fill='black' d='M2.2 19.8 C1.2 22.4 2.1 26 4.8 28 C5.6 24.8 4.5 21.4 2.2 19.8 Z'/%3E%3Cpath fill='none' stroke='black' stroke-width='1.35' stroke-linecap='round' d='M3.4 7.6 C5.8 7.6 7.6 5.8 7.6 3.4'/%3E%3Ccircle cx='5.2' cy='5.2' r='1.5' fill='black'/%3E%3C/svg%3E");
+    --border-corner-bl: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cg transform='translate(0 32) scale(1 -1)'%3E%3Cpath fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' d='M1.8 28.5 V6.2 Q1.8 1.8 6.2 1.8 H28.5'/%3E%3Cpath fill='black' d='M9 2.4 C11.8 1.2 16 2.6 18 5.8 C14.2 6.5 10.6 5.2 9 2.4 Z'/%3E%3Cpath fill='black' d='M19.8 2.2 C22.4 1.2 26 2.1 28 4.8 C24.8 5.6 21.4 4.5 19.8 2.2 Z'/%3E%3Cpath fill='black' d='M2.4 9 C1.2 11.8 2.6 16 5.8 18 C6.5 14.2 5.2 10.6 2.4 9 Z'/%3E%3Cpath fill='black' d='M2.2 19.8 C1.2 22.4 2.1 26 4.8 28 C5.6 24.8 4.5 21.4 2.2 19.8 Z'/%3E%3Cpath fill='none' stroke='black' stroke-width='1.35' stroke-linecap='round' d='M3.4 7.6 C5.8 7.6 7.6 5.8 7.6 3.4'/%3E%3Ccircle cx='5.2' cy='5.2' r='1.5' fill='black'/%3E%3C/g%3E%3C/svg%3E");
+  }
+
+  [data-border='frost'] {
+    --border-corner-tl: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='none' stroke='black' stroke-width='1.9' d='M1.5 29 V1.5 H29'/%3E%3Cpath fill='none' stroke='black' stroke-width='1.5' d='M1.5 9.5 L9.5 1.5'/%3E%3Cpath fill='black' d='M2.4 2.4 L8.4 4.4 L6 6 L4.4 8.4 Z'/%3E%3Cpath fill='none' stroke='black' stroke-width='1.45' stroke-linecap='square' d='M12.5 1.5 L15.5 5.4 L18.5 1.5 M21.2 1.5 L23.5 4.6 L25.8 1.5'/%3E%3Cpath fill='none' stroke='black' stroke-width='1.45' stroke-linecap='square' d='M1.5 12.5 L5.4 15.5 L1.5 18.5 M1.5 21.2 L4.6 23.5 L1.5 25.8'/%3E%3Cpath fill='black' d='M27 1.5 L30.5 1.5 L28 4 Z M1.5 27 L1.5 30.5 L4 28 Z'/%3E%3C/svg%3E");
+    --border-corner-bl: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cg transform='translate(0 32) scale(1 -1)'%3E%3Cpath fill='none' stroke='black' stroke-width='1.9' d='M1.5 29 V1.5 H29'/%3E%3Cpath fill='none' stroke='black' stroke-width='1.5' d='M1.5 9.5 L9.5 1.5'/%3E%3Cpath fill='black' d='M2.4 2.4 L8.4 4.4 L6 6 L4.4 8.4 Z'/%3E%3Cpath fill='none' stroke='black' stroke-width='1.45' stroke-linecap='square' d='M12.5 1.5 L15.5 5.4 L18.5 1.5 M21.2 1.5 L23.5 4.6 L25.8 1.5'/%3E%3Cpath fill='none' stroke='black' stroke-width='1.45' stroke-linecap='square' d='M1.5 12.5 L5.4 15.5 L1.5 18.5 M1.5 21.2 L4.6 23.5 L1.5 25.8'/%3E%3Cpath fill='black' d='M27 1.5 L30.5 1.5 L28 4 Z M1.5 27 L1.5 30.5 L4 28 Z'/%3E%3C/g%3E%3C/svg%3E");
+  }
+
+  [data-border='minimal'] {
+    --border-corner-tl: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='none' stroke='black' stroke-width='2.2' stroke-linecap='square' d='M1.5 15 V1.5 H15'/%3E%3Cpath fill='none' stroke='black' stroke-width='1.4' d='M5 8.5 V5 H8.5'/%3E%3C/svg%3E");
+    --border-corner-bl: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cg transform='translate(0 32) scale(1 -1)'%3E%3Cpath fill='none' stroke='black' stroke-width='2.2' stroke-linecap='square' d='M1.5 15 V1.5 H15'/%3E%3Cpath fill='none' stroke='black' stroke-width='1.4' d='M5 8.5 V5 H8.5'/%3E%3C/g%3E%3C/svg%3E");
+  }
+
+  /* Flat matte fantasy card with refined 1px forged frame & 4-corner perimeter clasps */
+  .fantasy-card {
+    position: relative;
+    border-radius: 3px !important;
+    background-color: var(--fantasy-card-bottom);
+    border: 1px solid var(--fantasy-border-outer);
+    box-shadow:
+      inset 0 0 0 0.5px var(--fantasy-border-inner),
+      0 4px 12px rgba(0, 0, 0, 0.5);
+  }
+
+  [data-border='arcane'] .fantasy-card {
+    box-shadow:
+      inset 0 0 0 0.5px var(--fantasy-border-inner),
+      inset 0 0 0 3px rgba(255, 255, 255, 0.03),
+      0 4px 12px rgba(0, 0, 0, 0.5);
+  }
+
+  [data-border='frost'] .fantasy-card {
+    box-shadow:
+      inset 0 0 0 0.5px rgba(186, 230, 253, 0.14),
+      0 4px 12px rgba(0, 0, 0, 0.52);
+  }
+
+  [data-border='necro'] .fantasy-card {
+    box-shadow:
+      inset 0 0 0 1px rgba(0, 0, 0, 0.65),
+      inset 0 0 0 1.5px var(--fantasy-border-inner),
+      0 4px 12px rgba(0, 0, 0, 0.58);
+  }
+
+  .fantasy-card::before,
+  .fantasy-card::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 18px;
+    pointer-events: none;
+    z-index: 1;
+    background-color: var(--fantasy-accent);
+    opacity: 0.72;
+    -webkit-mask-image: var(--border-corner-tl), var(--border-corner-bl);
+    mask-image: var(--border-corner-tl), var(--border-corner-bl);
+    -webkit-mask-position: top left, bottom left;
+    mask-position: top left, bottom left;
+    -webkit-mask-size: 18px 18px, 18px 18px;
+    mask-size: 18px 18px, 18px 18px;
+    -webkit-mask-repeat: no-repeat, no-repeat;
+    mask-repeat: no-repeat, no-repeat;
+    -webkit-mask-composite: source-over;
+    mask-composite: add;
+  }
+
+  .fantasy-card::before {
+    left: 0;
+  }
+
+  .fantasy-card::after {
+    right: 0;
+    transform: scaleX(-1);
+  }
+
+  /* Compact buttons & tight rows: outer-edge micro-brackets only so icons/text never collide */
+  button.fantasy-card::before,
+  button.fantasy-card::after,
+  .fantasy-card-compact::before,
+  .fantasy-card-compact::after {
+    width: 9px;
+    opacity: 0.72;
+    -webkit-mask-image:
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='black' stroke-width='2.4' stroke-linecap='square' d='M1 10 V1 H10'/%3E%3C/svg%3E"),
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='black' stroke-width='2.4' stroke-linecap='square' d='M1 6 V15 H10'/%3E%3C/svg%3E");
+    mask-image:
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='black' stroke-width='2.4' stroke-linecap='square' d='M1 10 V1 H10'/%3E%3C/svg%3E"),
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='black' stroke-width='2.4' stroke-linecap='square' d='M1 6 V15 H10'/%3E%3C/svg%3E");
+    -webkit-mask-size: 9px 9px, 9px 9px;
+    mask-size: 9px 9px, 9px 9px;
+  }
+
+  /* Tavern hammered wrought-iron card with antique brass/iron filigree & rivets (flat matte plate) */
+  [data-skin='tavern'] .fantasy-card {
+    border-width: 1px;
+    border-color: var(--fantasy-border-outer);
+    background-color: var(--fantasy-card-bottom);
+    background-image:
+      radial-gradient(circle 2px at 9px 9px, var(--fantasy-rivet) 55%, rgba(0, 0, 0, 0.75) 100%),
+      radial-gradient(circle 2px at calc(100% - 9px) 9px, var(--fantasy-rivet) 55%, rgba(0, 0, 0, 0.75) 100%),
+      radial-gradient(circle 2px at 9px calc(100% - 9px), var(--fantasy-rivet) 55%, rgba(0, 0, 0, 0.75) 100%),
+      radial-gradient(circle 2px at calc(100% - 9px) calc(100% - 9px), var(--fantasy-rivet) 55%, rgba(0, 0, 0, 0.75) 100%);
+    box-shadow:
+      inset 0 0 0 0.5px var(--fantasy-border-inner),
+      0 5px 14px rgba(0, 0, 0, 0.6);
+  }
+
+  [data-skin='tavern'] button.fantasy-card,
+  [data-skin='tavern'] .fantasy-card-compact {
+    background-image: none;
+  }
+
+  [data-skin='tavern'] .fantasy-card::before,
+  [data-skin='tavern'] .fantasy-card::after {
+    background-color: #b79557;
+    opacity: 0.82;
+  }
+
+  /* Octagonal notched ability cartouche */
+  .fantasy-notched {
+    clip-path: polygon(
+      10px 0,
+      calc(100% - 10px) 0,
+      100% 10px,
+      100% calc(100% - 10px),
+      calc(100% - 10px) 100%,
+      10px 100%,
+      0 calc(100% - 10px),
+      0 10px
+    );
+    background-color: #171413;
+    box-shadow:
+      inset 0 0 0 1.5px var(--fantasy-border-outer),
+      inset 0 0 0 2.5px var(--fantasy-border-inner);
+  }
+
+  /* =========================================================================
+     Hard Flat Chiseled Forged-Iron Buttons (zero convex/puffy gradients)
+     ========================================================================= */
+  .fantasy-btn-primary,
+  .fantasy-btn-danger,
+  .fantasy-btn-iron,
+  .fantasy-btn-emerald,
+  .fantasy-btn-arcane {
+    border-radius: 2px !important;
+    font-family: 'Cinzel', 'Almendra', Georgia, serif;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    border: 2px solid #2b241f;
+    box-shadow:
+      0 0 0 1px #090807,
+      inset 0 1px 0 rgba(255, 244, 214, 0.2),
+      inset 0 -1px 0 rgba(0, 0, 0, 0.8),
+      0 2px 5px rgba(0, 0, 0, 0.55);
+  }
+
+  .fantasy-btn-primary {
+    background-color: var(--fantasy-btn-mid);
+    background-image:
+      radial-gradient(circle 2px at left 6px center, #d8be85 0%, #6b5836 65%, #14100b 100%),
+      radial-gradient(circle 2px at right 6px center, #d8be85 0%, #6b5836 65%, #14100b 100%);
+    background-repeat: no-repeat;
+    color: var(--fantasy-btn-text);
+    text-shadow: var(--fantasy-btn-shadow);
+  }
+
+  .fantasy-btn-primary:hover:not(:disabled) {
+    filter: brightness(1.1);
+  }
+
+  /* Deep blood-crimson flat forged button for Damage / Delete / Crit */
+  .fantasy-btn-danger {
+    background-color: #6b1614;
+    border-color: #9e2a27;
+    color: #f3cf68;
+    text-shadow: 0 1px 2px #000000;
+  }
+
+  .fantasy-btn-danger:hover:not(:disabled) {
+    filter: brightness(1.12);
+  }
+
+  /* Hammered dark-iron flat secondary button */
+  .fantasy-btn-iron {
+    background-color: #241f1c;
+    color: #e9d9ba;
+    text-shadow: 0 1px 2px #000000;
+  }
+
+  .fantasy-btn-iron:hover:not(:disabled) {
+    filter: brightness(1.12);
+  }
+
+  @keyframes fantasy-rest-glow {
+    0%,
+    100% {
+      border-color: #b86f20;
+      box-shadow:
+        0 0 0 1px #090807,
+        0 0 10px rgba(245, 158, 11, 0.3),
+        inset 0 1px 0 rgba(254, 243, 199, 0.25),
+        inset 0 -1px 0 rgba(0, 0, 0, 0.8);
+    }
+    50% {
+      border-color: #f59e0b;
+      box-shadow:
+        0 0 0 1px #090807,
+        0 0 18px rgba(245, 158, 11, 0.58),
+        inset 0 1px 0 rgba(254, 243, 199, 0.36),
+        inset 0 -1px 0 rgba(0, 0, 0, 0.8);
+    }
+  }
+
+  /* Warm hearth-ember highlight on Rest button when HP, slots, or resources can recover */
+  .fantasy-btn-rest-ready {
+    background-color: #362212;
+    border-color: #d9822b;
+    color: #fde68a;
+    animation: fantasy-rest-glow 2.6s ease-in-out infinite;
+  }
+
+  /* Luminous glowing orb (available) & recessed hollow sphere (expended) for spell slots & resources */
+  .fantasy-orb {
+    position: relative;
+    display: inline-block;
+    border-radius: 9999px;
+    transition:
+      transform 140ms ease,
+      box-shadow 180ms ease,
+      border-color 180ms ease,
+      background 180ms ease,
+      opacity 180ms ease;
+  }
+
+  .fantasy-orb-filled {
+    border: 1.5px solid var(--fantasy-gold);
+    background: radial-gradient(
+      circle at 34% 30%,
+      rgba(255, 255, 255, 0.92) 0%,
+      var(--fantasy-accent) 44%,
+      var(--fantasy-accent-strong) 100%
+    );
+    box-shadow:
+      0 0 8px var(--fantasy-accent-glow),
+      0 0 16px var(--fantasy-accent-glow),
+      inset 0 1px 2px rgba(255, 255, 255, 0.55),
+      inset 0 -2px 4px rgba(0, 0, 0, 0.55);
+  }
+
+  .fantasy-orb-empty {
+    border: 1.5px solid var(--fantasy-border-outer);
+    background: radial-gradient(
+      circle at 50% 62%,
+      rgba(255, 255, 255, 0.05) 0%,
+      rgba(8, 7, 7, 0.84) 72%
+    );
+    box-shadow:
+      inset 0 2px 5px rgba(0, 0, 0, 0.85),
+      inset 0 -1px 1px rgba(255, 255, 255, 0.06);
+    opacity: 0.72;
+  }
+
+  /* Active Equipped emerald flat forged button (matches iron font & border) */
+  .fantasy-btn-emerald {
+    background-color: #153e28;
+    border-color: #2d8a56;
+    color: #d1fae5;
+    text-shadow: 0 1px 2px #000000;
+    box-shadow:
+      0 0 0 1px #090807,
+      inset 0 1px 0 rgba(167, 243, 208, 0.25),
+      inset 0 -1px 0 rgba(0, 0, 0, 0.8),
+      0 2px 5px rgba(0, 0, 0, 0.55);
+  }
+
+  .fantasy-btn-emerald:hover:not(:disabled) {
+    filter: brightness(1.12);
+  }
+
+  /* Active Attuned arcane-violet flat forged button (matches iron font & border) */
+  .fantasy-btn-arcane {
+    background-color: #36205f;
+    border-color: #8b5cf6;
+    color: #ede9fe;
+    text-shadow: 0 1px 2px #000000;
+    box-shadow:
+      0 0 0 1px #090807,
+      inset 0 1px 0 rgba(221, 214, 254, 0.3),
+      inset 0 -1px 0 rgba(0, 0, 0, 0.8),
+      0 2px 5px rgba(0, 0, 0, 0.55);
+  }
+
+  .fantasy-btn-arcane:hover:not(:disabled) {
+    filter: brightness(1.12);
+  }
+
+  .fantasy-btn-primary:active:not(:disabled),
+  .fantasy-btn-danger:active:not(:disabled),
+  .fantasy-btn-iron:active:not(:disabled),
+  .fantasy-btn-emerald:active:not(:disabled),
+  .fantasy-btn-arcane:active:not(:disabled) {
+    transform: translateY(1px);
+    box-shadow:
+      0 0 0 1px #090807,
+      inset 0 2px 3px rgba(0, 0, 0, 0.8),
+      inset 1px 0 0 rgba(0, 0, 0, 0.55),
+      inset 0 -1px 0 rgba(255, 244, 214, 0.14),
+      inset -1px 0 0 rgba(255, 244, 214, 0.08);
+  }
+
+  /* Unified flat filter / toggle chip (consistent Cinzel uppercase + sharp 2px border) */
+  .fantasy-chip {
+    border-radius: 2px;
+    font-family: 'Cinzel', 'Almendra', Georgia, serif;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    border: 1px solid var(--fantasy-border-outer);
+    background-color: var(--fantasy-surface);
+    color: var(--fantasy-muted);
+    transition:
+      border-color 150ms ease,
+      background-color 150ms ease,
+      color 150ms ease;
+  }
+
+  .fantasy-chip:hover:not(:disabled) {
+    border-color: var(--fantasy-accent);
+    color: var(--dnd-foreground);
+  }
+
+  .fantasy-chip[aria-pressed='true'],
+  .fantasy-chip-active {
+    border-color: var(--fantasy-accent);
+    background-color: var(--fantasy-btn-mid);
+    color: var(--fantasy-btn-text);
+    box-shadow: inset 0 1px 0 rgba(255, 244, 214, 0.18);
+  }
+}
+
+@layer utilities {
+  .pt-safe {
+    padding-top: env(safe-area-inset-top);
+  }
+
+  .pb-safe {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .pl-safe {
+    padding-left: env(safe-area-inset-left);
+  }
+
+  .pr-safe {
+    padding-right: env(safe-area-inset-right);
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+}
+
+/* Subtle dark-fantasy scrollbars for PC / mouse / trackpad browsers */
+@media (pointer: fine) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--fantasy-border-outer) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: rgba(0, 0, 0, 0.2);
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: var(--fantasy-border-outer);
+    border-radius: 2px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: var(--fantasy-accent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

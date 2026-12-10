@@ -1,0 +1,1255 @@
+import * as React from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import {
+  BookOpen,
+  Check,
+  Dices,
+  Loader2,
+  Plus,
+  Search,
+  Sparkles,
+  Wand2,
+  X,
+} from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import {
+  Drawer,
+  DrawerBody,
+  DrawerClose,
+  DrawerContent,
+  DrawerDescription,
+  DrawerHeader,
+  DrawerTitle,
+} from '@/components/ui/drawer';
+import { Input } from '@/components/ui/input';
+import { compendiumDb } from '@/db/compendiumDb';
+import type { CompendiumSpell, CustomSpell, SpellSchool } from '@/db/schemas';
+import { ABILITY_LABELS } from '@/engine/constants';
+import { EntryRenderer } from '@/engine/entryRenderer';
+import {
+  canonicalSpellKey,
+  computeCharacterSpellQuota,
+} from '@/engine/spellLimits';
+import { useRollStore } from '@/features/dice/rollStore';
+import { EmptyCharacterState } from '@/features/sheet/EmptyCharacterState';
+import type { ActiveCharacterApi } from '@/features/sheet/useActiveCharacter';
+import { cn } from '@/lib/utils';
+import { useAppStore } from '@/store/appStore';
+
+export interface SpellsTabProps {
+  api: ActiveCharacterApi;
+}
+
+type SpellListMode = 'prepared' | 'known' | 'class';
+type SpellLevelFilter = 'all' | '0' | '1' | '2' | '3' | '4' | '5+';
+
+interface DisplaySpell {
+  id: string;
+  name: string;
+  source: string;
+  level: number;
+  school: SpellSchool;
+  castingTime: string;
+  range: string;
+  duration: string;
+  concentration: boolean;
+  ritual: boolean;
+  isCustom: boolean;
+  isBonusPrepared: boolean;
+  isMissingFromCompendium?: boolean;
+  customSpell?: CustomSpell;
+}
+
+function formatMissingSpellId(rawId: string): { name: string; source: string } {
+  const parts = rawId.split('_');
+  const rawSource =
+    parts.length > 1 ? (parts[parts.length - 1] ?? '').toUpperCase() : 'EXTERNAL';
+  const slug = parts.length > 1 ? parts.slice(0, -1).join('_') : rawId;
+  const name = slug
+    .replace(/[-_]+/g, ' ')
+    .replace(/\b\w/g, (ch) => ch.toUpperCase())
+    .trim();
+  return { name: name || rawId, source: rawSource || 'EXTERNAL' };
+}
+
+const SPELL_SCHOOL_LABELS: Record<SpellSchool, string> = {
+  abjuration: 'Abjuration',
+  conjuration: 'Conjuration',
+  divination: 'Divination',
+  enchantment: 'Enchantment',
+  evocation: 'Evocation',
+  illusion: 'Illusion',
+  necromancy: 'Necromancy',
+  transmutation: 'Transmutation',
+};
+
+const LEVEL_FILTER_OPTIONS: { id: SpellLevelFilter; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: '0', label: 'Cantrips' },
+  { id: '1', label: '1st' },
+  { id: '2', label: '2nd' },
+  { id: '3', label: '3rd' },
+  { id: '4', label: '4th' },
+  { id: '5+', label: '5th+' },
+];
+
+const ORDINAL_LEVEL_LABELS: Record<number, string> = {
+  0: 'Cantrips',
+  1: '1st Level',
+  2: '2nd Level',
+  3: '3rd Level',
+  4: '4th Level',
+  5: '5th Level',
+  6: '6th Level',
+  7: '7th Level',
+  8: '8th Level',
+  9: '9th Level',
+};
+
+function formatOrdinalLevel(level: number): string {
+  return ORDINAL_LEVEL_LABELS[level] ?? `${level}th Level`;
+}
+
+function formatSigned(value: number): string {
+  return value >= 0 ? `+${value}` : `${value}`;
+}
+
+function matchesLevelFilter(level: number, filter: SpellLevelFilter): boolean {
+  switch (filter) {
+    case 'all':
+      return true;
+    case '0':
+      return level === 0;
+    case '1':
+      return level === 1;
+    case '2':
+      return level === 2;
+    case '3':
+      return level === 3;
+    case '4':
+      return level === 4;
+    case '5+':
+      return level >= 5;
+  }
+}
+
+export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
+  const { character, ctx, sheet, isLoading } = api;
+  const openEntityPreview = useAppStore((s) => s.openEntityPreview);
+  const openEntityByReference = useAppStore((s) => s.openEntityByReference);
+  const setCompendiumSourceOpen = useAppStore((s) => s.setCompendiumSourceOpen);
+
+  const [mode, setMode] = React.useState<SpellListMode>('prepared');
+  const [searchQuery, setSearchQuery] = React.useState('');
+  const [levelFilter, setLevelFilter] = React.useState<SpellLevelFilter>('all');
+  const [allowQuotaOverride, setAllowQuotaOverride] = React.useState(false);
+  const [castFeedback, setCastFeedback] = React.useState<{
+    message: string;
+    isError: boolean;
+  } | null>(null);
+  const [customPreviewSpell, setCustomPreviewSpell] =
+    React.useState<CustomSpell | null>(null);
+
+  const edition = character?.edition;
+
+  const editionSpells = useLiveQuery(async (): Promise<CompendiumSpell[]> => {
+    if (!edition) return [];
+    return compendiumDb.spells.where('edition').equals(edition).toArray();
+  }, [edition]);
+
+  React.useEffect(() => {
+    if (!castFeedback) return;
+    const timer = window.setTimeout(() => {
+      setCastFeedback(null);
+    }, 3200);
+    return () => window.clearTimeout(timer);
+  }, [castFeedback]);
+
+  const preparedIdSet = React.useMemo(
+    () => new Set(character?.choices.preparedSpellIds ?? []),
+    [character?.choices.preparedSpellIds],
+  );
+
+  const knownIdSet = React.useMemo(
+    () =>
+      new Set(
+        character?.choices.knownSpellIds ??
+          character?.choices.preparedSpellIds ??
+          [],
+      ),
+    [character?.choices.knownSpellIds, character?.choices.preparedSpellIds],
+  );
+
+  const isWizardCaster = React.useMemo(() => {
+    if (!character) return false;
+    const primaryCaster =
+      character.choices.classes.find((c) => {
+        const def = ctx.classes[c.classId];
+        return def && def.casterProgression && def.casterProgression !== 'none';
+      }) ?? character.choices.classes[0];
+    if (!primaryCaster) return false;
+    const def = ctx.classes[primaryCaster.classId];
+    if (def) {
+      return def.name.trim().toLowerCase() === 'wizard';
+    }
+    return primaryCaster.classId.toLowerCase().startsWith('wizard');
+  }, [character, ctx.classes]);
+
+  const knownTabLabel = isWizardCaster ? 'Spellbook' : 'Known';
+  const inBookLabel = isWizardCaster ? 'In Book' : 'Known';
+
+  const bonusSpellIdSet = React.useMemo(() => {
+    const set = new Set<string>();
+    if (!character) return set;
+    for (const clsChoice of character.choices.classes) {
+      if (!clsChoice.subclassId) continue;
+      const sub = ctx.subclasses[clsChoice.subclassId];
+      if (!sub?.bonusSpells) continue;
+      for (const [lvlStr, ids] of Object.entries(sub.bonusSpells)) {
+        const lvl = Number(lvlStr);
+        if (Number.isFinite(lvl) && lvl <= clsChoice.level) {
+          for (const id of ids) {
+            set.add(id);
+          }
+        }
+      }
+    }
+    return set;
+  }, [character, ctx.subclasses]);
+
+  const casterClassNames = React.useMemo(() => {
+    const names = new Set<string>();
+    if (!character) return names;
+    for (const clsChoice of character.choices.classes) {
+      const clsDef = ctx.classes[clsChoice.classId];
+      if (
+        clsDef &&
+        clsDef.casterProgression &&
+        clsDef.casterProgression !== 'none'
+      ) {
+        names.add(clsDef.name.trim().toLowerCase());
+      }
+    }
+    return names;
+  }, [character, ctx.classes]);
+
+  const mergedCompendiumSpells = React.useMemo(() => {
+    const byId = new Map<string, CompendiumSpell>();
+    for (const sp of Object.values(ctx.spells)) {
+      byId.set(sp.id, sp);
+    }
+    for (const sp of editionSpells ?? []) {
+      byId.set(sp.id, sp);
+    }
+    return byId;
+  }, [ctx.spells, editionSpells]);
+
+  const missingPreparedSpellIds = React.useMemo(() => {
+    if (!character || editionSpells === undefined) return [] as string[];
+    const missing: string[] = [];
+    for (const id of new Set([...preparedIdSet, ...bonusSpellIdSet])) {
+      if (!mergedCompendiumSpells.has(id)) {
+        missing.push(id);
+      }
+    }
+    return missing;
+  }, [bonusSpellIdSet, character, editionSpells, mergedCompendiumSpells, preparedIdSet]);
+
+  const missingKnownSpellIds = React.useMemo(() => {
+    if (!character || editionSpells === undefined) return [] as string[];
+    const missing: string[] = [];
+    for (const id of new Set([...knownIdSet, ...preparedIdSet, ...bonusSpellIdSet])) {
+      if (!mergedCompendiumSpells.has(id)) {
+        missing.push(id);
+      }
+    }
+    return missing;
+  }, [bonusSpellIdSet, character, editionSpells, knownIdSet, mergedCompendiumSpells, preparedIdSet]);
+
+  const preparedCount = React.useMemo(() => {
+    if (!character) return 0;
+    const customCount = character.custom.spells.length;
+    return new Set([...preparedIdSet, ...bonusSpellIdSet]).size + customCount;
+  }, [bonusSpellIdSet, character, preparedIdSet]);
+
+  const knownCount = React.useMemo(() => {
+    if (!character) return 0;
+    const customCount = character.custom.spells.length;
+    return (
+      new Set([...knownIdSet, ...preparedIdSet, ...bonusSpellIdSet]).size +
+      customCount
+    );
+  }, [bonusSpellIdSet, character, knownIdSet, preparedIdSet]);
+
+  const spellQuota = React.useMemo(() => {
+    if (!character) return null;
+    return computeCharacterSpellQuota(character, ctx, mergedCompendiumSpells);
+  }, [character, ctx, mergedCompendiumSpells]);
+
+  // Canonical spell name -> first known variant { id, source } for one-variant-per-spell policy
+  const knownCanonicalVariantMap = React.useMemo(() => {
+    const map = new Map<string, { id: string; source: string }>();
+    const allKnownIds = new Set([
+      ...knownIdSet,
+      ...preparedIdSet,
+      ...bonusSpellIdSet,
+    ]);
+    for (const id of allKnownIds) {
+      const sp = mergedCompendiumSpells.get(id);
+      if (!sp) continue;
+      const key = canonicalSpellKey(sp.name);
+      if (!map.has(key)) {
+        map.set(key, { id: sp.id, source: sp.source });
+      }
+    }
+    return map;
+  }, [bonusSpellIdSet, knownIdSet, mergedCompendiumSpells, preparedIdSet]);
+
+  const allAvailableSpells = React.useMemo((): DisplaySpell[] => {
+    if (!character) return [];
+
+    const list: DisplaySpell[] = [];
+
+    for (const spell of mergedCompendiumSpells.values()) {
+      const isPrepared = preparedIdSet.has(spell.id);
+      const isBonus = bonusSpellIdSet.has(spell.id);
+      const isKnown = knownIdSet.has(spell.id) || isPrepared || isBonus;
+      const matchesCharacterClass =
+        casterClassNames.size === 0 ||
+        spell.classes.some((c) =>
+          casterClassNames.has(c.trim().toLowerCase()),
+        );
+
+      if (mode === 'prepared') {
+        if (!isPrepared && !isBonus) continue;
+      } else if (mode === 'known') {
+        if (!isKnown) continue;
+      } else if (
+        casterClassNames.size > 0 &&
+        !matchesCharacterClass &&
+        !isKnown
+      ) {
+        continue;
+      }
+
+      list.push({
+        id: spell.id,
+        name: spell.name,
+        source: spell.source,
+        level: spell.level,
+        school: spell.school,
+        castingTime: spell.castingTime,
+        range: spell.range,
+        duration: spell.duration,
+        concentration: spell.concentration,
+        ritual: spell.ritual,
+        isCustom: false,
+        isBonusPrepared: isBonus,
+      });
+    }
+
+    if (mode !== 'class') {
+      const missingIds =
+        mode === 'prepared' ? missingPreparedSpellIds : missingKnownSpellIds;
+      for (const missingId of missingIds) {
+        const formatted = formatMissingSpellId(missingId);
+        list.push({
+          id: missingId,
+          name: formatted.name,
+          source: formatted.source,
+          level: -1,
+          school: 'evocation',
+          castingTime: '',
+          range: '',
+          duration: '',
+          concentration: false,
+          ritual: false,
+          isCustom: false,
+          isBonusPrepared: bonusSpellIdSet.has(missingId),
+          isMissingFromCompendium: true,
+        });
+      }
+
+      for (const customSpell of character.custom.spells) {
+        list.push({
+          id: customSpell.id,
+          name: customSpell.name,
+          source: 'Custom',
+          level: customSpell.level,
+          school: customSpell.school,
+          castingTime: customSpell.castingTime,
+          range: customSpell.range,
+          duration: customSpell.duration,
+          concentration: customSpell.concentration,
+          ritual: customSpell.ritual,
+          isCustom: true,
+          isBonusPrepared: false,
+          customSpell,
+        });
+      }
+    }
+
+    list.sort((a, b) => {
+      if (a.level !== b.level) return a.level - b.level;
+      const byName = a.name.localeCompare(b.name);
+      if (byName !== 0) return byName;
+      return a.source.localeCompare(b.source);
+    });
+
+    return list;
+  }, [
+    bonusSpellIdSet,
+    casterClassNames,
+    character,
+    knownIdSet,
+    mergedCompendiumSpells,
+    missingKnownSpellIds,
+    missingPreparedSpellIds,
+    mode,
+    preparedIdSet,
+  ]);
+
+  const filteredSpells = React.useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return allAvailableSpells.filter((spell) => {
+      if (!spell.isMissingFromCompendium && !matchesLevelFilter(spell.level, levelFilter)) {
+        return false;
+      }
+      if (spell.isMissingFromCompendium && levelFilter !== 'all') {
+        return false;
+      }
+      if (!q) return true;
+      const schoolLabel = SPELL_SCHOOL_LABELS[spell.school].toLowerCase();
+      return (
+        spell.name.toLowerCase().includes(q) ||
+        spell.source.toLowerCase().includes(q) ||
+        spell.school.toLowerCase().includes(q) ||
+        schoolLabel.includes(q)
+      );
+    });
+  }, [allAvailableSpells, levelFilter, searchQuery]);
+
+  const groupedByLevel = React.useMemo(() => {
+    const groups = new Map<number, DisplaySpell[]>();
+    for (const spell of filteredSpells) {
+      const bucket = groups.get(spell.level);
+      if (bucket) {
+        bucket.push(spell);
+      } else {
+        groups.set(spell.level, [spell]);
+      }
+    }
+    return Array.from(groups.entries()).sort((a, b) => a[0] - b[0]);
+  }, [filteredSpells]);
+
+  if (!character || !sheet) {
+    return (
+      <EmptyCharacterState
+        isLoading={isLoading}
+        loadingTitle="Loading Spells..."
+        loadingDescription="Preparing spell slots, spellbook, and class list."
+        hasCharacters={api.characters.length > 0}
+      />
+    );
+  }
+
+  const handleCastSpell = async (
+    spell: DisplaySpell,
+    asRitual = false,
+  ): Promise<void> => {
+    if (asRitual && spell.ritual) {
+      setCastFeedback({
+        message: `Cast "${spell.name}" as a ritual (no slot expended).`,
+        isError: false,
+      });
+      return;
+    }
+
+    if (spell.level === 0) {
+      setCastFeedback({
+        message: `Cast cantrip "${spell.name}" (no slot expended).`,
+        isError: false,
+      });
+      return;
+    }
+
+    const matchingSlot = sheet.spellcasting.slots.find(
+      (s) => s.level === spell.level,
+    );
+    if (matchingSlot && matchingSlot.remaining > 0) {
+      const ok = await api.expendSpellSlot(
+        String(spell.level),
+        matchingSlot.max,
+      );
+      if (ok) {
+        setCastFeedback({
+          message: `Cast "${spell.name}" — expended a ${formatOrdinalLevel(spell.level)} slot.`,
+          isError: false,
+        });
+        return;
+      }
+    }
+
+    const pact = sheet.spellcasting.pactSlots;
+    if (pact && pact.remaining > 0 && pact.slotLevel >= spell.level) {
+      const ok = await api.expendSpellSlot('pact', pact.count);
+      if (ok) {
+        setCastFeedback({
+          message: `Cast "${spell.name}" — expended a Pact Magic slot (${formatOrdinalLevel(pact.slotLevel)}).`,
+          isError: false,
+        });
+        return;
+      }
+    }
+
+    setCastFeedback({
+      message: `No remaining ${formatOrdinalLevel(spell.level)} slots to cast "${spell.name}".`,
+      isError: true,
+    });
+  };
+
+  const hasAnySlots =
+    sheet.spellcasting.slots.some((s) => s.max > 0) ||
+    sheet.spellcasting.pactSlots !== null;
+
+  return (
+    <div className="space-y-4 pb-2">
+      {/* Spellcasting Summary (header outside frame, flat rows separated by horizontal dividers) */}
+      <section aria-label="Spellcasting" className="space-y-2">
+        <div className="flex items-center justify-between gap-2 px-0.5">
+          <div className="flex items-center gap-2">
+            <Sparkles className="h-4 w-4 text-[var(--fantasy-gold)]" />
+            <h2 className="font-fantasy text-xs font-semibold uppercase tracking-widest text-[var(--fantasy-gold)]">
+              Spellcasting
+            </h2>
+          </div>
+          {sheet.spellcasting.casterLevel > 0 ? (
+            <Badge variant="default">
+              Caster Lv. {sheet.spellcasting.casterLevel}
+            </Badge>
+          ) : null}
+        </div>
+
+        <div className="fantasy-card divide-y divide-[var(--fantasy-border-outer)]/60 rounded-[3px]">
+          {sheet.spellcasting.classes.length === 0 ? (
+            <p className="px-3.5 py-3 text-xs text-[var(--fantasy-muted)]">
+              This character does not have a spellcasting class yet. You can still
+              browse spells or add custom spells.
+            </p>
+          ) : (
+            sheet.spellcasting.classes.map((cls) => (
+              <div
+                key={cls.classId}
+                className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5"
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <div className="font-display font-fantasy truncate text-sm font-semibold text-[var(--fantasy-gold)]">
+                    {cls.className}
+                  </div>
+                  <div className="text-xs text-[var(--fantasy-muted)]">
+                    Spell Ability: {ABILITY_LABELS[cls.ability]}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <div className="border-r border-[var(--fantasy-border-outer)]/60 pr-3 text-center">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--fantasy-muted)]">
+                      Save DC
+                    </div>
+                    <div className="font-mono text-base font-bold leading-tight text-foreground">
+                      {cls.spellSaveDc}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      useRollStore.getState().rollCheckAction({
+                        label:
+                          sheet.spellcasting.classes.length > 1
+                            ? `Spell Attack (${cls.className})`
+                            : 'Spell Attack',
+                        bonus: cls.spellAttackBonus,
+                        characterId: character.id,
+                      })
+                    }
+                    className="fantasy-btn-primary flex min-h-[46px] items-center gap-2 rounded-[2px] px-3.5 py-1.5 text-left transition-all touch-manipulation active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    aria-label={`Roll Spell Attack ${formatSigned(cls.spellAttackBonus)}`}
+                  >
+                    <div>
+                      <div className="text-[10px] font-semibold uppercase tracking-wider opacity-90">
+                        Spell Attack
+                      </div>
+                      <div className="font-mono text-base font-bold leading-tight">
+                        {formatSigned(cls.spellAttackBonus)}
+                      </div>
+                    </div>
+                    <Dices className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </section>
+
+      {/* Interactive Spell Slot Tracker (header outside frame, single frame with horizontal dividers & glowing orbs) */}
+      {hasAnySlots ? (
+        <section aria-label="Spell Slots" className="space-y-2">
+          <h3 className="font-fantasy px-0.5 text-xs font-semibold uppercase tracking-widest text-[var(--fantasy-gold)]">
+            Spell Slots
+          </h3>
+          <div className="fantasy-card divide-y divide-[var(--fantasy-border-outer)]/55 rounded-[3px] px-3.5 py-1">
+            {sheet.spellcasting.slots
+              .filter((slot) => slot.max > 0)
+              .map((slot) => (
+                <div
+                  key={slot.level}
+                  className="flex flex-wrap items-center justify-between gap-2 py-2"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <span className="font-fantasy min-w-[4.75rem] text-xs font-bold uppercase tracking-wider text-[var(--fantasy-gold)]">
+                      {formatOrdinalLevel(slot.level)}
+                    </span>
+                    <span className="font-mono text-xs text-[var(--fantasy-muted)] tabular-nums">
+                      {slot.remaining} / {slot.max}
+                    </span>
+                  </div>
+                  <div
+                    className="flex flex-wrap items-center gap-0.5"
+                    role="group"
+                    aria-label={`${formatOrdinalLevel(slot.level)} spell slots`}
+                  >
+                    {Array.from({ length: slot.max }, (_, idx) => {
+                      const isUsed = idx >= slot.remaining;
+                      return (
+                        <button
+                          key={idx}
+                          type="button"
+                          aria-pressed={!isUsed}
+                          aria-label={`${formatOrdinalLevel(slot.level)}, slot ${idx + 1}: ${isUsed ? 'expended' : 'available'}`}
+                          onClick={() =>
+                            void api.toggleSpellSlot(
+                              String(slot.level),
+                              idx,
+                              slot.max,
+                            )
+                          }
+                          className="flex h-11 w-9 items-center justify-center rounded-[2px] transition-transform active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fantasy-accent)] touch-manipulation"
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={cn(
+                              'fantasy-orb h-[22px] w-[22px]',
+                              isUsed ? 'fantasy-orb-empty' : 'fantasy-orb-filled',
+                            )}
+                          />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+
+            {sheet.spellcasting.pactSlots ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 py-2">
+                <div className="flex items-center gap-2.5">
+                  <Badge variant="edition2024">
+                    Pact ({formatOrdinalLevel(sheet.spellcasting.pactSlots.slotLevel)})
+                  </Badge>
+                  <span className="font-mono text-xs text-[var(--fantasy-gold)] tabular-nums">
+                    {sheet.spellcasting.pactSlots.remaining} /{' '}
+                    {sheet.spellcasting.pactSlots.count}
+                  </span>
+                </div>
+                <div
+                  className="flex flex-wrap items-center gap-0.5"
+                  role="group"
+                  aria-label="Pact Magic slots"
+                >
+                  {Array.from(
+                    { length: sheet.spellcasting.pactSlots.count },
+                    (_, idx) => {
+                      const pact = sheet.spellcasting.pactSlots;
+                      if (!pact) return null;
+                      const isUsed = idx >= pact.remaining;
+                      return (
+                        <button
+                          key={idx}
+                          type="button"
+                          aria-pressed={!isUsed}
+                          aria-label={`Pact Magic, slot ${idx + 1}: ${isUsed ? 'expended' : 'available'}`}
+                          onClick={() =>
+                            void api.toggleSpellSlot('pact', idx, pact.count)
+                          }
+                          className="flex h-11 w-9 items-center justify-center rounded-[2px] transition-transform active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fantasy-accent)] touch-manipulation"
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={cn(
+                              'fantasy-orb h-[22px] w-[22px]',
+                              isUsed ? 'fantasy-orb-empty' : 'fantasy-orb-filled',
+                            )}
+                          />
+                        </button>
+                      );
+                    },
+                  )}
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </section>
+      ) : null}
+
+      {castFeedback ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none fixed inset-x-3 bottom-[calc(5.25rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-xl lg:inset-x-auto lg:bottom-5 lg:right-6 lg:mx-0 lg:w-96"
+        >
+          <div
+            className={cn(
+              'pointer-events-auto flex items-center justify-between gap-2 rounded-[3px] border-2 px-3.5 py-2.5 text-xs font-semibold shadow-2xl',
+              castFeedback.isError
+                ? 'border-red-500/70 bg-[#2b0f10] text-red-100'
+                : 'border-emerald-500/70 bg-[#0f2419] text-emerald-100',
+            )}
+          >
+            <span className="leading-snug">{castFeedback.message}</span>
+            <button
+              type="button"
+              onClick={() => setCastFeedback(null)}
+              aria-label="Dismiss cast notification"
+              className="flex min-h-[32px] min-w-[32px] shrink-0 items-center justify-center rounded-[2px] border border-white/15 bg-black/30 text-current hover:bg-black/50 touch-manipulation"
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Spell List Controls (3-Tab Segmented Bar) */}
+      <div className="space-y-2">
+        <div
+          role="group"
+          aria-label="Spell list view"
+          className="fantasy-card fantasy-card-compact grid grid-cols-3 gap-1 rounded-[3px] p-1"
+        >
+          <button
+            type="button"
+            aria-pressed={mode === 'prepared'}
+            onClick={() => setMode('prepared')}
+            className={cn(
+              'font-fantasy flex min-h-[44px] items-center justify-center gap-1.5 rounded-[2px] border px-2 py-1.5 text-xs font-semibold uppercase tracking-wider transition-all touch-manipulation',
+              mode === 'prepared'
+                ? 'border-[var(--fantasy-accent)] bg-[var(--fantasy-btn-mid)] text-[var(--fantasy-btn-text)] shadow-[inset_0_1px_0_rgba(255,244,214,0.18)]'
+                : 'border-transparent text-[var(--fantasy-muted)] hover:bg-black/25 hover:text-foreground',
+            )}
+          >
+            <span className="truncate">Prepared</span>
+            <span
+              className={cn(
+                'rounded-[2px] px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none',
+                mode === 'prepared'
+                  ? 'bg-black/30 text-white'
+                  : 'bg-black/40 text-[var(--fantasy-gold)]',
+              )}
+            >
+              {preparedCount}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            aria-pressed={mode === 'known'}
+            onClick={() => setMode('known')}
+            className={cn(
+              'font-fantasy flex min-h-[44px] items-center justify-center gap-1.5 rounded-[2px] border px-2 py-1.5 text-xs font-semibold uppercase tracking-wider transition-all touch-manipulation',
+              mode === 'known'
+                ? 'border-[var(--fantasy-accent)] bg-[var(--fantasy-btn-mid)] text-[var(--fantasy-btn-text)] shadow-[inset_0_1px_0_rgba(255,244,214,0.18)]'
+                : 'border-transparent text-[var(--fantasy-muted)] hover:bg-black/25 hover:text-foreground',
+            )}
+          >
+            <span className="truncate">{knownTabLabel}</span>
+            <span
+              className={cn(
+                'rounded-[2px] px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none',
+                mode === 'known'
+                  ? 'bg-black/30 text-white'
+                  : 'bg-black/40 text-[var(--fantasy-gold)]',
+              )}
+            >
+              {knownCount}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            aria-pressed={mode === 'class'}
+            onClick={() => setMode('class')}
+            className={cn(
+              'font-fantasy flex min-h-[44px] items-center justify-center gap-1 rounded-[2px] border px-2 py-1.5 text-xs font-semibold uppercase tracking-wider transition-all touch-manipulation',
+              mode === 'class'
+                ? 'border-[var(--fantasy-accent)] bg-[var(--fantasy-btn-mid)] text-[var(--fantasy-btn-text)] shadow-[inset_0_1px_0_rgba(255,244,214,0.18)]'
+                : 'border-transparent text-[var(--fantasy-muted)] hover:bg-black/25 hover:text-foreground',
+            )}
+          >
+            <span className="truncate">Class List</span>
+          </button>
+        </div>
+
+        {/* Missing Compendium Spells Banner (preserves original links until pack is loaded) */}
+        {missingKnownSpellIds.length > 0 ? (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-[3px] border border-amber-500/45 bg-amber-950/35 px-3 py-2 text-xs text-amber-100"
+          >
+            <div className="min-w-0 flex-1 leading-snug">
+              <strong className="font-semibold text-amber-200">
+                {missingKnownSpellIds.length} spell{missingKnownSpellIds.length === 1 ? '' : 's'} not in active library.
+              </strong>{' '}
+              Original links are preserved — install a custom compendium pack to restore full cards without re-importing.
+            </div>
+            <button
+              type="button"
+              onClick={() => setCompendiumSourceOpen(true)}
+              className="fantasy-btn-iron inline-flex min-h-[36px] shrink-0 items-center px-2.5 text-[11px] font-bold touch-manipulation"
+            >
+              Compendium Sources
+            </button>
+          </div>
+        ) : null}
+
+        {/* Spell Quota Strip (Cantrips & Known Spells limits) */}
+        {spellQuota && (spellQuota.maxCantrips !== null || spellQuota.maxKnownLeveled !== null) ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[3px] border border-[var(--fantasy-border-outer)] bg-black/30 px-2.5 py-1.5 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              {spellQuota.maxCantrips !== null ? (
+                <Badge
+                  variant={
+                    spellQuota.currentCantrips > spellQuota.maxCantrips
+                      ? 'destructive'
+                      : 'outline'
+                  }
+                >
+                  Cantrips: {spellQuota.currentCantrips} / {spellQuota.maxCantrips}
+                </Badge>
+              ) : null}
+              {spellQuota.maxKnownLeveled !== null ? (
+                <Badge
+                  variant={
+                    spellQuota.currentKnownLeveled > spellQuota.maxKnownLeveled
+                      ? 'destructive'
+                      : 'outline'
+                  }
+                >
+                  Known (1st+): {spellQuota.currentKnownLeveled} / {spellQuota.maxKnownLeveled}
+                </Badge>
+              ) : null}
+            </div>
+            {(mode === 'class' ||
+              (spellQuota.maxCantrips !== null &&
+                spellQuota.currentCantrips > spellQuota.maxCantrips) ||
+              (spellQuota.maxKnownLeveled !== null &&
+                spellQuota.currentKnownLeveled > spellQuota.maxKnownLeveled)) ? (
+              <button
+                type="button"
+                aria-pressed={allowQuotaOverride}
+                onClick={() => setAllowQuotaOverride((v) => !v)}
+                className={cn(
+                  'font-fantasy min-h-[32px] rounded-[2px] border px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider transition-colors touch-manipulation',
+                  allowQuotaOverride
+                    ? 'border-amber-400/70 bg-amber-950/50 text-amber-200'
+                    : 'border-[var(--fantasy-border-outer)] text-[var(--fantasy-muted)] hover:text-foreground',
+                )}
+              >
+                {allowQuotaOverride ? 'Campaign Override: On' : 'Standard Limits'}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+
+        <div className="relative">
+          <Search
+            aria-hidden="true"
+            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--fantasy-muted)]"
+          />
+          <Input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search spells..."
+            aria-label="Search character spells"
+            className="min-h-[44px] rounded-[2px] pl-9 pr-11 text-base"
+          />
+          {searchQuery.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label="Clear spell search"
+              className="absolute right-0 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-[2px] text-[var(--fantasy-muted)] hover:text-foreground"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          ) : null}
+        </div>
+
+        <div
+          role="group"
+          aria-label="Filter spells by level"
+          className="no-scrollbar -mx-3 flex gap-1.5 overflow-x-auto px-3 pb-0.5"
+        >
+          {LEVEL_FILTER_OPTIONS.map((opt) => {
+            const active = levelFilter === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setLevelFilter(opt.id)}
+                className="fantasy-chip min-h-[44px] shrink-0 px-3.5 py-1.5 text-xs touch-manipulation"
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Grouped Spell Cards */}
+      {editionSpells === undefined && mode === 'class' && groupedByLevel.length === 0 ? (
+        <Card className="flex items-center justify-center gap-2 rounded-[3px] p-6 text-sm text-[var(--fantasy-muted)]">
+          <Loader2 className="h-4 w-4 animate-spin text-[var(--fantasy-gold)]" />
+          <span>Loading class spell list...</span>
+        </Card>
+      ) : groupedByLevel.length === 0 ? (
+        <Card className="rounded-[3px] p-6 text-center text-sm text-[var(--fantasy-muted)]">
+          {mode === 'prepared'
+            ? `No prepared spells match your filter. Switch to "${knownTabLabel}" or "Class List" to prepare spells.`
+            : mode === 'known'
+              ? `No ${knownTabLabel.toLowerCase()} spells match your filter. Switch to "Class List" to learn spells.`
+              : 'No class spells found matching your filter.'}
+        </Card>
+      ) : (
+        <div className="space-y-4">
+          {groupedByLevel.map(([lvl, spells]) => (
+            <section key={lvl} className="space-y-2">
+              <h3 className="font-fantasy px-0.5 text-xs font-semibold uppercase tracking-widest text-[var(--fantasy-gold)]">
+                {lvl < 0 ? 'Not in Active Library' : formatOrdinalLevel(lvl)} ({spells.length})
+              </h3>
+
+              <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
+                {spells.map((spell) => {
+                  const isPrepared =
+                    preparedIdSet.has(spell.id) ||
+                    spell.isBonusPrepared ||
+                    spell.isCustom;
+                  const isKnown = knownIdSet.has(spell.id) || isPrepared;
+                  const isLockedBonus =
+                    spell.isBonusPrepared && !preparedIdSet.has(spell.id);
+                  const isCantrip = spell.level === 0;
+                  const existingVariant = !spell.isCustom
+                    ? knownCanonicalVariantMap.get(canonicalSpellKey(spell.name))
+                    : undefined;
+                  const isAlternateVariant =
+                    !isKnown &&
+                    existingVariant !== undefined &&
+                    existingVariant.id !== spell.id;
+
+                  const isQuotaBlocked =
+                    !allowQuotaOverride &&
+                    spellQuota !== null &&
+                    (isCantrip
+                      ? spellQuota.maxCantrips !== null &&
+                        spellQuota.currentCantrips >= spellQuota.maxCantrips
+                      : spellQuota.maxKnownLeveled !== null &&
+                        spellQuota.currentKnownLeveled >= spellQuota.maxKnownLeveled);
+
+                  return (
+                    <div
+                      key={`${spell.isCustom ? 'custom' : 'comp'}-${spell.id}`}
+                      className="fantasy-card fantasy-card-compact flex items-center gap-2 rounded-[3px] p-2"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (spell.isMissingFromCompendium) {
+                            setCompendiumSourceOpen(true);
+                          } else if (spell.isCustom && spell.customSpell) {
+                            setCustomPreviewSpell(spell.customSpell);
+                          } else {
+                            openEntityPreview('spell', spell.id);
+                          }
+                        }}
+                        className="flex min-h-[44px] min-w-0 flex-1 flex-col justify-center rounded-[2px] px-1.5 py-0.5 text-left transition-colors hover:bg-black/25 touch-manipulation"
+                      >
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="truncate text-sm font-semibold text-foreground">
+                            {spell.name}
+                          </span>
+                          <Badge
+                            variant={spell.isMissingFromCompendium ? 'edition2014' : 'outline'}
+                            className="rounded-[2px] px-1.5 py-0 text-[10px]"
+                          >
+                            {spell.isMissingFromCompendium
+                              ? `Missing (${spell.source})`
+                              : spell.source}
+                          </Badge>
+                          {spell.concentration ? (
+                            <Badge variant="destructive" className="rounded-[2px] px-1.5 py-0 text-[10px]">
+                              Conc.
+                            </Badge>
+                          ) : null}
+                          {spell.ritual ? (
+                            <Badge variant="emerald" className="rounded-[2px] px-1.5 py-0 text-[10px]">
+                              Ritual
+                            </Badge>
+                          ) : null}
+                          {spell.isCustom ? (
+                            <Badge variant="spell" className="rounded-[2px] px-1.5 py-0 text-[10px]">
+                              Custom
+                            </Badge>
+                          ) : null}
+                        </div>
+                        <div className="truncate text-xs text-[var(--fantasy-muted)]">
+                          {spell.isMissingFromCompendium
+                            ? 'Reference preserved • Install pack in Compendium Sources'
+                            : `${SPELL_SCHOOL_LABELS[spell.school]} • ${spell.castingTime} • ${spell.range}`}
+                        </div>
+                      </button>
+
+                      {/* Mode-specific unambiguous right-side status & actions */}
+                      {mode === 'prepared' ? (
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {!spell.isCustom && !isLockedBonus ? (
+                            <button
+                              type="button"
+                              onClick={() => void api.togglePreparedSpell(spell.id)}
+                              aria-label={`Unprepare ${spell.name}`}
+                              className="fantasy-btn-iron inline-flex min-h-[44px] items-center justify-center rounded-[2px] px-2.5 text-[11px] font-semibold transition-all touch-manipulation active:scale-[0.97]"
+                            >
+                              Unprepare
+                            </button>
+                          ) : null}
+                          <Button
+                            type="button"
+                            size="sm"
+                            onClick={() => void handleCastSpell(spell)}
+                            className="fantasy-btn-primary min-h-[44px] shrink-0 gap-1 rounded-[2px] px-3"
+                          >
+                            <Wand2 className="h-3.5 w-3.5" />
+                            <span>Cast</span>
+                          </Button>
+                        </div>
+                      ) : mode === 'known' ? (
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {isPrepared || isCantrip ? (
+                            <>
+                              <Badge
+                                variant="default"
+                                className="rounded-[2px] border-[var(--fantasy-accent)] bg-[var(--fantasy-accent)]/25 px-2 py-1 text-[11px] font-bold text-[var(--fantasy-gold)]"
+                              >
+                                {isCantrip ? 'Cantrip' : 'Prepared'}
+                              </Badge>
+                              <Button
+                                type="button"
+                                size="sm"
+                                onClick={() => void handleCastSpell(spell)}
+                                className="fantasy-btn-primary min-h-[44px] shrink-0 gap-1 rounded-[2px] px-3"
+                              >
+                                <Wand2 className="h-3.5 w-3.5" />
+                                <span>Cast</span>
+                              </Button>
+                            </>
+                          ) : (
+                            <>
+                              <Badge
+                                variant="outline"
+                                className="rounded-[2px] border-[var(--fantasy-gold)]/45 bg-[var(--fantasy-gold)]/10 px-2 py-1 text-[11px] font-semibold text-[var(--fantasy-gold)]"
+                              >
+                                {inBookLabel}
+                              </Badge>
+                              {spell.ritual ? (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="secondary"
+                                  onClick={() => void handleCastSpell(spell, true)}
+                                  className="fantasy-btn-emerald min-h-[44px] shrink-0 gap-1 rounded-[2px] px-2.5 text-xs font-semibold"
+                                >
+                                  <BookOpen className="h-3.5 w-3.5" />
+                                  <span>Ritual</span>
+                                </Button>
+                              ) : null}
+                              <Button
+                                type="button"
+                                size="sm"
+                                onClick={() => void api.togglePreparedSpell(spell.id)}
+                                className="fantasy-btn-primary min-h-[44px] shrink-0 rounded-[2px] px-2.5 text-xs font-semibold"
+                              >
+                                Prepare
+                              </Button>
+                            </>
+                          )}
+                          {!spell.isCustom && !isLockedBonus ? (
+                            <button
+                              type="button"
+                              onClick={() => void api.toggleKnownSpell?.(spell.id)}
+                              aria-label={`Remove ${spell.name} (${spell.source}) from ${knownTabLabel}`}
+                              title={`Remove from ${knownTabLabel}`}
+                              className="inline-flex min-h-[44px] w-9 shrink-0 items-center justify-center rounded-[2px] border border-[var(--fantasy-border-outer)] bg-black/30 text-[var(--fantasy-muted)] transition-colors hover:border-red-500/50 hover:text-red-300 touch-manipulation"
+                            >
+                              <X className="h-4 w-4" />
+                            </button>
+                          ) : null}
+                        </div>
+                      ) : (
+                        /* Class List: NEVER show Cast on unlearned spells */
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {isPrepared ? (
+                            !spell.isCustom && !isLockedBonus ? (
+                              <button
+                                type="button"
+                                onClick={() => void api.togglePreparedSpell(spell.id)}
+                                aria-pressed={true}
+                                aria-label={`Unprepare ${spell.name}`}
+                                className="fantasy-btn-primary inline-flex min-h-[44px] items-center gap-1 rounded-[2px] px-3 text-xs font-bold transition-all touch-manipulation active:scale-[0.97]"
+                              >
+                                <Check className="h-3.5 w-3.5" />
+                                <span>Prepared</span>
+                              </button>
+                            ) : (
+                              <Badge
+                                variant="default"
+                                className="font-fantasy inline-flex min-h-[44px] items-center gap-1 rounded-[2px] px-3 text-xs font-bold uppercase tracking-[0.06em]"
+                              >
+                                <Check className="h-3.5 w-3.5" />
+                                <span>Prepared</span>
+                              </Badge>
+                            )
+                          ) : isKnown ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => void api.toggleKnownSpell?.(spell.id)}
+                                aria-label={`Remove ${spell.name} (${spell.source}) from ${knownTabLabel}`}
+                                title={`Remove from ${knownTabLabel}`}
+                                className="fantasy-btn-iron inline-flex min-h-[44px] items-center px-2.5 text-xs text-[var(--fantasy-gold)] transition-colors touch-manipulation"
+                              >
+                                {inBookLabel}
+                              </button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                onClick={() => void api.togglePreparedSpell(spell.id)}
+                                className="fantasy-btn-primary min-h-[44px] shrink-0 rounded-[2px] px-2.5 text-xs font-semibold"
+                              >
+                                Prepare
+                              </Button>
+                            </>
+                          ) : isAlternateVariant && existingVariant ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void api.replaceKnownSpellVariant?.(
+                                  existingVariant.id,
+                                  spell.id,
+                                )
+                              }
+                              aria-label={`Replace ${spell.name} (${existingVariant.source}) with ${spell.source} version`}
+                              className="fantasy-btn-iron inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-[2px] px-2.5 text-[11px] font-semibold text-[var(--fantasy-gold)] transition-all touch-manipulation active:scale-[0.97]"
+                            >
+                              <span>Use {spell.source}</span>
+                            </button>
+                          ) : isQuotaBlocked ? (
+                            <button
+                              type="button"
+                              disabled
+                              aria-label={`Cannot learn ${spell.name} (${spell.source}): ${isCantrip ? 'cantrip' : 'known spell'} limit reached`}
+                              className="fantasy-btn-iron inline-flex min-h-[44px] shrink-0 items-center px-2.5 text-[11px] opacity-45"
+                            >
+                              Limit Full
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => void api.toggleKnownSpell?.(spell.id)}
+                              aria-label={`Learn ${spell.name} (${spell.source})`}
+                              className="fantasy-btn-iron inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-[2px] px-3 text-xs font-semibold transition-all touch-manipulation active:scale-[0.97]"
+                            >
+                              <Plus className="h-3.5 w-3.5 text-[var(--fantasy-gold)]" />
+                              <span>Learn</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          ))}
+        </div>
+      )}
+
+      {/* Custom Spell Preview Drawer */}
+      <Drawer
+        open={customPreviewSpell !== null}
+        onOpenChange={(open) => {
+          if (!open) setCustomPreviewSpell(null);
+        }}
+      >
+        <DrawerContent>
+          <DrawerHeader>
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Badge variant="spell">Custom Spell</Badge>
+                  {customPreviewSpell ? (
+                    <Badge variant="secondary">
+                      {customPreviewSpell.level === 0
+                        ? 'Cantrip'
+                        : formatOrdinalLevel(customPreviewSpell.level)}
+                    </Badge>
+                  ) : null}
+                </div>
+                <DrawerTitle>
+                  {customPreviewSpell?.name ?? 'Spell'}
+                </DrawerTitle>
+                <DrawerDescription>
+                  {customPreviewSpell
+                    ? `${SPELL_SCHOOL_LABELS[customPreviewSpell.school]} • ${customPreviewSpell.castingTime} • ${customPreviewSpell.range}`
+                    : ''}
+                </DrawerDescription>
+              </div>
+              <DrawerClose asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Close spell details"
+                  className="shrink-0 text-[var(--fantasy-muted)] hover:text-foreground"
+                >
+                  <X className="h-5 w-5" />
+                </Button>
+              </DrawerClose>
+            </div>
+          </DrawerHeader>
+          <DrawerBody>
+            {customPreviewSpell ? (
+              <EntryRenderer
+                entries={customPreviewSpell.entries}
+                onOpenReference={(ref) => {
+                  void openEntityByReference(ref, character.edition);
+                }}
+                rollContextLabel={customPreviewSpell.name}
+              />
+            ) : null}
+          </DrawerBody>
+        </DrawerContent>
+      </Drawer>
+    </div>
+  );
+}

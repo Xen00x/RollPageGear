@@ -1,0 +1,739 @@
+import { createHash } from 'node:crypto';
+import { mkdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { z } from 'zod';
+import {
+  ABILITY_KEYS,
+  ClassesChunkSchema,
+  CompendiumBackgroundSchema,
+  CompendiumFeatSchema,
+  CompendiumItemSchema,
+  CompendiumManifestSchema,
+  CompendiumRuleSchema,
+  CompendiumSpeciesSchema,
+  CompendiumSpellSchema,
+  type CompendiumBackground,
+  type CompendiumClass,
+  type CompendiumFeat,
+  type CompendiumItem,
+  type CompendiumManifest,
+  type CompendiumRule,
+  type CompendiumSpecies,
+  type CompendiumSpell,
+  type CompendiumSubclass,
+  type Edition,
+} from '@/db/schemas';
+import { resolveCopies, type JsonRecord } from '@/etl/copyResolver';
+import { createDemoDataset, type CompendiumDataset } from '@/etl/demoDataset';
+import {
+  isOfficialWotcSource,
+  normalizeBackground,
+  normalizeClass,
+  normalizeFeat,
+  normalizeItem,
+  normalizeRule,
+  normalizeSpecies,
+  normalizeSpell,
+  normalizeSubclass,
+} from '@/etl/normalizer';
+import { loadRawCompendium, type RawCompendiumBundle } from '@/etl/rawLoader';
+
+export interface BuildCompendiumOptions {
+  rawDir?: string;
+  outDir?: string;
+  generatedAt?: string;
+  filterOfficialOnly?: boolean;
+  /**
+   * When true, restricts the compiled compendium strictly to Creative Commons
+   * CC-BY-4.0 SRD 5.1 / SRD 5.2 records (`srd` / `srd52`) and replaces any
+   * renamed Product Identity titles with their official SRD names.
+   */
+  srdOnly?: boolean;
+  /**
+   * Optional path to write a single self-contained importable pack JSON file.
+   */
+  packOutFile?: string;
+}
+
+const SRD_CORE_SOURCES = new Set(['PHB', 'XPHB', 'DMG', 'XDMG', 'MM', 'XMM']);
+
+function isSrdRecord(record: JsonRecord): boolean {
+  const source = typeof record.source === 'string' ? record.source.trim().toUpperCase() : '';
+  if (!SRD_CORE_SOURCES.has(source)) {
+    return false;
+  }
+  return Boolean(record.srd) || Boolean(record.srd52);
+}
+
+function applySrdRename(record: JsonRecord): JsonRecord {
+  const srdName =
+    typeof record.srd52 === 'string' && record.srd52.trim().length > 0
+      ? record.srd52.trim()
+      : typeof record.srd === 'string' && record.srd.trim().length > 0
+        ? record.srd.trim()
+        : null;
+  if (!srdName || srdName === record.name) {
+    return record;
+  }
+  return {
+    ...record,
+    name: srdName,
+  };
+}
+
+function filterSrdRecords(records: readonly JsonRecord[]): JsonRecord[] {
+  return records.filter(isSrdRecord).map(applySrdRename);
+}
+
+const SRD_PI_REPLACEMENTS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\bMelf's\s+Acid\s+Arrow\b/gi, 'Acid Arrow'],
+  [/\bBigby's\s+Hand\b/gi, 'Arcane Hand'],
+  [/\bTasha's\s+Hideous\s+Laughter\b/gi, 'Hideous Laughter'],
+  [/\bEvard's\s+Black\s+Tentacles\b/gi, 'Black Tentacles'],
+  [/\bDrawmij's\s+Instant\s+Summons\b/gi, 'Instant Summons'],
+  [/\bLeomund's\s+Secret\s+Chest\b/gi, 'Secret Chest'],
+  [/\bLeomund's\s+Tiny\s+Hut\b/gi, 'Tiny Hut'],
+  [/\bMordenkainen's\s+Faithful\s+Hound\b/gi, 'Faithful Hound'],
+  [/\bMordenkainen's\s+Magnificent\s+Mansion\b/gi, 'Magnificent Mansion'],
+  [/\bMordenkainen's\s+Private\s+Sanctum\b/gi, 'Private Sanctum'],
+  [/\bMordenkainen's\s+Sword\b/gi, 'Arcane Sword'],
+  [/\bNystul's\s+Magic\s+Aura\b/gi, "Arcanist's Magic Aura"],
+  [/\bOtiluke's\s+Freezing\s+Sphere\b/gi, 'Freezing Sphere'],
+  [/\bOtiluke's\s+Resilient\s+Sphere\b/gi, 'Resilient Sphere'],
+  [/\bOtto's\s+Irresistible\s+Dance\b/gi, 'Irresistible Dance'],
+  [/\bRary's\s+Telepathic\s+Bond\b/gi, 'Telepathic Bond'],
+  [/\bTenser's\s+Floating\s+Disk\b/gi, 'Floating Disk'],
+  [/\(the vampire Count Strahd von Zarovich, for instance\)/gi, '(a specific vampire, for instance)'],
+  [/\{@deity\s+Arawai\|Eberron\}/gi, 'harvest deities'],
+  [/\|Eberron\}/gi, '}'],
+  [/\bCarrion\s+Crawler\s+Mucus\b/gi, 'Crawler Mucus'],
+  [/\{@creature\s+carrion\s+crawler(?:\|[^}]*)?\}/gi, 'subterranean crawler'],
+  [/\{@creature\s+Beholder(?:\|[^}]*)?\}/gi, 'Gaze Aberration'],
+  [/\{@creature\s+Githyanki\s+knight(?:\|[^}]*)?\}/gi, 'Astral Knight'],
+  [/\{@creature\s+Githzerai\s+zerth(?:\|[^}]*)?\}/gi, 'Astral Monk'],
+  [/\bumber\s+hulk\s+blood\b/gi, 'subterranean monster blood'],
+  [/Takhisis\s*\(\{@creature\s+Tiamat\|RoT\|Tiamat's\}\s*name\s+on\s+Krynn\)/gi, 'evil dragon deities'],
+  [/\{@book\s+Tiamat\|XDMG\|8\|Tiamat\}/gi, 'evil dragon deities'],
+  [/\{@creature\s+Tiamat\|RoT\}/gi, 'evil dragon deities'],
+  [/\s*If you have a Bastion\s*\(see the \{@book Dungeon Master's Guide\|XDMG\|7\}\), it is destroyed by some calamity beyond your control\./gi, ''],
+  [/\s*Almost any non-evil deity can claim influence over this domain, particularly agricultural deities \([^)]+\), sun gods \([^)]+\), gods of healing or endurance \([^)]+\), and gods of home and community \([^)]+\)\./gi, ' Almost any non-evil deity can claim influence over this domain, particularly agricultural deities, sun gods, gods of healing or endurance, and gods of home and community.'],
+  [/Deck of Many Things/g, 'Mysterious Deck'],
+  [/\{@5etools\s+([^|}]+)(?:\|[^}]*)?\}/gi, '$1'],
+];
+
+function isNonSrdEntryNode(node: unknown): boolean {
+  if (typeof node === 'string') {
+    if (
+      /Dragonlance|Towers of High Sorcery|world of Krynn|Tasha's Cauldron|Each orb contains the essence of an evil dragon/i.test(
+        node,
+      )
+    ) {
+      return true;
+    }
+    return false;
+  }
+  if (typeof node === 'object' && node !== null && !Array.isArray(node)) {
+    const obj = node as Record<string, unknown>;
+    // Strip DMG-only DM advice sidebars not present in SRD 5.1 / 5.2 (e.g. "A Question of Enmity" on Mysterious Deck)
+    if (
+      (obj.type === 'inset' || obj.type === 'entries') &&
+      obj.name === 'A Question of Enmity'
+    ) {
+      return true;
+    }
+    // Strip any optional/variant feature references or blocks from non-SRD books like TCE
+    if (typeof obj.classFeature === 'string' && /\|TCE(?:\||$)/i.test(obj.classFeature)) {
+      return true;
+    }
+    if (typeof obj.optionalfeature === 'string' && /\|TCE(?:\||$)/i.test(obj.optionalfeature)) {
+      return true;
+    }
+    if (typeof obj.subclassFeature === 'string' && /\|TCE(?:\||$)/i.test(obj.subclassFeature)) {
+      return true;
+    }
+    if (obj.type === 'options' && Array.isArray(obj.entries)) {
+      const nonTce = obj.entries.filter((child) => !isNonSrdEntryNode(child));
+      if (nonTce.length === 0) return true;
+    }
+  }
+  return false;
+}
+
+function sanitizeSrdString(input: string): string {
+  let out = input;
+  for (const [pattern, replacement] of SRD_PI_REPLACEMENTS) {
+    out = out.replace(pattern, replacement);
+  }
+  return out;
+}
+
+function sanitizeSrdDeep<T>(value: T): T {
+  if (typeof value === 'string') {
+    return sanitizeSrdString(value) as T;
+  }
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => !isNonSrdEntryNode(item))
+      .map((item) => sanitizeSrdDeep(item)) as T;
+  }
+  if (typeof value === 'object' && value !== null) {
+    const obj = value as Record<string, unknown>;
+    const next: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(obj)) {
+      if (k === 'id' || k === 'classId' || k === 'originFeatId') {
+        next[k] = v;
+      } else if (k === 'source' && typeof v === 'string') {
+        const edition = obj.edition === '2024' ? '2024' : '2014';
+        next[k] = edition === '2024' ? 'SRD 5.2' : 'SRD 5.1';
+      } else {
+        next[k] = sanitizeSrdDeep(v);
+      }
+    }
+    // In SRD 5.2 (p. 218), Dragon Orb uses "Dragon Orb" throughout rather than "Orb of Dragonkind"
+    if (next.id === 'dragon-orb_xdmg' && Array.isArray(next.entries)) {
+      const replaceOrbName = (node: unknown): unknown => {
+        if (typeof node === 'string') {
+          return node
+            .replace(/\bAn Orb of Dragonkind\b/g, 'A Dragon Orb')
+            .replace(/\bOrb of Dragonkind\b/g, 'Dragon Orb');
+        }
+        if (Array.isArray(node)) return node.map(replaceOrbName);
+        if (typeof node === 'object' && node !== null) {
+          return Object.fromEntries(
+            Object.entries(node as Record<string, unknown>).map(([ek, ev]) => [
+              ek,
+              replaceOrbName(ev),
+            ]),
+          );
+        }
+        return node;
+      };
+      next.entries = replaceOrbName(next.entries);
+    }
+    return next as T;
+  }
+  return value;
+}
+
+function isSrdFeatureRecord(record: JsonRecord): boolean {
+  const source =
+    typeof record.source === 'string' ? record.source.trim().toUpperCase() : '';
+  if (!SRD_CORE_SOURCES.has(source)) {
+    return false;
+  }
+  if (record.isClassFeatureVariant === true) {
+    return false;
+  }
+  return true;
+}
+
+function isRecord(value: unknown): value is JsonRecord {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function sortById<T extends { id: string }>(items: T[]): T[] {
+  return [...items].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+function dedupeById<T extends { id: string }>(items: T[]): T[] {
+  const seen = new Map<string, T>();
+  for (const item of items) {
+    if (!seen.has(item.id)) {
+      seen.set(item.id, item);
+    }
+  }
+  return Array.from(seen.values());
+}
+
+function isStubOrTemplateRecord(record: JsonRecord): boolean {
+  if (typeof record.name !== 'string' || record.name.trim().length === 0) {
+    return true;
+  }
+  if (typeof record.source !== 'string' || record.source.trim().length === 0) {
+    return true;
+  }
+  if (record.name.startsWith('_') || record.isNpc === true) {
+    return true;
+  }
+  if (typeof record.type === 'string' && record.type.split('|')[0]?.toUpperCase() === 'GV') {
+    return true;
+  }
+  return false;
+}
+
+function filterRawRecords(
+  records: readonly JsonRecord[],
+  filterOfficialOnly: boolean,
+): JsonRecord[] {
+  return records.filter((record) => {
+    if (isStubOrTemplateRecord(record)) {
+      return false;
+    }
+    if (filterOfficialOnly) {
+      const source = typeof record.source === 'string' ? record.source : '';
+      return isOfficialWotcSource(source);
+    }
+    return true;
+  });
+}
+
+function mergeAbilityArrays(
+  parentAbility: unknown,
+  subAbility: unknown,
+): unknown {
+  if (!Array.isArray(subAbility) || subAbility.length === 0) {
+    return parentAbility;
+  }
+  if (!Array.isArray(parentAbility) || parentAbility.length === 0) {
+    return subAbility;
+  }
+  const firstParent = isRecord(parentAbility[0]) ? parentAbility[0] : {};
+  const firstSub = isRecord(subAbility[0]) ? subAbility[0] : {};
+  const combined: JsonRecord = {};
+
+  for (const key of ABILITY_KEYS) {
+    const pVal = typeof firstParent[key] === 'number' ? firstParent[key] : 0;
+    const sVal = typeof firstSub[key] === 'number' ? firstSub[key] : 0;
+    if (pVal !== 0 || sVal !== 0) {
+      combined[key] = pVal + sVal;
+    }
+  }
+
+  if (firstSub.choose !== undefined) {
+    combined.choose = firstSub.choose;
+  } else if (firstParent.choose !== undefined) {
+    combined.choose = firstParent.choose;
+  }
+
+  return [combined];
+}
+
+function mergeSubracesWithSpecies(
+  speciesRecords: readonly JsonRecord[],
+  subraceRecords: readonly JsonRecord[],
+): JsonRecord[] {
+  const byKey = new Map<string, JsonRecord>();
+  const byName = new Map<string, JsonRecord>();
+
+  for (const sp of speciesRecords) {
+    if (typeof sp.name !== 'string' || typeof sp.source !== 'string') {
+      continue;
+    }
+    const nameLower = sp.name.trim().toLowerCase();
+    const sourceLower = sp.source.trim().toLowerCase();
+    byKey.set(`${nameLower}|${sourceLower}`, sp);
+    if (!byName.has(nameLower)) {
+      byName.set(nameLower, sp);
+    }
+  }
+
+  const mergedList: JsonRecord[] = speciesRecords.map((sp) => ({ ...sp }));
+  const mergedIndexByKey = new Map<string, number>();
+  for (let i = 0; i < mergedList.length; i += 1) {
+    const sp = mergedList[i]!;
+    if (typeof sp.name === 'string' && typeof sp.source === 'string') {
+      mergedIndexByKey.set(
+        `${sp.name.trim().toLowerCase()}|${sp.source.trim().toLowerCase()}`,
+        i,
+      );
+    }
+  }
+
+  for (const sub of subraceRecords) {
+    if (typeof sub.raceName !== 'string' || sub.raceName.trim().length === 0) {
+      continue;
+    }
+
+    const raceName = sub.raceName.trim();
+    const raceSource =
+      typeof sub.raceSource === 'string' && sub.raceSource.trim().length > 0
+        ? sub.raceSource.trim()
+        : typeof sub.source === 'string'
+          ? sub.source.trim()
+          : 'PHB';
+
+    const parent =
+      byKey.get(`${raceName.toLowerCase()}|${raceSource.toLowerCase()}`) ??
+      byName.get(raceName.toLowerCase());
+
+    // Unnamed default subrace in 5e.tools (e.g. standard 2014 Human +1 to all abilities):
+    // merge its ability/entries directly into the parent base species.
+    if (typeof sub.name !== 'string' || sub.name.trim().length === 0) {
+      const parentIdx = mergedIndexByKey.get(
+        `${raceName.toLowerCase()}|${raceSource.toLowerCase()}`,
+      );
+      if (parentIdx !== undefined) {
+        const base = mergedList[parentIdx]!;
+        const overwrite = isRecord(sub.overwrite) ? sub.overwrite : {};
+        const nextAbility =
+          overwrite.ability === true
+            ? sub.ability
+            : mergeAbilityArrays(base.ability, sub.ability);
+        const baseEntries = Array.isArray(base.entries) ? base.entries : [];
+        const subEntries = Array.isArray(sub.entries) ? sub.entries : [];
+        const nextEntries =
+          overwrite.entries === true ? subEntries : [...baseEntries, ...subEntries];
+        mergedList[parentIdx] = {
+          ...base,
+          ...(nextAbility !== undefined ? { ability: nextAbility } : {}),
+          ...(sub.speed !== undefined ? { speed: sub.speed } : {}),
+          ...(sub.darkvision !== undefined ? { darkvision: sub.darkvision } : {}),
+          entries: nextEntries,
+        };
+      }
+      continue;
+    }
+
+    const subName = sub.name.trim();
+
+    const fullName = subName.toLowerCase().includes(raceName.toLowerCase())
+      ? subName
+      : `${subName} ${raceName}`;
+    const source =
+      typeof sub.source === 'string' && sub.source.trim().length > 0
+        ? sub.source.trim()
+        : raceSource;
+
+    const overwrite = isRecord(sub.overwrite) ? sub.overwrite : {};
+
+    const size =
+      overwrite.size === true || sub.size !== undefined ? sub.size : parent?.size;
+    const speed =
+      overwrite.speed === true || sub.speed !== undefined ? sub.speed : parent?.speed;
+    const darkvision =
+      overwrite.darkvision === true || sub.darkvision !== undefined
+        ? sub.darkvision
+        : parent?.darkvision;
+
+    const ability =
+      overwrite.ability === true
+        ? sub.ability
+        : mergeAbilityArrays(parent?.ability, sub.ability);
+
+    const parentLangs = Array.isArray(parent?.languageProficiencies)
+      ? parent.languageProficiencies
+      : [];
+    const subLangs = Array.isArray(sub.languageProficiencies)
+      ? sub.languageProficiencies
+      : [];
+    const languageProficiencies =
+      overwrite.languageProficiencies === true
+        ? subLangs
+        : [...parentLangs, ...subLangs];
+
+    const parentEntries = Array.isArray(parent?.entries) ? parent.entries : [];
+    const subEntries = Array.isArray(sub.entries) ? sub.entries : [];
+    const entries =
+      overwrite.entries === true
+        ? subEntries
+        : [...parentEntries, ...subEntries];
+
+    mergedList.push({
+      ...parent,
+      ...sub,
+      name: fullName,
+      source,
+      size,
+      speed,
+      darkvision,
+      ability,
+      languageProficiencies:
+        languageProficiencies.length > 0 ? languageProficiencies : undefined,
+      entries,
+    });
+  }
+
+  return mergedList;
+}
+
+function normalizeSafely<T>(
+  records: readonly JsonRecord[],
+  label: string,
+  normalizeFn: (record: JsonRecord) => T,
+): T[] {
+  const out: T[] = [];
+  let skippedCount = 0;
+  for (const record of records) {
+    if (isStubOrTemplateRecord(record)) {
+      skippedCount += 1;
+      continue;
+    }
+    try {
+      out.push(normalizeFn(record));
+    } catch {
+      skippedCount += 1;
+    }
+  }
+  if (skippedCount > 0) {
+    console.warn(`[ETL] Skipped ${skippedCount} malformed/stub ${label} record(s)`);
+  }
+  return out;
+}
+
+function buildDatasetFromRaw(
+  raw: RawCompendiumBundle,
+  filterOfficialOnly: boolean,
+  srdOnly: boolean,
+): CompendiumDataset {
+  const maybeSrd = (records: readonly JsonRecord[]): JsonRecord[] =>
+    srdOnly ? filterSrdRecords(records) : [...records];
+
+  const resolvedSpells = maybeSrd(
+    resolveCopies(filterRawRecords(raw.spells, filterOfficialOnly), {
+      allowMissingTarget: true,
+    }),
+  );
+  const resolvedClasses = maybeSrd(
+    resolveCopies(filterRawRecords(raw.classes, filterOfficialOnly), {
+      allowMissingTarget: true,
+    }),
+  );
+  const resolvedSubclasses = maybeSrd(
+    resolveCopies(filterRawRecords(raw.subclasses, filterOfficialOnly), {
+      allowMissingTarget: true,
+    }),
+  );
+  const resolvedBaseSpeciesAll = resolveCopies(
+    filterRawRecords(raw.species, filterOfficialOnly),
+    { allowMissingTarget: true },
+  );
+  const resolvedBaseSpecies = maybeSrd(resolvedBaseSpeciesAll);
+  const srdSpeciesKeySet = new Set(
+    resolvedBaseSpecies
+      .filter((sp) => typeof sp.name === 'string' && typeof sp.source === 'string')
+      .map(
+        (sp) =>
+          `${(sp.name as string).trim().toLowerCase()}|${(sp.source as string).trim().toLowerCase()}`,
+      ),
+  );
+  const resolvedSubracesAll = resolveCopies(
+    raw.subraces.filter((sub) => {
+      if (typeof sub.raceName !== 'string' || sub.raceName.trim().length === 0) {
+        return false;
+      }
+      if (filterOfficialOnly) {
+        const source = typeof sub.source === 'string' ? sub.source : '';
+        return isOfficialWotcSource(source);
+      }
+      return true;
+    }),
+    { allowMissingTarget: true },
+  );
+  const resolvedSubraces = srdOnly
+    ? resolvedSubracesAll
+        .filter((sub) => {
+          if (isSrdRecord(sub)) return true;
+          if (typeof sub.name !== 'string' || sub.name.trim().length === 0) {
+            const rName = typeof sub.raceName === 'string' ? sub.raceName.trim().toLowerCase() : '';
+            const rSrc =
+              typeof sub.raceSource === 'string'
+                ? sub.raceSource.trim().toLowerCase()
+                : typeof sub.source === 'string'
+                  ? sub.source.trim().toLowerCase()
+                  : 'phb';
+            return srdSpeciesKeySet.has(`${rName}|${rSrc}`);
+          }
+          return false;
+        })
+        .map(applySrdRename)
+    : resolvedSubracesAll;
+  const resolvedSpecies = mergeSubracesWithSpecies(
+    resolvedBaseSpecies,
+    resolvedSubraces,
+  );
+  const resolvedBackgrounds = maybeSrd(
+    resolveCopies(filterRawRecords(raw.backgrounds, filterOfficialOnly), {
+      allowMissingTarget: true,
+    }),
+  );
+  const resolvedFeats = maybeSrd(
+    resolveCopies(filterRawRecords(raw.feats, filterOfficialOnly), {
+      allowMissingTarget: true,
+    }),
+  );
+  const resolvedItems = maybeSrd(
+    resolveCopies(filterRawRecords(raw.items, filterOfficialOnly), {
+      allowMissingTarget: true,
+    }),
+  );
+  const resolvedRules = maybeSrd(
+    resolveCopies(filterRawRecords(raw.rules, filterOfficialOnly), {
+      allowMissingTarget: true,
+    }),
+  );
+
+  const feats = dedupeById(
+    normalizeSafely(resolvedFeats, 'feat', (item) => normalizeFeat(item)),
+  );
+  const featLookup = new Map<string, string>();
+  for (const feat of feats) {
+    featLookup.set(`${feat.name.toLowerCase()}|${feat.edition}`, feat.id);
+  }
+  const featIdResolver = (featName: string, edition: Edition): string | undefined =>
+    featLookup.get(`${featName.toLowerCase()}|${edition}`);
+
+  const spells = dedupeById(
+    normalizeSafely(resolvedSpells, 'spell', (item) => normalizeSpell(item)),
+  );
+  const allowedClassFeatures = srdOnly
+    ? raw.classFeatures.filter(isSrdFeatureRecord)
+    : raw.classFeatures;
+  const allowedSubclassFeatures = srdOnly
+    ? raw.subclassFeatures.filter(isSrdFeatureRecord)
+    : raw.subclassFeatures;
+
+  const classes = dedupeById(
+    normalizeSafely(resolvedClasses, 'class', (item) =>
+      normalizeClass(item, allowedClassFeatures),
+    ),
+  );
+  const subclasses = dedupeById(
+    normalizeSafely(resolvedSubclasses, 'subclass', (item) =>
+      normalizeSubclass(item, allowedSubclassFeatures),
+    ),
+  );
+  const species = dedupeById(
+    normalizeSafely(resolvedSpecies, 'species', (item) => normalizeSpecies(item)),
+  );
+  const backgrounds = dedupeById(
+    normalizeSafely(resolvedBackgrounds, 'background', (item) =>
+      normalizeBackground(item, featIdResolver),
+    ),
+  );
+  const items = dedupeById(
+    normalizeSafely(resolvedItems, 'item', (item) => normalizeItem(item)),
+  );
+  const rules = dedupeById(
+    normalizeSafely(resolvedRules, 'rule', (item) => normalizeRule(item)),
+  );
+
+  const finalDataset: CompendiumDataset = {
+    isDemoDataset: false,
+    spells,
+    classes,
+    subclasses,
+    species,
+    backgrounds,
+    feats,
+    items,
+    rules,
+  };
+
+  return srdOnly ? sanitizeSrdDeep(finalDataset) : finalDataset;
+}
+
+/**
+ * Runs the build-time ETL pipeline: loads raw 5e.tools JSON or falls back to the demo dataset,
+ * validates every chunk with Zod, computes a deterministic SHA-256 contentHash, and writes all
+ * 8 JSON files (`spells.json`, `classes.json`, `species.json`, `backgrounds.json`, `feats.json`,
+ * `items.json`, `rules.json`, `manifest.json`) to `outDir`.
+ */
+export async function buildCompendium(
+  options: BuildCompendiumOptions = {},
+): Promise<CompendiumManifest> {
+  const rawDir =
+    options.rawDir ?? path.resolve(process.cwd(), 'data', '5etools-raw');
+  const outDir =
+    options.outDir ?? path.resolve(process.cwd(), 'public', 'compendium');
+  const filterOfficialOnly = options.filterOfficialOnly ?? false;
+  const srdOnly = options.srdOnly ?? false;
+
+  const rawBundle = await loadRawCompendium(rawDir);
+  const rawDataset = rawBundle
+    ? buildDatasetFromRaw(rawBundle, filterOfficialOnly, srdOnly)
+    : createDemoDataset();
+
+  const spells: CompendiumSpell[] = z
+    .array(CompendiumSpellSchema)
+    .parse(sortById(rawDataset.spells));
+  const classesChunk = ClassesChunkSchema.parse({
+    classes: sortById<CompendiumClass>(rawDataset.classes),
+    subclasses: sortById<CompendiumSubclass>(rawDataset.subclasses),
+  });
+  const species: CompendiumSpecies[] = z
+    .array(CompendiumSpeciesSchema)
+    .parse(sortById(rawDataset.species));
+  const backgrounds: CompendiumBackground[] = z
+    .array(CompendiumBackgroundSchema)
+    .parse(sortById(rawDataset.backgrounds));
+  const feats: CompendiumFeat[] = z
+    .array(CompendiumFeatSchema)
+    .parse(sortById(rawDataset.feats));
+  const items: CompendiumItem[] = z
+    .array(CompendiumItemSchema)
+    .parse(sortById(rawDataset.items));
+  const rules: CompendiumRule[] = z
+    .array(CompendiumRuleSchema)
+    .parse(sortById(rawDataset.rules));
+
+  const chunkEntries: Array<[string, string]> = [
+    ['spells.json', JSON.stringify(spells)],
+    ['classes.json', JSON.stringify(classesChunk)],
+    ['species.json', JSON.stringify(species)],
+    ['backgrounds.json', JSON.stringify(backgrounds)],
+    ['feats.json', JSON.stringify(feats)],
+    ['items.json', JSON.stringify(items)],
+    ['rules.json', JSON.stringify(rules)],
+  ];
+
+  const hash = createHash('sha256');
+  for (const [filename, serialized] of chunkEntries) {
+    hash.update(filename);
+    hash.update('\n');
+    hash.update(serialized);
+    hash.update('\n');
+  }
+  const contentHash = hash.digest('hex');
+
+  const manifest: CompendiumManifest = CompendiumManifestSchema.parse({
+    schemaVersion: 1,
+    contentHash,
+    generatedAt: options.generatedAt ?? new Date().toISOString(),
+    isDemoDataset: rawDataset.isDemoDataset,
+    counts: {
+      spell: spells.length,
+      class: classesChunk.classes.length,
+      subclass: classesChunk.subclasses.length,
+      species: species.length,
+      background: backgrounds.length,
+      feat: feats.length,
+      item: items.length,
+      rule: rules.length,
+    },
+    files: chunkEntries.map(([filename]) => filename),
+  });
+
+  if (options.packOutFile) {
+    const packPayload = {
+      format: '5e-compendium-pack' as const,
+      schemaVersion: 1 as const,
+      label: srdOnly ? 'Core SRD 5.1 / 5.2 (CC-BY-4.0)' : 'Full 5e Compendium Pack (2014 + 2024)',
+      manifest,
+      spells,
+      classes: classesChunk.classes,
+      subclasses: classesChunk.subclasses,
+      species,
+      backgrounds,
+      feats,
+      items,
+      rules,
+    };
+    await mkdir(path.dirname(options.packOutFile), { recursive: true });
+    await writeFile(options.packOutFile, JSON.stringify(packPayload), 'utf8');
+  }
+
+  await mkdir(outDir, { recursive: true });
+
+  await Promise.all([
+    ...chunkEntries.map(([filename, serialized]) =>
+      writeFile(path.join(outDir, filename), serialized, 'utf8'),
+    ),
+    writeFile(
+      path.join(outDir, 'manifest.json'),
+      `${JSON.stringify(manifest, null, 2)}\n`,
+      'utf8',
+    ),
+  ]);
+
+  return manifest;
+}

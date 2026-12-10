@@ -1,0 +1,660 @@
+import * as React from 'react';
+import {
+  BookOpen,
+  ChevronDown,
+  ChevronUp,
+  Dices,
+  Flame,
+  ShieldAlert,
+  Sparkles,
+  Swords,
+} from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { Card, CardContent } from '@/components/ui/card';
+import { TOGGLE_DEFINITIONS } from '@/engine/constants';
+import { EntryRenderer, resolveCompendiumReference } from '@/engine/entryRenderer';
+import { useRollStore } from '@/features/dice/rollStore';
+import { EmptyCharacterState } from '@/features/sheet/EmptyCharacterState';
+import type { ActiveCharacterApi } from '@/features/sheet/useActiveCharacter';
+import { cn } from '@/lib/utils';
+import { useAppStore } from '@/store/appStore';
+import type { EntryNode } from '@/types/entries';
+
+export interface ActionsTabProps {
+  api: ActiveCharacterApi;
+}
+
+type FeatureCategory = 'all' | 'class' | 'subclass' | 'origin' | 'feat' | 'custom';
+
+interface DisplayFeatureItem {
+  id: string;
+  name: string;
+  category: Exclude<FeatureCategory, 'all'>;
+  sourceBadge: string;
+  entries: EntryNode[];
+}
+
+interface StandardActionDef {
+  key: string;
+  label: string;
+  summary: string;
+}
+
+const STANDARD_COMBAT_ACTIONS: readonly StandardActionDef[] = [
+  {
+    key: 'attack',
+    label: 'Attack',
+    summary: 'Make a melee or ranged weapon attack, or an Unarmed Strike.',
+  },
+  {
+    key: 'dash',
+    label: 'Dash',
+    summary: 'Gain extra movement for the current turn equal to your speed.',
+  },
+  {
+    key: 'disengage',
+    label: 'Disengage',
+    summary: 'Your movement does not provoke Opportunity Attacks for the rest of the turn.',
+  },
+  {
+    key: 'dodge',
+    label: 'Dodge',
+    summary:
+      'Attack rolls against you have Disadvantage, and you make Dexterity saves with Advantage.',
+  },
+  {
+    key: 'help',
+    label: 'Help',
+    summary:
+      'Grant Advantage to an ally on an ability check or on their next attack roll against a target within 5 ft.',
+  },
+  {
+    key: 'hide',
+    label: 'Hide',
+    summary: 'Make a Dexterity (Stealth) check to attempt to conceal yourself from enemies.',
+  },
+  {
+    key: 'ready',
+    label: 'Ready',
+    summary:
+      'Prepare an action or movement to trigger using your Reaction when a specified condition occurs.',
+  },
+];
+
+const WEAPON_MASTERY_FALLBACK: Record<string, string> = {
+  sap: 'Sap: On a hit, the target has Disadvantage on its next attack roll before the start of your next turn.',
+  graze: 'Graze: If your attack misses, deal damage equal to the ability modifier used to make the attack.',
+  vex: 'Vex: On a hit, you gain Advantage on your next attack roll against that creature before the end of your next turn.',
+  nick: 'Nick: You can make the extra attack of the Light property as part of the Attack action instead of a Bonus Action.',
+  slow: 'Slow: On a hit, the target’s speed is reduced by 10 feet until the start of your next turn.',
+  topple:
+    'Topple: On a hit, force the target to succeed on a Constitution saving throw (DC 8 + PB + ability mod) or fall Prone.',
+  push: 'Push: On a hit, push a Large or smaller creature up to 10 feet straight away from you.',
+  cleave:
+    'Cleave: On a hit, make a melee attack roll with this weapon against a second creature within 5 feet (no ability mod to damage).',
+};
+
+const FEATURE_CATEGORY_LABELS: Record<FeatureCategory, string> = {
+  all: 'All',
+  class: 'Class',
+  subclass: 'Subclass',
+  origin: 'Origin',
+  feat: 'Feats',
+  custom: 'Custom',
+};
+
+function formatMod(value: number): string {
+  return value >= 0 ? `+${value}` : `${value}`;
+}
+
+export function ActionsTab({ api }: ActionsTabProps): React.JSX.Element {
+  const openEntityPreview = useAppStore((s) => s.openEntityPreview);
+  const openEntityByReference = useAppStore((s) => s.openEntityByReference);
+
+  const [critMode, setCritMode] = React.useState(false);
+  const [featureFilter, setFeatureFilter] = React.useState<FeatureCategory>('all');
+  const [expandedFeatureIds, setExpandedFeatureIds] = React.useState<Record<string, boolean>>({});
+  const [activeMasteryInfo, setActiveMasteryInfo] = React.useState<{
+    name: string;
+    description: string;
+  } | null>(null);
+  const [fallbackActionInfo, setFallbackActionInfo] = React.useState<StandardActionDef | null>(
+    null,
+  );
+
+  const { character, ctx, sheet, isLoading } = api;
+
+  const features = React.useMemo<DisplayFeatureItem[]>(() => {
+    if (!character) return [];
+
+    const items: DisplayFeatureItem[] = [];
+
+    // 1. Class & Subclass features up to class level
+    for (const classChoice of character.choices.classes) {
+      const cls = ctx.classes[classChoice.classId];
+      if (cls) {
+        const entriesByLevel = Object.entries(cls.featuresByLevel).sort(
+          ([a], [b]) => Number(a) - Number(b),
+        );
+        for (const [lvlKey, list] of entriesByLevel) {
+          const lvl = Number(lvlKey);
+          if (!Number.isFinite(lvl) || lvl > classChoice.level) continue;
+          for (const feat of list) {
+            items.push({
+              id: `cls-${cls.id}-${feat.id}`,
+              name: feat.name,
+              category: 'class',
+              sourceBadge: `${cls.name} • Lv. ${lvl}`,
+              entries: feat.entries,
+            });
+          }
+        }
+      }
+
+      if (classChoice.subclassId) {
+        const sub = ctx.subclasses[classChoice.subclassId];
+        if (sub) {
+          const entriesByLevel = Object.entries(sub.featuresByLevel).sort(
+            ([a], [b]) => Number(a) - Number(b),
+          );
+          for (const [lvlKey, list] of entriesByLevel) {
+            const lvl = Number(lvlKey);
+            if (!Number.isFinite(lvl) || lvl > classChoice.level) continue;
+            for (const feat of list) {
+              items.push({
+                id: `sub-${sub.id}-${feat.id}`,
+                name: feat.name,
+                category: 'subclass',
+                sourceBadge: `${sub.shortName} • Lv. ${lvl}`,
+                entries: feat.entries,
+              });
+            }
+          }
+        }
+      }
+    }
+
+    // 2. Species traits & Background
+    if (ctx.species) {
+      ctx.species.traits.forEach((trait, idx) => {
+        items.push({
+          id: `sp-${ctx.species?.id ?? 'sp'}-${idx}-${trait.name}`,
+          name: trait.name,
+          category: 'origin',
+          sourceBadge: ctx.species?.name ?? 'Species',
+          entries: trait.entries,
+        });
+      });
+    }
+
+    if (ctx.background && ctx.background.entries.length > 0) {
+      items.push({
+        id: `bg-${ctx.background.id}`,
+        name: ctx.background.featureName ?? ctx.background.name,
+        category: 'origin',
+        sourceBadge: `Background: ${ctx.background.name}`,
+        entries: ctx.background.entries,
+      });
+    }
+
+    // 3. Feats loaded in CompendiumContext
+    for (const feat of Object.values(ctx.feats)) {
+      items.push({
+        id: `feat-${feat.id}`,
+        name: feat.name,
+        category: 'feat',
+        sourceBadge: 'Feat',
+        entries: feat.entries,
+      });
+    }
+
+    // 4. Custom features
+    for (const customFeat of character.custom.features) {
+      items.push({
+        id: `custom-${customFeat.id}`,
+        name: customFeat.name,
+        category: 'custom',
+        sourceBadge: customFeat.sourceLabel ?? 'Custom Feature',
+        entries: customFeat.entries,
+      });
+    }
+
+    return items;
+  }, [character, ctx]);
+
+  if (!character || !sheet) {
+    return (
+      <EmptyCharacterState
+        isLoading={isLoading}
+        loadingTitle="Loading Actions..."
+        loadingDescription="Computing attacks, resources, and class features."
+        hasCharacters={api.characters.length > 0}
+      />
+    );
+  }
+
+  const activeToggleSet = new Set(character.state.activeToggles);
+  const hasReckless = activeToggleSet.has('reckless_attack');
+
+  const filteredFeatures =
+    featureFilter === 'all'
+      ? features
+      : features.filter((item) => item.category === featureFilter);
+
+  const toggleFeatureExpanded = (featureId: string): void => {
+    setExpandedFeatureIds((prev) => ({
+      ...prev,
+      [featureId]: !prev[featureId],
+    }));
+  };
+
+  const handleOpenMasteryRule = async (mastery: string): Promise<void> => {
+    const resolved = await resolveCompendiumReference(
+      {
+        kind: 'rule',
+        name: mastery,
+        displayText: mastery,
+      },
+      character.edition,
+    );
+    if (resolved) {
+      openEntityPreview(resolved.entityType, resolved.entityId);
+      setActiveMasteryInfo(null);
+      return;
+    }
+
+    const fallback =
+      WEAPON_MASTERY_FALLBACK[mastery.trim().toLowerCase()] ??
+      `2024 Weapon Mastery Property: ${mastery}.`;
+
+    setActiveMasteryInfo((prev) =>
+      prev?.name === mastery ? null : { name: mastery, description: fallback },
+    );
+  };
+
+  const handleOpenStandardAction = async (action: StandardActionDef): Promise<void> => {
+    const ref = {
+      kind: 'rule' as const,
+      name: action.label,
+      displayText: action.label,
+    };
+    const resolved = await resolveCompendiumReference(ref, character.edition);
+    if (resolved) {
+      setFallbackActionInfo(null);
+      await openEntityByReference(ref, character.edition);
+      return;
+    }
+    setFallbackActionInfo((prev) => (prev?.key === action.key ? null : action));
+  };
+
+  return (
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start lg:gap-5">
+      <div className="space-y-4 lg:col-span-6">
+        {/* Weapon Attacks & Crit Mode Header */}
+      <section aria-label="Weapon Attacks" className="space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Swords className="h-4 w-4 text-[var(--fantasy-gold)]" />
+            <h2 className="font-fantasy text-xs font-semibold uppercase tracking-widest text-[var(--fantasy-gold)]">
+              Attacks ({sheet.attacks.length})
+            </h2>
+          </div>
+
+          {/* Crit Toggle Button */}
+          <button
+            type="button"
+            aria-pressed={critMode}
+            onClick={() => setCritMode((prev) => !prev)}
+            className={cn(
+              'inline-flex min-h-[44px] items-center gap-1.5 px-3.5 text-xs transition-all touch-manipulation',
+              critMode ? 'fantasy-btn-danger' : 'fantasy-btn-iron',
+            )}
+          >
+            <Flame className={cn('h-3.5 w-3.5', critMode ? 'text-red-200' : 'text-[var(--fantasy-gold)]')} />
+            <span>{critMode ? 'Crit ×2' : 'Normal Damage'}</span>
+          </button>
+        </div>
+
+        {activeMasteryInfo ? (
+          <div className="fantasy-card rounded-[3px] border-[var(--fantasy-accent)]/60 p-3 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-fantasy font-bold text-[var(--fantasy-gold)]">
+                Weapon Mastery: {activeMasteryInfo.name}
+              </span>
+              <button
+                type="button"
+                onClick={() => setActiveMasteryInfo(null)}
+                className="min-h-[32px] px-2 text-xs font-semibold text-[var(--fantasy-gold)] hover:underline"
+              >
+                Hide
+              </button>
+            </div>
+            <p className="mt-1 leading-relaxed text-foreground/90">
+              {activeMasteryInfo.description}
+            </p>
+          </div>
+        ) : null}
+
+        <div className="space-y-2.5">
+          {sheet.attacks.map((attack) => {
+            const useRecklessAdv =
+              hasReckless && !attack.isRanged && attack.ability === 'str';
+            const attackMetaParts = [
+              attack.range,
+              attack.damageType,
+              ...attack.properties,
+            ].filter((p) => p.trim().length > 0);
+
+            return (
+              <Card key={attack.id}>
+                <CardContent className="space-y-3 p-3.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {attack.itemId ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (attack.itemId) {
+                                openEntityPreview('item', attack.itemId);
+                              }
+                            }}
+                            className="font-fantasy inline-flex items-center gap-1 text-left text-base font-bold text-[var(--fantasy-gold)] underline decoration-[var(--fantasy-accent)]/60 decoration-dotted underline-offset-4 hover:brightness-110 touch-manipulation"
+                          >
+                            <span>{attack.name}</span>
+                          </button>
+                        ) : (
+                          <span className="font-fantasy text-base font-bold text-[var(--fantasy-gold)]">
+                            {attack.name}
+                          </span>
+                        )}
+
+                        {attack.mastery ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (attack.mastery) {
+                                void handleOpenMasteryRule(attack.mastery);
+                              }
+                            }}
+                            className="font-fantasy inline-flex min-h-[28px] items-center gap-1 rounded-[2px] border border-[var(--fantasy-accent)]/55 bg-[var(--fantasy-accent-glow)] px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--fantasy-gold)] hover:brightness-110 touch-manipulation"
+                          >
+                            <Sparkles className="h-3 w-3" />
+                            <span>Mastery: {attack.mastery}</span>
+                          </button>
+                        ) : null}
+                      </div>
+
+                      <p className="text-xs text-[var(--fantasy-muted)]">
+                        {attackMetaParts.join(' • ')}
+                        {!attack.proficient ? ' • Non-Proficient' : ''}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Two >= 44px tactile roll buttons */}
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        useRollStore.getState().rollCheckAction({
+                          label: `${attack.name}: Attack`,
+                          bonus: attack.attackBonus,
+                          advantageMode: useRecklessAdv ? 'advantage' : undefined,
+                          characterId: character.id,
+                        })
+                      }
+                      className="fantasy-btn-primary flex min-h-[44px] items-center justify-between rounded-[2px] px-3 transition-all active:scale-[0.98] touch-manipulation"
+                    >
+                      <span className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide">
+                        <Dices className="h-4 w-4" />
+                        <span>Attack {formatMod(attack.attackBonus)}</span>
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        useRollStore.getState().rollFormulaAction({
+                          label: `${attack.name}: Damage`,
+                          formula: attack.damageFormula,
+                          critical: critMode,
+                          characterId: character.id,
+                        })
+                      }
+                      className="fantasy-btn-danger flex min-h-[44px] items-center justify-between rounded-[2px] px-3 transition-all active:scale-[0.98] touch-manipulation"
+                    >
+                      <span className="text-xs font-bold uppercase tracking-wide">
+                        {critMode ? 'Crit ×2' : 'Damage'}
+                      </span>
+                      <span className="font-mono text-sm font-bold">
+                        {attack.damageFormula}
+                      </span>
+                    </button>
+                  </div>
+                </CardContent>
+              </Card>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Class Resources Interactive Pip Section */}
+      {sheet.resources.length > 0 ? (
+        <section aria-label="Class Resources" className="space-y-2">
+          <h3 className="font-fantasy text-xs font-semibold uppercase tracking-widest text-[var(--fantasy-gold)]">
+            Class Resources
+          </h3>
+          <div className="fantasy-card divide-y divide-[var(--fantasy-border-outer)]/60 rounded-[3px]">
+            {sheet.resources.map((res) => (
+              <div
+                key={res.id}
+                className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5"
+              >
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-fantasy text-sm font-bold text-foreground">
+                      {res.name}
+                      {res.die ? (
+                        <span className="ml-1.5 text-[var(--fantasy-gold)]">
+                          · {res.die}
+                        </span>
+                      ) : null}
+                    </span>
+                    <Badge variant="outline" className="text-[10px]">
+                      {res.recharge === 'short' ? 'Short Rest' : 'Long Rest'}
+                    </Badge>
+                  </div>
+                  <p className="text-[11px] text-[var(--fantasy-muted)]">
+                    {res.sourceLabel} ({res.remaining}/{res.max} remaining)
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-0.5">
+                  {Array.from({ length: res.max }).map((_, idx) => {
+                    const isUsed = idx >= res.remaining;
+                    return (
+                      <button
+                        key={`${res.id}-act-pip-${idx}`}
+                        type="button"
+                        aria-label={`${res.name} use ${idx + 1} of ${res.max}: ${isUsed ? 'expended' : 'available'}`}
+                        aria-pressed={!isUsed}
+                        onClick={() => void api.toggleResourceUse?.(res.id, idx, res.max)}
+                        className="flex h-11 w-9 items-center justify-center rounded-[2px] transition-transform active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fantasy-accent)] touch-manipulation"
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            'fantasy-orb h-[22px] w-[22px]',
+                            isUsed ? 'fantasy-orb-empty' : 'fantasy-orb-filled',
+                          )}
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      {/* Active Combat Toggles */}
+      <section aria-label="Combat Toggles" className="space-y-2">
+        <div className="flex items-center gap-2">
+          <Sparkles className="h-4 w-4 text-[var(--fantasy-gold)]" />
+          <h3 className="font-fantasy text-xs font-semibold uppercase tracking-widest text-[var(--fantasy-gold)]">
+            Combat Toggles
+          </h3>
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {Object.values(TOGGLE_DEFINITIONS).map((toggle) => {
+            const active = activeToggleSet.has(toggle.id);
+            return (
+              <button
+                key={toggle.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => void api.toggleActiveToggle(toggle.id)}
+                className="fantasy-chip inline-flex min-h-[44px] items-center px-3 text-xs touch-manipulation"
+              >
+                {toggle.label}
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      </div>
+      <div className="space-y-4 lg:col-span-6">
+        {/* Class, Subclass, Species, Feat & Custom Features */}
+      <section aria-label="Features and Traits" className="space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="font-fantasy text-xs font-semibold uppercase tracking-widest text-[var(--fantasy-gold)]">
+            Features &amp; Traits ({filteredFeatures.length})
+          </h3>
+        </div>
+
+        <div className="flex flex-wrap gap-1.5">
+          {(Object.keys(FEATURE_CATEGORY_LABELS) as FeatureCategory[]).map((cat) => {
+            const selected = featureFilter === cat;
+            return (
+              <button
+                key={cat}
+                type="button"
+                aria-pressed={selected}
+                onClick={() => setFeatureFilter(cat)}
+                className="fantasy-chip min-h-[36px] px-3 text-xs touch-manipulation"
+              >
+                {FEATURE_CATEGORY_LABELS[cat]}
+              </button>
+            );
+          })}
+        </div>
+
+        {filteredFeatures.length === 0 ? (
+          <Card>
+            <CardContent className="py-6 text-center text-sm text-[var(--fantasy-muted)]">
+              No features in the selected category.
+            </CardContent>
+          </Card>
+        ) : (
+          <div className="space-y-2">
+            {filteredFeatures.map((feature) => {
+              const expanded = Boolean(expandedFeatureIds[feature.id]);
+              return (
+                <div
+                  key={feature.id}
+                  className="fantasy-card overflow-hidden rounded-[3px]"
+                >
+                  <button
+                    type="button"
+                    aria-expanded={expanded}
+                    onClick={() => toggleFeatureExpanded(feature.id)}
+                    className="flex min-h-[48px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-white/5 touch-manipulation"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="font-fantasy truncate text-sm font-bold text-[var(--fantasy-gold)]">
+                        {feature.name}
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <Badge variant="outline" className="text-[10px]">
+                          {feature.sourceBadge}
+                        </Badge>
+                      </div>
+                    </div>
+
+                    {expanded ? (
+                      <ChevronUp className="h-4 w-4 shrink-0 text-[var(--fantasy-muted)]" />
+                    ) : (
+                      <ChevronDown className="h-4 w-4 shrink-0 text-[var(--fantasy-muted)]" />
+                    )}
+                  </button>
+
+                  {expanded ? (
+                    <div className="border-t border-[var(--fantasy-border-outer)]/60 bg-black/30 px-3.5 py-3">
+                      <EntryRenderer
+                        entries={feature.entries}
+                        rollContextLabel={feature.name}
+                        onOpenReference={(ref) =>
+                          void openEntityByReference(ref, character.edition)
+                        }
+                      />
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* Standard Combat Actions */}
+      <section aria-label="Standard Combat Actions" className="space-y-2.5">
+        <div className="flex items-center gap-2">
+          <ShieldAlert className="h-4 w-4 text-[var(--fantasy-gold)]" />
+          <h3 className="font-fantasy text-xs font-semibold uppercase tracking-widest text-[var(--fantasy-gold)]">
+            Standard Combat Actions
+          </h3>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+          {STANDARD_COMBAT_ACTIONS.map((action) => (
+            <button
+              key={action.key}
+              type="button"
+              onClick={() => void handleOpenStandardAction(action)}
+              className="fantasy-card flex min-h-[44px] items-center justify-between gap-2 rounded-[3px] px-3 py-2 text-left transition-all hover:border-[var(--fantasy-accent)] active:scale-[0.98] touch-manipulation"
+            >
+              <span className="font-fantasy truncate text-xs font-bold text-foreground">
+                {action.label}
+              </span>
+              <BookOpen className="h-3.5 w-3.5 shrink-0 text-[var(--fantasy-gold)]" />
+            </button>
+          ))}
+        </div>
+
+        {fallbackActionInfo ? (
+          <div className="fantasy-card rounded-[3px] border-[var(--fantasy-accent)]/60 p-3 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-fantasy font-bold text-[var(--fantasy-gold)]">
+                {fallbackActionInfo.label}
+              </span>
+              <button
+                type="button"
+                onClick={() => setFallbackActionInfo(null)}
+                className="min-h-[32px] px-2 text-xs font-semibold text-[var(--fantasy-gold)] hover:underline"
+              >
+                Close
+              </button>
+            </div>
+            <p className="mt-1 leading-relaxed text-foreground/90">
+              {fallbackActionInfo.summary}
+            </p>
+          </div>
+        ) : null}
+      </section>
+      </div>
+    </div>
+  );
+}

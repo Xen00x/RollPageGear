@@ -1,0 +1,370 @@
+import { compendiumDb } from '@/db/compendiumDb';
+import {
+  importCompendiumFromRemoteUrl,
+  importCompendiumPackJson,
+  syncCompendiumDatabase,
+} from '@/db/compendiumImporter';
+import type {
+  CompendiumManifest,
+  SearchFilters,
+  SearchResultItem,
+} from '@/db/schemas';
+import { CompendiumSearchIndex } from '@/db/searchIndex';
+import type {
+  CompendiumWorkerRequest,
+  CompendiumWorkerResponse,
+} from '@/workers/compendiumWorker';
+
+export interface SyncProgress {
+  stage: string;
+  percent: number;
+}
+
+export interface SyncResult {
+  manifest: CompendiumManifest;
+  skipped: boolean;
+}
+
+export interface SearchResponse {
+  results: SearchResultItem[];
+  totalMatches: number;
+  totalIndexed: number;
+}
+
+export interface CompendiumClient {
+  sync(options?: {
+    baseUrl?: string;
+    force?: boolean;
+    onProgress?: (progress: SyncProgress) => void;
+  }): Promise<SyncResult>;
+  importPack(
+    rawJson: string,
+    options?: {
+      label?: string;
+      onProgress?: (progress: SyncProgress) => void;
+    },
+  ): Promise<SyncResult>;
+  importFromUrl(
+    url: string,
+    options?: {
+      onProgress?: (progress: SyncProgress) => void;
+    },
+  ): Promise<SyncResult>;
+  search(query: string, filters?: SearchFilters): Promise<SearchResponse>;
+  dispose(): void;
+}
+
+type PendingRequest =
+  | {
+      kind: 'sync';
+      resolve: (value: SyncResult) => void;
+      reject: (reason: Error) => void;
+      onProgress?: (progress: SyncProgress) => void;
+    }
+  | {
+      kind: 'search';
+      resolve: (value: SearchResponse) => void;
+      reject: (reason: Error) => void;
+    };
+
+let nextRequestCounter = 0;
+
+function createRequestId(): string {
+  nextRequestCounter += 1;
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `req_${Date.now()}_${nextRequestCounter}`;
+}
+
+class WorkerCompendiumClient implements CompendiumClient {
+  private readonly worker: Worker;
+  private readonly pending = new Map<string, PendingRequest>();
+  private disposed = false;
+
+  constructor(worker: Worker) {
+    this.worker = worker;
+
+    this.worker.addEventListener(
+      'message',
+      (event: MessageEvent<CompendiumWorkerResponse>) => {
+        this.handleMessage(event.data);
+      },
+    );
+
+    this.worker.addEventListener('error', (event: ErrorEvent) => {
+      const error = new Error(event.message || 'Compendium worker error');
+      for (const [id, req] of this.pending.entries()) {
+        this.pending.delete(id);
+        req.reject(error);
+      }
+    });
+  }
+
+  private handleMessage(msg: CompendiumWorkerResponse): void {
+    const req = this.pending.get(msg.id);
+    if (!req) {
+      return;
+    }
+
+    if (msg.type === 'PROGRESS') {
+      if (req.kind === 'sync') {
+        req.onProgress?.({ stage: msg.stage, percent: msg.percent });
+      }
+      return;
+    }
+
+    this.pending.delete(msg.id);
+
+    if (msg.type === 'ERROR') {
+      req.reject(new Error(msg.message));
+      return;
+    }
+
+    if (msg.type === 'SYNC_DONE' && req.kind === 'sync') {
+      req.resolve({ manifest: msg.manifest, skipped: msg.skipped });
+      return;
+    }
+
+    if (msg.type === 'SEARCH_RESULT' && req.kind === 'search') {
+      req.resolve({
+        results: msg.results,
+        totalMatches: msg.totalMatches,
+        totalIndexed: msg.totalIndexed,
+      });
+      return;
+    }
+
+    req.reject(new Error(`Unexpected worker response type: ${msg.type}`));
+  }
+
+  sync(options?: {
+    baseUrl?: string;
+    force?: boolean;
+    onProgress?: (progress: SyncProgress) => void;
+  }): Promise<SyncResult> {
+    if (this.disposed) {
+      return Promise.reject(new Error('CompendiumClient has been disposed'));
+    }
+
+    const id = createRequestId();
+    const request: CompendiumWorkerRequest = {
+      id,
+      type: 'SYNC_COMPENDIUM',
+      baseUrl: options?.baseUrl ?? '/compendium',
+      force: options?.force,
+    };
+
+    return new Promise<SyncResult>((resolve, reject) => {
+      this.pending.set(id, {
+        kind: 'sync',
+        resolve,
+        reject,
+        onProgress: options?.onProgress,
+      });
+      this.worker.postMessage(request);
+    });
+  }
+
+  importPack(
+    rawJson: string,
+    options?: {
+      label?: string;
+      onProgress?: (progress: SyncProgress) => void;
+    },
+  ): Promise<SyncResult> {
+    if (this.disposed) {
+      return Promise.reject(new Error('CompendiumClient has been disposed'));
+    }
+
+    const id = createRequestId();
+    const request: CompendiumWorkerRequest = {
+      id,
+      type: 'IMPORT_PACK',
+      rawJson,
+      label: options?.label,
+    };
+
+    return new Promise<SyncResult>((resolve, reject) => {
+      this.pending.set(id, {
+        kind: 'sync',
+        resolve,
+        reject,
+        onProgress: options?.onProgress,
+      });
+      this.worker.postMessage(request);
+    });
+  }
+
+  importFromUrl(
+    url: string,
+    options?: {
+      onProgress?: (progress: SyncProgress) => void;
+    },
+  ): Promise<SyncResult> {
+    if (this.disposed) {
+      return Promise.reject(new Error('CompendiumClient has been disposed'));
+    }
+
+    const id = createRequestId();
+    const request: CompendiumWorkerRequest = {
+      id,
+      type: 'IMPORT_URL',
+      url,
+    };
+
+    return new Promise<SyncResult>((resolve, reject) => {
+      this.pending.set(id, {
+        kind: 'sync',
+        resolve,
+        reject,
+        onProgress: options?.onProgress,
+      });
+      this.worker.postMessage(request);
+    });
+  }
+
+  search(query: string, filters?: SearchFilters): Promise<SearchResponse> {
+    if (this.disposed) {
+      return Promise.reject(new Error('CompendiumClient has been disposed'));
+    }
+
+    const id = createRequestId();
+    const request: CompendiumWorkerRequest = {
+      id,
+      type: 'SEARCH',
+      query,
+      filters,
+    };
+
+    return new Promise<SearchResponse>((resolve, reject) => {
+      this.pending.set(id, {
+        kind: 'search',
+        resolve,
+        reject,
+      });
+      this.worker.postMessage(request);
+    });
+  }
+
+  dispose(): void {
+    if (this.disposed) {
+      return;
+    }
+    this.disposed = true;
+    const error = new Error('CompendiumClient disposed');
+    for (const [id, req] of this.pending.entries()) {
+      this.pending.delete(id);
+      req.reject(error);
+    }
+    this.worker.terminate();
+  }
+}
+
+class InProcessCompendiumClient implements CompendiumClient {
+  private readonly searchIndex = new CompendiumSearchIndex();
+  private indexBuilt = false;
+  private disposed = false;
+
+  async sync(options?: {
+    baseUrl?: string;
+    force?: boolean;
+    onProgress?: (progress: SyncProgress) => void;
+  }): Promise<SyncResult> {
+    if (this.disposed) {
+      throw new Error('CompendiumClient has been disposed');
+    }
+
+    const result = await syncCompendiumDatabase(compendiumDb, {
+      baseUrl: options?.baseUrl,
+      force: options?.force,
+      onProgress: (stage, percent) => {
+        options?.onProgress?.({ stage, percent });
+      },
+    });
+
+    await this.searchIndex.buildFromDatabase(compendiumDb);
+    this.indexBuilt = true;
+    return result;
+  }
+
+  async importPack(
+    rawJson: string,
+    options?: {
+      label?: string;
+      onProgress?: (progress: SyncProgress) => void;
+    },
+  ): Promise<SyncResult> {
+    if (this.disposed) {
+      throw new Error('CompendiumClient has been disposed');
+    }
+
+    const result = await importCompendiumPackJson(compendiumDb, rawJson, {
+      sourceMeta: options?.label
+        ? { kind: 'local-file', label: options.label }
+        : { kind: 'local-file' },
+      onProgress: (stage, percent) => {
+        options?.onProgress?.({ stage, percent });
+      },
+    });
+
+    await this.searchIndex.buildFromDatabase(compendiumDb);
+    this.indexBuilt = true;
+    return result;
+  }
+
+  async importFromUrl(
+    url: string,
+    options?: {
+      onProgress?: (progress: SyncProgress) => void;
+    },
+  ): Promise<SyncResult> {
+    if (this.disposed) {
+      throw new Error('CompendiumClient has been disposed');
+    }
+
+    const result = await importCompendiumFromRemoteUrl(compendiumDb, url, {
+      onProgress: (stage, percent) => {
+        options?.onProgress?.({ stage, percent });
+      },
+    });
+
+    await this.searchIndex.buildFromDatabase(compendiumDb);
+    this.indexBuilt = true;
+    return result;
+  }
+
+  async search(query: string, filters?: SearchFilters): Promise<SearchResponse> {
+    if (this.disposed) {
+      throw new Error('CompendiumClient has been disposed');
+    }
+
+    if (!this.indexBuilt) {
+      await this.searchIndex.buildFromDatabase(compendiumDb);
+      this.indexBuilt = true;
+    }
+
+    return this.searchIndex.search(query, filters);
+  }
+
+  dispose(): void {
+    this.disposed = true;
+  }
+}
+
+/**
+ * Creates a CompendiumClient backed by a Web Worker when available,
+ * falling back to an in-process implementation in non-Worker environments (e.g., jsdom tests).
+ */
+export function createCompendiumClient(): CompendiumClient {
+  if (typeof Worker !== 'undefined') {
+    const worker = new Worker(
+      new URL('../workers/compendiumWorker.ts', import.meta.url),
+      { type: 'module' },
+    );
+    return new WorkerCompendiumClient(worker);
+  }
+  return new InProcessCompendiumClient();
+}
+
+export const compendiumClient: CompendiumClient = createCompendiumClient();
