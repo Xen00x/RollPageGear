@@ -9,7 +9,6 @@
   "scripts": {
     "dev": "vite",
     "etl": "tsx scripts/build-compendium.ts",
-    "prebuild": "npm run etl",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
@@ -49,7 +48,6 @@
     "typescript": "^5.8.2",
     "vite": "^6.2.0",
     "vite-plugin-pwa": "^0.21.1",
-    "vitest": "^3.0.9",
-    "wrangler": "^4.173.1"
+    "vitest": "^3.0.9"
   }
 }
