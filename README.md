@@ -74,7 +74,7 @@ npm run dev
 |---|---|
 | `npm run dev` | Start Vite dev server with HMR |
 | `npm run typecheck` | Run strict TypeScript check (`tsc --noEmit`) |
-| `npm test` | Run full Vitest test suite (22 suites, 176 tests) |
+| `npm test` | Run full Vitest test suite (26 suites, 190 tests) |
 | `npm run test:watch` | Run Vitest in interactive watch mode |
 | `npm run etl` | Rebuild SRD compendium shards into `public/compendium/` |
 | `npm run build` | Build production PWA bundle + Service Worker into `dist/` |

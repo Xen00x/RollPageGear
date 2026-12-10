@@ -722,7 +722,7 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
                         sources: ability.sources,
                       })
                     }
-                    className="flex min-h-[32px] min-w-[32px] items-center justify-center rounded-md text-[var(--fantasy-muted)] transition-colors hover:text-[var(--fantasy-gold)] touch-manipulation"
+                    className="flex min-h-[44px] min-w-[44px] -mr-2 -mt-1 items-center justify-center rounded-md text-[var(--fantasy-muted)] transition-colors hover:text-[var(--fantasy-gold)] touch-manipulation"
                   >
                     <Info className="h-3.5 w-3.5" />
                   </button>

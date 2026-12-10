@@ -15,6 +15,7 @@ export type SyncPermissionState = 'granted' | 'prompt' | 'denied';
 export interface SyncWritableStream {
   write: (data: string) => Promise<void>;
   close: () => Promise<void>;
+  abort?: () => Promise<void>;
 }
 
 /**
@@ -303,10 +304,72 @@ export async function updateBackupMetadata(
   patch: Partial<BackupMetadata>,
   db: UserDataDB = userDb,
 ): Promise<BackupMetadata> {
-  const current = await loadBackupMetadata(db);
-  const next: BackupMetadata = normalizeBackupMetadata({ ...current, ...patch });
-  await db.settings.put({ key: BACKUP_META_SETTINGS_KEY, value: next });
+  return db.transaction('rw', db.settings, async () => {
+    const current = await loadBackupMetadata(db);
+    const next: BackupMetadata = normalizeBackupMetadata({ ...current, ...patch });
+    await db.settings.put({ key: BACKUP_META_SETTINGS_KEY, value: next });
+    return next;
+  });
+}
+
+/**
+ * Serializes file sync writes across tabs and concurrent triggers via Web Locks API
+ * when available, falling back to an in-process promise queue.
+ */
+let fallbackSyncChain: Promise<unknown> = Promise.resolve();
+
+export async function withCloudSyncLock<T>(task: () => Promise<T>): Promise<T> {
+  const nav =
+    typeof navigator !== 'undefined'
+      ? (navigator as Navigator & {
+          locks?: {
+            request: <R>(name: string, cb: () => Promise<R>) => Promise<R>;
+          };
+        })
+      : undefined;
+
+  if (nav?.locks && typeof nav.locks.request === 'function') {
+    return nav.locks.request('rpg-cloud-sync', task);
+  }
+
+  const next = fallbackSyncChain.then(task, task);
+  fallbackSyncChain = next.then(
+    () => undefined,
+    () => undefined,
+  );
   return next;
+}
+
+/**
+ * Checks whether a linked cloud backup file contains characters that are missing
+ * locally or have a higher revision / newer updatedAt than the local copy.
+ * Used before overwriting a cloud file on Reconnect to prevent data loss across devices.
+ */
+export function detectCloudAheadOfLocal(
+  remoteCharacters: readonly CharacterRecord[],
+  localCharacters: readonly CharacterRecord[],
+): { isAhead: boolean; newerCount: number; missingLocallyCount: number } {
+  const localById = new Map(localCharacters.map((c) => [c.id, c]));
+  let newerCount = 0;
+  let missingLocallyCount = 0;
+
+  for (const remote of remoteCharacters) {
+    const local = localById.get(remote.id);
+    if (!local) {
+      missingLocallyCount += 1;
+    } else if (
+      remote.revision > local.revision ||
+      remote.updatedAt > local.updatedAt
+    ) {
+      newerCount += 1;
+    }
+  }
+
+  return {
+    isAhead: newerCount > 0 || missingLocallyCount > 0,
+    newerCount,
+    missingLocallyCount,
+  };
 }
 
 export async function loadLinkedSyncHandle(
@@ -388,36 +451,43 @@ export async function writeBackupToLinkedFile(
   handle: SyncFileHandle,
   db: UserDataDB = userDb,
 ): Promise<{ characterCount: number; syncedAt: number; fingerprint: string }> {
-  const [characters, homebrew] = await Promise.all([
-    db.characters.toArray(),
-    db.homebrew.toArray(),
-  ]);
-  const bundle = buildBackupBundle(characters, homebrew);
-  const json = serializeBackupBundle(bundle);
-  const fingerprint = computeDataFingerprint(characters, homebrew);
+  return withCloudSyncLock(async () => {
+    const [characters, homebrew] = await Promise.all([
+      db.characters.toArray(),
+      db.homebrew.toArray(),
+    ]);
+    const bundle = buildBackupBundle(characters, homebrew);
+    const json = serializeBackupBundle(bundle);
+    const fingerprint = computeDataFingerprint(characters, homebrew);
 
-  const writable = await handle.createWritable();
-  await writable.write(json);
-  await writable.close();
+    const writable = await handle.createWritable();
+    try {
+      await writable.write(json);
+      await writable.close();
+    } catch (error) {
+      await writable.abort?.().catch(() => undefined);
+      throw error;
+    }
 
-  const syncedAt = Date.now();
-  await updateBackupMetadata(
-    {
-      lastBackupAt: syncedAt,
-      lastBackupFingerprint: fingerprint,
-      lastSyncAt: syncedAt,
-      lastSyncError: null,
-      reminderSnoozedUntil: null,
-      syncFileName: handle.name,
-    },
-    db,
-  );
+    const syncedAt = Date.now();
+    await updateBackupMetadata(
+      {
+        lastBackupAt: syncedAt,
+        lastBackupFingerprint: fingerprint,
+        lastSyncAt: syncedAt,
+        lastSyncError: null,
+        reminderSnoozedUntil: null,
+        syncFileName: handle.name,
+      },
+      db,
+    );
 
-  return {
-    characterCount: characters.length,
-    syncedAt,
-    fingerprint,
-  };
+    return {
+      characterCount: characters.length,
+      syncedAt,
+      fingerprint,
+    };
+  });
 }
 
 async function readFileAsText(file: File): Promise<string> {

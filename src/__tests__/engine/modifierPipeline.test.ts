@@ -370,6 +370,22 @@ describe('computeCharacterSheet', () => {
       const sheetHeavy = computeCharacterSheet(plateChar, ctx);
       // 18 + Defense (1) = 19 (negative DEX ignored)
       expect(sheetHeavy.armorClass.value).toBe(19);
+
+      // Unattuned magic item (attuned: undefined) must NOT apply AC or save bonuses
+      const unattunedCloakChar = makeBaseCharacter({
+        choices: {
+          ...char.choices,
+          baseAbilities: { str: 16, dex: 14, con: 14, int: 10, wis: 10, cha: 10 },
+          classes: [{ classId: fighter.id, level: 1, hpPerLevel: [] }],
+          selections: {},
+          inventory: [
+            { id: 'inv_cloak_unattuned', itemId: cloak.id, name: cloak.name, quantity: 1, equipped: true },
+          ],
+        },
+      });
+      const unattunedSheet = computeCharacterSheet(unattunedCloakChar, ctx);
+      expect(unattunedSheet.armorClass.value).toBe(12); // 10 + DEX +2 only (no +1 from unattuned cloak)
+      expect(unattunedSheet.saves.dex.bonus).toBe(2); // DEX +2 only (no +1 from unattuned cloak)
     });
   });
 
@@ -394,7 +410,7 @@ describe('computeCharacterSheet', () => {
             [`feat_ability:${resilient.id}`]: ['wis:+1'],
           },
           inventory: [
-            { id: 'inv_c', itemId: cloak.id, name: cloak.name, quantity: 1, equipped: true },
+            { id: 'inv_c', itemId: cloak.id, name: cloak.name, quantity: 1, equipped: true, attuned: true },
           ],
         },
         state: {

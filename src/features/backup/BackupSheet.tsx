@@ -187,10 +187,20 @@ export function BackupSheet({
         }
       });
 
+    if (cloudSync?.pendingPull) {
+      setRawJson(cloudSync.pendingPull.rawJson);
+      setSelectedFileName(cloudSync.pendingPull.fileName);
+      setSyncNotice({
+        tone: 'error',
+        message: cloudSync.pendingPull.notice,
+      });
+      cloudSync.clearPendingPull();
+    }
+
     return () => {
       cancelled = true;
     };
-  }, [open]);
+  }, [cloudSync, open]);
 
   const isExternal = React.useMemo(() => {
     try { return isDndBeyondCharacterJson(JSON.parse(rawJson)); } catch { return false; }
@@ -334,7 +344,8 @@ export function BackupSheet({
       const bundle = buildBackupBundle([activeCharacter]);
       const slug = toFilenameSlug(activeCharacter.name);
       const outcome = await shareOrDownloadBackup(bundle, `${slug}-character.json`);
-      if (allCharacters.length === 1) {
+      const homebrewCount = await userDb.homebrew.count();
+      if (allCharacters.length === 1 && homebrewCount === 0) {
         await recordManualBackup();
       }
       setExportNotice({
@@ -595,16 +606,27 @@ export function BackupSheet({
                         disabled={cloudSync.isSyncing || allCharacters.length === 0}
                         onClick={async () => {
                           setSyncNotice(null);
-                          const ok =
+                          const res =
                             cloudSync.permission !== 'granted'
                               ? await cloudSync.reconnectAndSync()
                               : await cloudSync.syncNow();
+                          if (res.conflict) {
+                            setRawJson(res.conflict.rawJson);
+                            setSelectedFileName(res.conflict.fileName);
+                            setSyncNotice({
+                              tone: 'error',
+                              message:
+                                res.error ??
+                                'Cloud file has newer heroes — review Import Preview below before overwriting.',
+                            });
+                            return;
+                          }
                           setSyncNotice(
-                            ok
+                            res.ok
                               ? { tone: 'success', message: 'Synced to linked file.' }
                               : {
                                   tone: 'error',
-                                  message: 'Write permission was not granted.',
+                                  message: res.error ?? 'Failed to write sync file.',
                                 },
                           );
                         }}
@@ -628,19 +650,19 @@ export function BackupSheet({
                         disabled={cloudSync.isSyncing}
                         onClick={async () => {
                           setSyncNotice(null);
-                          const pulled = await cloudSync.pullFromLinkedFile();
-                          if (!pulled) {
+                          const res = await cloudSync.pullFromLinkedFile();
+                          if (!res.ok || !res.pulled) {
                             setSyncNotice({
                               tone: 'error',
-                              message: 'Read permission was not granted.',
+                              message: res.error ?? 'Failed to read linked file.',
                             });
                             return;
                           }
-                          setRawJson(pulled.rawJson);
-                          setSelectedFileName(pulled.fileName);
+                          setRawJson(res.pulled.rawJson);
+                          setSelectedFileName(res.pulled.fileName);
                           setSyncNotice({
                             tone: 'success',
-                            message: `Loaded "${pulled.fileName}" into Import Preview below.`,
+                            message: `Loaded "${res.pulled.fileName}" into Import Preview below (Auto-Sync paused until you finish importing).`,
                           });
                         }}
                         className="fantasy-btn-iron min-h-[42px] gap-1.5 rounded-[2px] text-xs font-bold"
@@ -683,10 +705,17 @@ export function BackupSheet({
                           setIsLinkingSync(true);
                           try {
                             const res = await cloudSync.linkAndSyncFile('create');
-                            setSyncNotice({
-                              tone: 'success',
-                              message: `Auto-Sync linked to "${res.fileName}".`,
-                            });
+                            setSyncNotice(
+                              res.ok
+                                ? {
+                                    tone: 'success',
+                                    message: `Auto-Sync linked to "${res.fileName}".`,
+                                  }
+                                : {
+                                    tone: 'error',
+                                    message: res.error ?? 'Failed to link sync file.',
+                                  },
+                            );
                           } catch (error) {
                             if (!isAbortError(error)) {
                               setSyncNotice({
@@ -716,13 +745,20 @@ export function BackupSheet({
                           setIsLinkingSync(true);
                           try {
                             const res = await cloudSync.linkAndSyncFile('open');
+                            if (!res.ok) {
+                              setSyncNotice({
+                                tone: 'error',
+                                message: res.error ?? 'Failed to link existing sync file.',
+                              });
+                              return;
+                            }
                             if (res.pulled) {
                               setRawJson(res.pulled.rawJson);
                               setSelectedFileName(res.pulled.fileName);
                             }
                             setSyncNotice({
                               tone: 'success',
-                              message: `Linked "${res.fileName}" — review its characters in Import Preview below.`,
+                              message: `Linked "${res.fileName}" with Auto-Sync paused — review & import characters below, then turn Auto-Sync ON.`,
                             });
                           } catch (error) {
                             if (!isAbortError(error)) {

@@ -145,11 +145,19 @@ export function AppShell({
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
   }, [setActiveTab]);
 
+  const mainRef = React.useRef<HTMLElement | null>(null);
   const [dismissedMigrationBanner, setDismissedMigrationBanner] =
     React.useState(false);
   const isLegacyWorkersDomain =
     typeof window !== 'undefined' &&
     window.location.hostname.endsWith('.workers.dev');
+
+  // Reset scroll position to top when switching main navigation tabs
+  React.useEffect(() => {
+    if (mainRef.current) {
+      mainRef.current.scrollTop = 0;
+    }
+  }, [activeTab]);
 
   return (
     <div className="fantasy-backdrop relative flex h-full w-full flex-col overflow-hidden text-foreground">
@@ -305,6 +313,7 @@ export function AppShell({
       </header>
 
       <main
+        ref={mainRef}
         role="tabpanel"
         id={`app-tabpanel-${activeTab}`}
         aria-labelledby={`app-tab-${activeTab}`}
@@ -314,9 +323,9 @@ export function AppShell({
           {isLegacyWorkersDomain && !dismissedMigrationBanner ? (
             <div
               role="status"
-              className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-[3px] border border-amber-500/45 bg-amber-950/40 px-3 py-2.5 text-xs text-amber-100"
+              className="mb-3 flex flex-col gap-2.5 rounded-[3px] border border-amber-500/45 bg-amber-950/40 px-3 py-2.5 text-xs text-amber-100 sm:flex-row sm:items-center sm:justify-between"
             >
-              <div className="min-w-0 flex-1 leading-snug">
+              <div className="min-w-0 leading-snug sm:flex-1">
                 <strong className="font-semibold text-amber-200">
                   RollPageGear has moved to rollpagegear.com.
                 </strong>{' '}
@@ -355,9 +364,9 @@ export function AppShell({
           {!isLegacyWorkersDomain && cloudSync?.evaluation.shouldShowBanner ? (
             <div
               role="status"
-              className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-[3px] border border-amber-500/40 bg-amber-950/35 px-3 py-2 text-xs text-amber-100"
+              className="mb-3 flex flex-col gap-2.5 rounded-[3px] border border-amber-500/40 bg-amber-950/35 px-3 py-2.5 text-xs text-amber-100 sm:flex-row sm:items-center sm:justify-between"
             >
-              <div className="flex min-w-0 flex-1 items-start gap-2 leading-snug">
+              <div className="flex min-w-0 items-start gap-2 leading-snug sm:flex-1">
                 <Cloud className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
                 {cloudSync.evaluation.status === 'needs-reconnect' ? (
                   <span>
@@ -383,7 +392,13 @@ export function AppShell({
                 {cloudSync.evaluation.status === 'needs-reconnect' ? (
                   <button
                     type="button"
-                    onClick={() => void cloudSync.reconnectAndSync()}
+                    onClick={() => {
+                      void cloudSync.reconnectAndSync().then((res) => {
+                        if (res.conflict || !res.ok) {
+                          setBackupOpen(true);
+                        }
+                      });
+                    }}
                     className="fantasy-btn-primary inline-flex min-h-[36px] items-center gap-1.5 rounded-[2px] px-2.5 text-[11px] font-bold touch-manipulation"
                   >
                     <span>Reconnect</span>

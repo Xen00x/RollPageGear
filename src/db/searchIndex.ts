@@ -67,21 +67,53 @@ const DEFAULT_BOOST = {
  * or `{@condition blinded||Blinded}` down to plain readable text.
  */
 function stripInlineTags(text: string): string {
-  return text.replace(/\{@([a-zA-Z]+)\s+([^}]+)\}/g, (_match, rawTag: string, body: string) => {
+  return text.replace(/\{@([a-zA-Z0-9]+)\s+([^}]+)\}/g, (_match, rawTag: string, body: string) => {
     const tag = rawTag.toLowerCase();
     const parts = body.split('|');
-    if (tag === 'quickref') {
-      return (parts[4]?.trim() || parts[3]?.trim() || parts[0]?.trim() || body).trim();
+    const first = (parts[0] ?? body).trim();
+
+    if (tag === 'dc') {
+      const display = (parts[1] ?? '').trim();
+      return display || `DC ${first}`;
     }
-    const display = parts[2]?.trim() ?? '';
-    if (display && !(/^\d+$/.test(display) && parts.length > 3)) {
+    if (tag === 'd20' || tag === 'hit') {
+      const display = (parts[1] ?? '').trim();
+      if (display) return display;
+      const n = Number.parseInt(first, 10);
+      return Number.isNaN(n) ? first : n >= 0 ? `+${n}` : `${n}`;
+    }
+    if (tag === 'quickref') {
+      return (parts[4]?.trim() || parts[3]?.trim() || first).trim();
+    }
+    if (
+      tag === 'filter' ||
+      tag === 'book' ||
+      tag === 'adventure' ||
+      tag === 'link' ||
+      tag === '5etools' ||
+      tag === 'note'
+    ) {
+      return first;
+    }
+    if (tag === 'classfeature') {
+      return (parts[5]?.trim() || first).trim();
+    }
+    if (tag === 'subclassfeature') {
+      return (parts[7]?.trim() || first).trim();
+    }
+    if (tag === 'card') {
+      return (parts[3]?.trim() || first).trim();
+    }
+    const isMeta = (s: string): boolean => s.length === 0 || s.includes('=') || /^\d+$/.test(s);
+    const display = (parts[2] ?? '').trim();
+    if (!isMeta(display)) {
       return display;
     }
-    const fifth = parts[4]?.trim() ?? '';
-    if (fifth) {
+    const fifth = (parts[4] ?? '').trim();
+    if (!isMeta(fifth)) {
       return fifth;
     }
-    return (parts[0] ?? body).trim();
+    return first;
   });
 }
 

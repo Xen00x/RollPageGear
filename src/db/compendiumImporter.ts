@@ -187,6 +187,34 @@ export async function getCompendiumSourceMeta(
   return parsed.success ? parsed.data : null;
 }
 
+async function countTotalCompendiumRecords(db: CompendiumDB): Promise<number> {
+  const counts = await Promise.all([
+    db.spells.count(),
+    db.classes.count(),
+    db.subclasses.count(),
+    db.species.count(),
+    db.backgrounds.count(),
+    db.feats.count(),
+    db.items.count(),
+    db.rules.count(),
+  ]);
+  return counts.reduce((sum, n) => sum + n, 0);
+}
+
+const MAX_REMOTE_PACK_BYTES = 50 * 1024 * 1024; // 50 MB safety cap
+const REMOTE_FETCH_TIMEOUT_MS = 30_000;
+
+async function fetchWithTimeout(
+  url: string,
+  fetcher: typeof fetch,
+): Promise<Response> {
+  const signal =
+    typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+      ? AbortSignal.timeout(REMOTE_FETCH_TIMEOUT_MS)
+      : undefined;
+  return signal ? fetcher(url, { signal }) : fetcher(url);
+}
+
 /**
  * Fetches compendium manifest and chunks, skipping download when contentHash
  * already matches local IndexedDB state (or when a custom user pack is installed
@@ -204,17 +232,17 @@ export async function syncCompendiumDatabase(
 
   // Preserve custom user-loaded compendium across reloads unless explicitly forced
   if (!force && baseUrl === '/compendium') {
-    const [existingSource, existingMeta, spellCount] = await Promise.all([
+    const [existingSource, existingMeta, totalCount] = await Promise.all([
       getCompendiumSourceMeta(db),
       db.meta.get('manifest'),
-      db.spells.count(),
+      countTotalCompendiumRecords(db),
     ]);
     const parsedExisting = CompendiumManifestSchema.safeParse(existingMeta?.value);
     if (
       existingSource &&
       existingSource.kind !== 'builtin-srd' &&
       parsedExisting.success &&
-      spellCount > 0
+      totalCount > 0
     ) {
       onProgress?.(`Using custom pack: ${existingSource.label}`, 100);
       return { manifest: parsedExisting.data, skipped: true };
@@ -232,12 +260,12 @@ export async function syncCompendiumDatabase(
     );
   } catch (error) {
     if (!force) {
-      const [existingMeta, spellCount] = await Promise.all([
+      const [existingMeta, totalCount] = await Promise.all([
         db.meta.get('manifest'),
-        db.spells.count(),
+        countTotalCompendiumRecords(db),
       ]);
       const parsedExisting = CompendiumManifestSchema.safeParse(existingMeta?.value);
-      if (parsedExisting.success && spellCount > 0) {
+      if (parsedExisting.success && totalCount > 0) {
         onProgress?.('Offline mode: using cached compendium', 100);
         return { manifest: parsedExisting.data, skipped: true };
       }
@@ -246,15 +274,15 @@ export async function syncCompendiumDatabase(
   }
 
   if (!force) {
-    const [existingMeta, spellCount] = await Promise.all([
+    const [existingMeta, totalCount] = await Promise.all([
       db.meta.get('manifest'),
-      db.spells.count(),
+      countTotalCompendiumRecords(db),
     ]);
     const parsedExisting = CompendiumManifestSchema.safeParse(existingMeta?.value);
     if (
       parsedExisting.success &&
       parsedExisting.data.contentHash === manifest.contentHash &&
-      spellCount > 0
+      totalCount > 0
     ) {
       onProgress?.('Compendium up to date', 100);
       return { manifest, skipped: true };
@@ -451,13 +479,25 @@ export async function importCompendiumFromRemoteUrl(
 
   if (isSinglePackFile) {
     onProgress?.('Downloading compendium pack', 10);
-    const response = await fetcher(normalizedUrl);
+    const response = await fetchWithTimeout(normalizedUrl, fetcher);
     if (!response.ok) {
       throw new Error(
         `Failed to download compendium pack (HTTP ${response.status}). Check that the URL is public and CORS-accessible (e.g. raw.githubusercontent.com).`,
       );
     }
+    const contentLengthHeader = response.headers?.get('content-length');
+    if (contentLengthHeader) {
+      const declaredBytes = Number.parseInt(contentLengthHeader, 10);
+      if (Number.isFinite(declaredBytes) && declaredBytes > MAX_REMOTE_PACK_BYTES) {
+        throw new Error(
+          `Remote compendium pack exceeds the 50 MB safety limit (${Math.round(declaredBytes / (1024 * 1024))} MB).`,
+        );
+      }
+    }
     const text = await response.text();
+    if (text.length > MAX_REMOTE_PACK_BYTES) {
+      throw new Error('Remote compendium pack exceeds the 50 MB safety limit.');
+    }
     const urlObj = new URL(normalizedUrl);
     const filename = urlObj.pathname.split('/').filter(Boolean).pop() ?? urlObj.hostname;
     return importCompendiumPackJson(db, text, {

@@ -1,5 +1,6 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { isOfficialWotcSource } from '@/etl/normalizer';
 
 export interface RawCompendiumBundle {
   spells: Record<string, unknown>[];
@@ -81,6 +82,10 @@ function extractClassNamesFromSourceMeta(
     }
     for (const entry of list) {
       if (isRecord(entry) && typeof entry.name === 'string' && entry.name.trim().length > 0) {
+        // Ignore homebrew / third-party class mappings (e.g. non-official sources in sources.json)
+        if (typeof entry.source === 'string' && !isOfficialWotcSource(entry.source)) {
+          continue;
+        }
         target.add(entry.name.trim());
       } else if (typeof entry === 'string' && entry.trim().length > 0) {
         target.add(entry.trim());

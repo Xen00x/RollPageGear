@@ -13,14 +13,30 @@ You can import a custom pack from **Lore → Sources** (or the empty-state **Com
 
 ### Pack JSON Structure
 
-A custom compendium pack is a single UTF-8 JSON object validated at import time against [src/db/schemas.ts](../src/db/schemas.ts):
+A custom compendium pack is a single UTF-8 JSON object validated at import time against `CompendiumPackFileSchema` in [src/db/compendiumImporter.ts](../src/db/compendiumImporter.ts) and entity schemas in [src/db/schemas.ts](../src/db/schemas.ts):
 
 ```json
 {
-  "format": "grimoire-5e-compendium-pack",
+  "format": "5e-compendium-pack",
   "schemaVersion": 1,
   "label": "My Campaign Homebrew Pack",
-  "generatedAt": "2026-01-01T00:00:00.000Z",
+  "manifest": {
+    "schemaVersion": 1,
+    "contentHash": "sha256-or-custom-version-hash",
+    "generatedAt": "2026-01-01T00:00:00.000Z",
+    "isDemoDataset": false,
+    "counts": {
+      "spell": 0,
+      "class": 0,
+      "subclass": 0,
+      "species": 0,
+      "background": 0,
+      "feat": 0,
+      "item": 0,
+      "rule": 0
+    },
+    "files": []
+  },
   "spells": [],
   "classes": [],
   "subclasses": [],
@@ -33,7 +49,7 @@ A custom compendium pack is a single UTF-8 JSON object validated at import time 
 ```
 
 ### Entity Requirements
-- Every array (`spells`, `classes`, `subclasses`, `species`, `backgrounds`, `feats`, `items`, `rules`) is optional if empty, though at least one entity must be present.
+- All eight entity arrays (`spells`, `classes`, `subclasses`, `species`, `backgrounds`, `feats`, `items`, `rules`) and `manifest` are required (unused arrays can be empty `[]`), and the pack must contain at least one entity across any table.
 - Every record requires:
   - `id`: unique string identifier (e.g., `"fireball_srd"`, `"arcane-knight_fighter_hb"`)
   - `name`: display name
@@ -71,5 +87,5 @@ Exported from **Backup → Export All Characters** or **Export Active Character*
 ## 3. External Sheet & AI Import
 
 From **Import Character → External Sheet / AI Import**, you can:
-1. Paste an external v5 character JSON export directly — Grimoire detects the format, maps classes, subclasses, species, backgrounds, feats, ASI slots, spells, and equipment locally against your active compendium, and lets you resolve any ambiguous matches before saving.
+1. Paste an external v5 character JSON export directly — RollPageGear detects the format, maps classes, subclasses, species, backgrounds, feats, ASI slots, spells, and equipment locally against your active compendium, and lets you resolve any ambiguous matches before saving.
 2. Copy the built-in structured JSON prompt to convert any PDF/text character sheet with an AI assistant, then paste and validate the resulting JSON locally.

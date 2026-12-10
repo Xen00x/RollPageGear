@@ -6,6 +6,7 @@ import {
   CLOUD_SYNC_HANDLE_SETTINGS_KEY,
   DEFAULT_BACKUP_METADATA,
   computeDataFingerprint,
+  detectCloudAheadOfLocal,
   evaluateBackupReminder,
   isFileSystemSyncSupported,
   isSyncFileHandle,
@@ -27,6 +28,27 @@ import {
 } from '@/features/backup/cloudSyncService';
 import type { ParseBackupResult } from '@/features/backup/backupService';
 
+export interface SyncActionResult {
+  ok: boolean;
+  error?: string;
+  conflict?: {
+    fileName: string;
+    rawJson: string;
+    newerCount: number;
+    missingLocallyCount: number;
+  };
+}
+
+export interface PullActionResult {
+  ok: boolean;
+  error?: string;
+  pulled?: {
+    fileName: string;
+    rawJson: string;
+    parsed: ParseBackupResult;
+  };
+}
+
 export interface CloudBackupSyncState {
   supported: boolean;
   meta: BackupMetadata;
@@ -34,17 +56,21 @@ export interface CloudBackupSyncState {
   permission: SyncPermissionState | null;
   evaluation: BackupReminderEvaluation;
   isSyncing: boolean;
-  linkAndSyncFile: (mode: 'create' | 'open') => Promise<{
-    fileName: string;
-    pulled?: { fileName: string; rawJson: string; parsed: ParseBackupResult };
-  }>;
-  reconnectAndSync: () => Promise<boolean>;
-  syncNow: () => Promise<boolean>;
-  pullFromLinkedFile: () => Promise<{
+  pendingPull: {
     fileName: string;
     rawJson: string;
-    parsed: ParseBackupResult;
-  } | null>;
+    notice: string;
+  } | null;
+  clearPendingPull: () => void;
+  linkAndSyncFile: (mode: 'create' | 'open') => Promise<{
+    ok: boolean;
+    fileName?: string;
+    error?: string;
+    pulled?: { fileName: string; rawJson: string; parsed: ParseBackupResult };
+  }>;
+  reconnectAndSync: () => Promise<SyncActionResult>;
+  syncNow: () => Promise<SyncActionResult>;
+  pullFromLinkedFile: () => Promise<PullActionResult>;
   setAutoSyncEnabled: (enabled: boolean) => Promise<void>;
   setReminderInterval: (hours: ReminderIntervalHours) => Promise<void>;
   snoozeReminder: (hours?: number) => Promise<void>;
@@ -57,6 +83,8 @@ export interface CloudBackupSyncState {
  * 2. Automatically writes debounced JSON backups to the user's linked cloud/local
  *    sync file (Google Drive, iCloud Drive, OneDrive, Dropbox, or local folder)
  *    whenever characters or homebrew change and write permission is granted.
+ * 3. Serializes writes with Web Locks, flushes on visibilitychange, and checks for
+ *    newer cloud data on Reconnect before overwriting.
  */
 export function useCloudBackupSync(): CloudBackupSyncState {
   const supported = React.useMemo(() => isFileSystemSyncSupported(), []);
@@ -86,6 +114,15 @@ export function useCloudBackupSync(): CloudBackupSyncState {
   );
   const [isSyncing, setIsSyncing] = React.useState(false);
   const [clockTick, setClockTick] = React.useState(() => Date.now());
+  const [pendingPull, setPendingPull] = React.useState<{
+    fileName: string;
+    rawJson: string;
+    notice: string;
+  } | null>(null);
+
+  const clearPendingPull = React.useCallback(() => {
+    setPendingPull(null);
+  }, []);
 
   // Re-evaluate time-based reminder thresholds periodically (every 15 min)
   React.useEffect(() => {
@@ -128,6 +165,55 @@ export function useCloudBackupSync(): CloudBackupSyncState {
   // Automatic debounced background write when Auto-Sync is active & permitted
   const autoSyncTimerRef = React.useRef<number | null>(null);
   const inFlightRef = React.useRef(false);
+  const pendingResyncRef = React.useRef(false);
+  const latestContextRef = React.useRef({
+    autoSyncEnabled: meta.autoSyncEnabled,
+    linkedHandle,
+    permission,
+    characterCount: characters.length,
+    hasUnsavedChanges: evaluation.hasUnsavedChanges,
+  });
+  latestContextRef.current = {
+    autoSyncEnabled: meta.autoSyncEnabled,
+    linkedHandle,
+    permission,
+    characterCount: characters.length,
+    hasUnsavedChanges: evaluation.hasUnsavedChanges,
+  };
+
+  const runBackgroundWrite = React.useCallback((handle: SyncFileHandle) => {
+    if (inFlightRef.current) {
+      pendingResyncRef.current = true;
+      return;
+    }
+    inFlightRef.current = true;
+    pendingResyncRef.current = false;
+    setIsSyncing(true);
+
+    void writeBackupToLinkedFile(handle)
+      .catch(async (error: unknown) => {
+        const perm = await querySyncHandlePermission(handle);
+        setPermission(perm);
+        const msg =
+          error instanceof Error ? error.message : 'Auto-sync write failed.';
+        await updateBackupMetadata({ lastSyncError: msg });
+      })
+      .finally(() => {
+        inFlightRef.current = false;
+        setIsSyncing(false);
+        const ctx = latestContextRef.current;
+        if (
+          pendingResyncRef.current &&
+          ctx.autoSyncEnabled &&
+          ctx.linkedHandle &&
+          ctx.permission === 'granted' &&
+          ctx.characterCount > 0
+        ) {
+          pendingResyncRef.current = false;
+          runBackgroundWrite(ctx.linkedHandle);
+        }
+      });
+  }, []);
 
   React.useEffect(() => {
     if (autoSyncTimerRef.current !== null) {
@@ -140,29 +226,19 @@ export function useCloudBackupSync(): CloudBackupSyncState {
       !linkedHandle ||
       permission !== 'granted' ||
       characters.length === 0 ||
-      !evaluation.hasUnsavedChanges ||
-      inFlightRef.current
+      !evaluation.hasUnsavedChanges
     ) {
+      return;
+    }
+
+    if (inFlightRef.current) {
+      pendingResyncRef.current = true;
       return;
     }
 
     autoSyncTimerRef.current = window.setTimeout(() => {
       autoSyncTimerRef.current = null;
-      if (inFlightRef.current) return;
-      inFlightRef.current = true;
-      setIsSyncing(true);
-      void writeBackupToLinkedFile(linkedHandle)
-        .catch(async (error: unknown) => {
-          const perm = await querySyncHandlePermission(linkedHandle);
-          setPermission(perm);
-          const msg =
-            error instanceof Error ? error.message : 'Auto-sync write failed.';
-          await updateBackupMetadata({ lastSyncError: msg });
-        })
-        .finally(() => {
-          inFlightRef.current = false;
-          setIsSyncing(false);
-        });
+      runBackgroundWrite(linkedHandle);
     }, 1800);
 
     return () => {
@@ -173,102 +249,203 @@ export function useCloudBackupSync(): CloudBackupSyncState {
     };
   }, [
     characters.length,
+    currentFingerprint,
     evaluation.hasUnsavedChanges,
     linkedHandle,
     meta.autoSyncEnabled,
     permission,
+    runBackgroundWrite,
   ]);
 
-  const linkAndSyncFile = React.useCallback(
-    async (mode: 'create' | 'open') => {
-      const handle = await pickSyncFile(mode);
-      const perm = await requestSyncHandlePermission(handle);
-      setPermission(perm);
-      await saveLinkedSyncHandle(handle);
-
-      if (mode === 'open') {
-        await updateBackupMetadata({
-          autoSyncEnabled: perm === 'granted',
-          syncFileName: handle.name,
-          lastSyncError: null,
-        });
-        const pulled = await readBackupFromLinkedFile(handle);
-        return { fileName: handle.name, pulled };
+  // Flush pending debounced sync immediately when user backgrounds the tab
+  React.useEffect(() => {
+    const handleVisibilityChange = (): void => {
+      if (document.visibilityState !== 'hidden') return;
+      if (autoSyncTimerRef.current !== null) {
+        window.clearTimeout(autoSyncTimerRef.current);
+        autoSyncTimerRef.current = null;
+        const ctx = latestContextRef.current;
+        if (
+          ctx.autoSyncEnabled &&
+          ctx.linkedHandle &&
+          ctx.permission === 'granted' &&
+          ctx.characterCount > 0 &&
+          ctx.hasUnsavedChanges
+        ) {
+          runBackgroundWrite(ctx.linkedHandle);
+        }
       }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [runBackgroundWrite]);
 
+  const linkAndSyncFile = React.useCallback(async (mode: 'create' | 'open') => {
+    const handle = await pickSyncFile(mode);
+    const perm = await requestSyncHandlePermission(handle);
+    setPermission(perm);
+
+    if (perm !== 'granted') {
+      return {
+        ok: false,
+        fileName: handle.name,
+        error: 'File read/write permission was denied by your browser.',
+      };
+    }
+
+    await saveLinkedSyncHandle(handle);
+
+    if (mode === 'open') {
+      // CRITICAL: Keep autoSyncEnabled OFF until the user reviews and imports/merges
+      // the existing cloud file so local data can NEVER overwrite the cloud file first.
       await updateBackupMetadata({
-        autoSyncEnabled: perm === 'granted',
+        autoSyncEnabled: false,
         syncFileName: handle.name,
         lastSyncError: null,
       });
+      const pulled = await readBackupFromLinkedFile(handle);
+      return { ok: true, fileName: handle.name, pulled };
+    }
 
-      if (perm === 'granted') {
-        setIsSyncing(true);
-        try {
-          await writeBackupToLinkedFile(handle);
-        } finally {
-          setIsSyncing(false);
-        }
-      }
-      return { fileName: handle.name };
-    },
-    [],
-  );
-
-  const reconnectAndSync = React.useCallback(async (): Promise<boolean> => {
-    if (!linkedHandle) return false;
-    const perm = await requestSyncHandlePermission(linkedHandle);
-    setPermission(perm);
-    if (perm !== 'granted') return false;
+    await updateBackupMetadata({
+      autoSyncEnabled: true,
+      syncFileName: handle.name,
+      lastSyncError: null,
+    });
 
     setIsSyncing(true);
     try {
-      await writeBackupToLinkedFile(linkedHandle);
-      return true;
-    } catch (error) {
-      const msg =
-        error instanceof Error ? error.message : 'Failed to sync linked file.';
-      await updateBackupMetadata({ lastSyncError: msg });
-      return false;
-    } finally {
-      setIsSyncing(false);
-    }
-  }, [linkedHandle]);
-
-  const syncNow = React.useCallback(async (): Promise<boolean> => {
-    if (!linkedHandle) return false;
-    let perm = await querySyncHandlePermission(linkedHandle);
-    if (perm !== 'granted') {
-      perm = await requestSyncHandlePermission(linkedHandle);
-    }
-    setPermission(perm);
-    if (perm !== 'granted') return false;
-
-    setIsSyncing(true);
-    try {
-      await writeBackupToLinkedFile(linkedHandle);
-      return true;
+      await writeBackupToLinkedFile(handle);
+      return { ok: true, fileName: handle.name };
     } catch (error) {
       const msg =
         error instanceof Error ? error.message : 'Failed to write sync file.';
       await updateBackupMetadata({ lastSyncError: msg });
-      return false;
+      return { ok: false, fileName: handle.name, error: msg };
+    } finally {
+      setIsSyncing(false);
+    }
+  }, []);
+
+  const reconnectAndSync = React.useCallback(async (): Promise<SyncActionResult> => {
+    if (!linkedHandle) {
+      return { ok: false, error: 'No linked sync file found.' };
+    }
+    const perm = await requestSyncHandlePermission(linkedHandle);
+    setPermission(perm);
+    if (perm !== 'granted') {
+      return { ok: false, error: 'Write permission was not granted.' };
+    }
+
+    setIsSyncing(true);
+    try {
+      // Check if the linked cloud file has newer or additional heroes from another device
+      // BEFORE overwriting it with local data.
+      try {
+        const remote = await readBackupFromLinkedFile(linkedHandle);
+        if (remote.parsed.ok && remote.parsed.characters.length > 0) {
+          const localChars = await userDb.characters.toArray();
+          const diff = detectCloudAheadOfLocal(remote.parsed.characters, localChars);
+          if (diff.isAhead) {
+            await updateBackupMetadata({ autoSyncEnabled: false });
+            const parts: string[] = [];
+            if (diff.newerCount > 0) parts.push(`${diff.newerCount} newer`);
+            if (diff.missingLocallyCount > 0) {
+              parts.push(`${diff.missingLocallyCount} additional`);
+            }
+            const notice = `Cloud file "${remote.fileName}" has ${parts.join(' and ')} character(s) from another device. Auto-Sync was paused — import below first, or click Sync Now to overwrite the cloud file with local data.`;
+            setPendingPull({
+              fileName: remote.fileName,
+              rawJson: remote.rawJson,
+              notice,
+            });
+            return {
+              ok: false,
+              error: notice,
+              conflict: {
+                fileName: remote.fileName,
+                rawJson: remote.rawJson,
+                newerCount: diff.newerCount,
+                missingLocallyCount: diff.missingLocallyCount,
+              },
+            };
+          }
+        }
+      } catch {
+        // File might be empty or brand new — safe to proceed with write
+      }
+
+      await writeBackupToLinkedFile(linkedHandle);
+      return { ok: true };
+    } catch (error) {
+      const msg =
+        error instanceof Error ? error.message : 'Failed to sync linked file.';
+      await updateBackupMetadata({ lastSyncError: msg });
+      return { ok: false, error: msg };
     } finally {
       setIsSyncing(false);
     }
   }, [linkedHandle]);
 
-  const pullFromLinkedFile = React.useCallback(async () => {
-    if (!linkedHandle) return null;
+  const syncNow = React.useCallback(async (): Promise<SyncActionResult> => {
+    if (!linkedHandle) {
+      return { ok: false, error: 'No linked sync file found.' };
+    }
     let perm = await querySyncHandlePermission(linkedHandle);
     if (perm !== 'granted') {
       perm = await requestSyncHandlePermission(linkedHandle);
     }
     setPermission(perm);
-    if (perm !== 'granted') return null;
+    if (perm !== 'granted') {
+      return { ok: false, error: 'Write permission was not granted.' };
+    }
 
-    return readBackupFromLinkedFile(linkedHandle);
+    setIsSyncing(true);
+    try {
+      await writeBackupToLinkedFile(linkedHandle);
+      setPendingPull(null);
+      return { ok: true };
+    } catch (error) {
+      const msg =
+        error instanceof Error ? error.message : 'Failed to write sync file.';
+      await updateBackupMetadata({ lastSyncError: msg });
+      return { ok: false, error: msg };
+    } finally {
+      setIsSyncing(false);
+    }
   }, [linkedHandle]);
+
+  const pullFromLinkedFile = React.useCallback(async (): Promise<PullActionResult> => {
+    if (!linkedHandle) {
+      return { ok: false, error: 'No linked sync file found.' };
+    }
+    try {
+      let perm = await querySyncHandlePermission(linkedHandle);
+      if (perm !== 'granted') {
+        perm = await requestSyncHandlePermission(linkedHandle);
+      }
+      setPermission(perm);
+      if (perm !== 'granted') {
+        return { ok: false, error: 'Read permission was not granted.' };
+      }
+
+      // Pause auto-sync while reviewing the pulled file so local edits don't overwrite it before import
+      if (meta.autoSyncEnabled) {
+        await updateBackupMetadata({ autoSyncEnabled: false });
+      }
+      const pulled = await readBackupFromLinkedFile(linkedHandle);
+      return { ok: true, pulled };
+    } catch (error) {
+      const msg =
+        error instanceof Error
+          ? error.message
+          : 'Failed to read linked file (it may have been moved or deleted).';
+      await updateBackupMetadata({ lastSyncError: msg });
+      return { ok: false, error: msg };
+    }
+  }, [linkedHandle, meta.autoSyncEnabled]);
 
   const setAutoSyncEnabled = React.useCallback(
     async (enabled: boolean) => {
@@ -294,6 +471,7 @@ export function useCloudBackupSync(): CloudBackupSyncState {
   const unlinkFile = React.useCallback(async () => {
     await unlinkSyncFile();
     setPermission(null);
+    setPendingPull(null);
   }, []);
 
   return {
@@ -303,6 +481,8 @@ export function useCloudBackupSync(): CloudBackupSyncState {
     permission,
     evaluation,
     isSyncing,
+    pendingPull,
+    clearPendingPull,
     linkAndSyncFile,
     reconnectAndSync,
     syncNow,

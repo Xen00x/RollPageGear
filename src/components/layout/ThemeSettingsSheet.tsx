@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Check, Palette, Sparkles } from 'lucide-react';
+import { Check, Palette, Sparkles, X } from 'lucide-react';
 import {
   Drawer,
   DrawerBody,
@@ -16,8 +16,6 @@ import {
   THEME_ACCENTS,
   THEME_BORDERS,
   THEME_SKINS,
-  applyThemeToDom,
-  saveThemeConfig,
   type ThemeAccent,
   type ThemeBorder,
   type ThemeConfig,
@@ -207,9 +205,7 @@ export function ThemeSettingsSheet({
 }: ThemeSettingsSheetProps): React.JSX.Element {
   const applyAndPersist = React.useCallback(
     (next: ThemeConfig) => {
-      applyThemeToDom(next);
       onChange(next);
-      void saveThemeConfig(next);
     },
     [onChange],
   );
@@ -233,13 +229,28 @@ export function ThemeSettingsSheet({
     <Drawer open={open} onOpenChange={onOpenChange}>
       <DrawerContent>
         <DrawerHeader>
-          <div className="flex items-center gap-2">
-            <Palette className="h-5 w-5 text-[var(--fantasy-gold)]" />
-            <DrawerTitle>Theme &amp; Atmosphere</DrawerTitle>
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2">
+                <Palette className="h-5 w-5 text-[var(--fantasy-gold)]" />
+                <DrawerTitle>Theme &amp; Atmosphere</DrawerTitle>
+              </div>
+              <DrawerDescription>
+                Customize your chamber skin, ornamental border style, and sigil accent color.
+              </DrawerDescription>
+            </div>
+            <DrawerClose asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label="Close Theme & Atmosphere"
+                className="min-h-[44px] min-w-[44px] shrink-0 text-[var(--fantasy-muted)] hover:text-foreground"
+              >
+                <X className="h-5 w-5" />
+              </Button>
+            </DrawerClose>
           </div>
-          <DrawerDescription>
-            Customize your chamber skin, ornamental border style, and sigil accent color.
-          </DrawerDescription>
         </DrawerHeader>
 
         <DrawerBody className="space-y-5">
@@ -288,7 +299,7 @@ export function ThemeSettingsSheet({
                           {skinOption.name}
                         </span>
                         {isActive && (
-                          <span className="rounded-[2px] bg-[var(--fantasy-accent)] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[var(--fantasy-btn-text)]">
+                          <span className="rounded-[2px] border border-[var(--fantasy-accent)] bg-[var(--fantasy-btn-mid)] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[var(--fantasy-btn-text)]">
                             Active
                           </span>
                         )}
@@ -392,7 +403,7 @@ export function ThemeSettingsSheet({
                 <div className="flex items-center gap-1.5">
                   <Sparkles className="h-4 w-4 text-[var(--fantasy-gold)]" />
                   <p className="font-fantasy text-sm font-bold text-[var(--fantasy-gold)]">
-                    Live Grimoire Preview
+                    Live Theme Preview
                   </p>
                 </div>
                 <p className="mt-0.5 text-xs text-muted-foreground">

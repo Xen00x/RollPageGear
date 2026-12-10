@@ -383,7 +383,7 @@ function collectStatModifiers(
     if (!inv.equipped || inv.quantity <= 0 || !inv.itemId) continue;
     const item = ctx.items[inv.itemId];
     if (!item?.modifiers) continue;
-    if (item.attunement && inv.attuned === false) continue;
+    if (item.attunement && !inv.attuned) continue;
     modifiers.push(...item.modifiers);
   }
 
@@ -817,7 +817,7 @@ export function computeCharacterSheet(
       const item = inv.itemId ? ctx.items[inv.itemId] : undefined;
       const itemName = item?.name ?? inv.name;
       if (!/robe of the archmagi/i.test(itemName)) return false;
-      if (item?.attunement && inv.attuned === false) return false;
+      if (item?.attunement && !inv.attuned) return false;
       return true;
     }) ||
     character.custom.items.some(
@@ -828,6 +828,7 @@ export function computeCharacterSheet(
     if (!inv.equipped || inv.quantity <= 0 || !inv.itemId) continue;
     const item = ctx.items[inv.itemId];
     if (!item?.armor) continue;
+    if (item.attunement && !inv.attuned) continue;
     if (item.type === 'shield' || item.armor.category === 'shield') {
       if (!equippedShield) equippedShield = item;
     } else if (item.type === 'armor') {
@@ -1758,6 +1759,10 @@ export function computeCharacterSheet(
       attackBonus += exhaustionPenalty;
     }
 
+    const hasWeaponMasteryFeature = unlockedClasses.some((cls) =>
+      cls.features.some((f) => f.name.trim().toLowerCase() === 'weapon mastery'),
+    );
+
     let mastery: string | undefined;
     if (edition === '2024' && w.mastery) {
       if (masteredWeapons.size > 0) {
@@ -1765,7 +1770,7 @@ export function computeCharacterSheet(
         if (masteredWeapons.has(normalizedWeaponName)) {
           mastery = w.mastery;
         }
-      } else {
+      } else if (hasWeaponMasteryFeature) {
         mastery = w.mastery;
       }
     }
@@ -2019,6 +2024,56 @@ export function computeCharacterSheet(
         'short',
         'Cleric',
       );
+    }
+
+    if (classNameLower === 'barbarian' || cls.classId.startsWith('barbarian_')) {
+      const rageMax =
+        cls.level >= 20
+          ? 6
+          : cls.level >= 17
+            ? 6
+            : cls.level >= 12
+              ? 5
+              : cls.level >= 6
+                ? 4
+                : cls.level >= 3
+                  ? 3
+                  : 2;
+      pushResource('rage', 'Rage', rageMax, 'long', 'Barbarian');
+    }
+
+    if ((classNameLower === 'monk' || cls.classId.startsWith('monk_')) && cls.level >= 2) {
+      pushResource(
+        'focus_points',
+        edition === '2024' ? 'Focus Points' : 'Ki Points',
+        cls.level,
+        'short',
+        'Monk',
+      );
+    }
+
+    if ((classNameLower === 'sorcerer' || cls.classId.startsWith('sorcerer_')) && cls.level >= 2) {
+      pushResource('sorcery_points', 'Sorcery Points', cls.level, 'long', 'Sorcerer');
+    }
+
+    if ((classNameLower === 'druid' || cls.classId.startsWith('druid_')) && cls.level >= 2) {
+      const wsMax =
+        edition === '2024'
+          ? cls.level >= 17
+            ? 4
+            : cls.level >= 6
+              ? 3
+              : 2
+          : 2;
+      pushResource('wild_shape', 'Wild Shape', wsMax, 'short', 'Druid');
+    }
+
+    if (classNameLower === 'paladin' || cls.classId.startsWith('paladin_')) {
+      pushResource('lay_on_hands', 'Lay on Hands Pool', cls.level * 5, 'long', 'Paladin');
+      if (cls.level >= 3) {
+        const cdMax = edition === '2024' ? (cls.level >= 11 ? 3 : 2) : 1;
+        pushResource('paladin_channel_divinity', 'Channel Divinity', cdMax, 'short', 'Paladin');
+      }
     }
 
     if (classNameLower === 'wizard' || cls.classId.startsWith('wizard_')) {

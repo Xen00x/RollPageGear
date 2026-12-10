@@ -1,0 +1,19 @@
+/LICENSE
+  Content-Type: text/plain; charset=utf-8
+  X-Content-Type-Options: nosniff
+
+/NOTICE
+  Content-Type: text/plain; charset=utf-8
+  X-Content-Type-Options: nosniff
+
+/licenses.txt
+  Content-Type: text/plain; charset=utf-8
+  X-Content-Type-Options: nosniff
+
+/compendium/NOTICE.txt
+  Content-Type: text/plain; charset=utf-8
+  X-Content-Type-Options: nosniff
+
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin

@@ -108,7 +108,16 @@ export function CharacterSwitcherSheet({
     setBackupOpen(true);
   };
 
+  const [pendingDeleteId, setPendingDeleteId] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (!open) {
+      setPendingDeleteId(null);
+    }
+  }, [open]);
+
   const handleSelect = async (id: string): Promise<void> => {
+    setPendingDeleteId(null);
     await onSelectCharacter(id);
     onOpenChange(false);
   };
@@ -246,17 +255,44 @@ export function CharacterSwitcherSheet({
                       </button>
 
                       {onDeleteCharacter ? (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          aria-label={`Delete ${char.name}`}
-                          title="Delete"
-                          onClick={() => void onDeleteCharacter(char.id)}
-                          className="shrink-0 text-[var(--fantasy-muted)] hover:text-red-400"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
+                        pendingDeleteId === char.id ? (
+                          <div className="flex shrink-0 items-center gap-1">
+                            <Button
+                              type="button"
+                              size="sm"
+                              aria-label={`Confirm delete ${char.name}`}
+                              onClick={async () => {
+                                setPendingDeleteId(null);
+                                await onDeleteCharacter(char.id);
+                              }}
+                              className="fantasy-btn-danger min-h-[38px] rounded-[2px] px-2.5 text-[11px] font-bold"
+                            >
+                              Delete
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="secondary"
+                              aria-label={`Cancel delete ${char.name}`}
+                              onClick={() => setPendingDeleteId(null)}
+                              className="fantasy-btn-iron min-h-[38px] rounded-[2px] px-2 text-[11px] font-semibold"
+                            >
+                              Cancel
+                            </Button>
+                          </div>
+                        ) : (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            aria-label={`Delete ${char.name}`}
+                            title="Delete"
+                            onClick={() => setPendingDeleteId(char.id)}
+                            className="shrink-0 text-[var(--fantasy-muted)] hover:text-red-400"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        )
                       ) : null}
                     </div>
                   );

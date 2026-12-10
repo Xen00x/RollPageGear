@@ -49,6 +49,7 @@ function makeState(
 }
 
 function makeSheet(options: {
+  edition?: '2014' | '2024';
   maxHp?: number;
   conMod?: number;
   hitDice?: ComputedCharacterSheet['hitDice'];
@@ -71,7 +72,7 @@ function makeSheet(options: {
   } as ComputedCharacterSheet['abilities'];
 
   return {
-    edition: '2024',
+    edition: options.edition ?? '2024',
     totalLevel: 5,
     proficiencyBonus: 3,
     abilities: baseAbilities,
@@ -267,7 +268,7 @@ describe('restAndHp', () => {
   });
 
   describe('applyLongRestToState', () => {
-    it('restores full HP, clears tempHp/slots/deathSaves, recovers half Hit Dice (largest first), and reduces exhaustion', () => {
+    it('restores full HP, clears tempHp/slots/deathSaves, recovers half Hit Dice in 2014 (largest first), and reduces exhaustion', () => {
       const state = makeState({
         currentHp: 12,
         tempHp: 7,
@@ -277,6 +278,7 @@ describe('restAndHp', () => {
         activeConditions: ['poisoned', 'exhaustion:3'],
       });
       const sheet = makeSheet({
+        edition: '2014',
         maxHp: 50,
         hitDice: [
           { die: 6, total: 3, used: 2, remaining: 1 },
@@ -285,7 +287,7 @@ describe('restAndHp', () => {
       });
 
       const result = applyLongRestToState(state, sheet);
-      // Total Hit Dice = 6 -> half = 3 restored; largest first: 2 from d12, 1 from d6
+      // 2014: Total Hit Dice = 6 -> half = 3 restored; largest first: 2 from d12, 1 from d6
       expect(result.hpRestored).toBe(38);
       expect(result.hitDiceRestored).toBe(3);
       expect(result.exhaustionReduced).toBe(true);
@@ -296,6 +298,25 @@ describe('restAndHp', () => {
       expect(result.nextState.hitDiceUsed['12']).toBe(0);
       expect(result.nextState.hitDiceUsed['6']).toBe(1);
       expect(result.nextState.activeConditions).toEqual(['poisoned', 'exhaustion:2']);
+    });
+
+    it('recovers ALL spent Hit Dice on Long Rest under 2024 (SRD 5.2) rules', () => {
+      const state = makeState({
+        currentHp: 12,
+        hitDiceUsed: { '12': 2, '6': 2 },
+      });
+      const sheet = makeSheet({
+        edition: '2024',
+        maxHp: 50,
+        hitDice: [
+          { die: 6, total: 3, used: 2, remaining: 1 },
+          { die: 12, total: 3, used: 2, remaining: 1 },
+        ],
+      });
+      const result = applyLongRestToState(state, sheet);
+      expect(result.hitDiceRestored).toBe(4);
+      expect(result.nextState.hitDiceUsed['12']).toBe(0);
+      expect(result.nextState.hitDiceUsed['6']).toBe(0);
     });
 
     it('restores at least 1 Hit Die at level 1 and removes exhaustion:1 / plain exhaustion', () => {

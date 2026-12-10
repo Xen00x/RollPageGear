@@ -118,7 +118,13 @@ const SRD_PI_REPLACEMENTS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\s*If you have a Bastion\s*\(see the \{@book Dungeon Master's Guide\|XDMG\|7\}\), it is destroyed by some calamity beyond your control\./gi, ''],
   [/\s*Almost any non-evil deity can claim influence over this domain, particularly agricultural deities \([^)]+\), sun gods \([^)]+\), gods of healing or endurance \([^)]+\), and gods of home and community \([^)]+\)\./gi, ' Almost any non-evil deity can claim influence over this domain, particularly agricultural deities, sun gods, gods of healing or endurance, and gods of home and community.'],
   [/Deck of Many Things/g, 'Mysterious Deck'],
+  [/\bApparatus of Kwalish\b/gi, 'Apparatus of the Crab'],
+  [/\bHeward's Handy Haversack\b/gi, 'Handy Haversack'],
+  [/\bLolth's Sting\b/gi, "Spider's Sting"],
+  [/\{@spell\s+witch bolt(?:\|[^}]*)?\}/gi, '{@spell hellish rebuke}'],
   [/\{@5etools\s+([^|}]+)(?:\|[^}]*)?\}/gi, '$1'],
+  [/\{@link\s+([^|}]+)\|[^}]+\}/gi, '$1'],
+  [/\s*\{@note\s+[^}]*\}/gi, ''],
   // Strip DMG-only optional Sanity / Dungeon Master's Workshop sentence absent from SRD 5.1 Madness
   [
     /\s*If your game includes the \{@variantrule New Ability Scores: Honor and Sanity\|\|Sanity score\}\s*\(see chapter 9,\s*"Dungeon Master's Workshop"\),\s*a creature makes a Sanity saving throw instead\./gi,
@@ -596,8 +602,30 @@ function buildDatasetFromRaw(
   const featIdResolver = (featName: string, edition: Edition): string | undefined =>
     featLookup.get(`${featName.toLowerCase()}|${edition}`);
 
+  const SRD_CORE_CLASSES = new Set([
+    'Barbarian',
+    'Bard',
+    'Cleric',
+    'Druid',
+    'Fighter',
+    'Monk',
+    'Paladin',
+    'Ranger',
+    'Rogue',
+    'Sorcerer',
+    'Warlock',
+    'Wizard',
+  ]);
+
   const spells = dedupeById(
     normalizeSafely(resolvedSpells, 'spell', (item) => normalizeSpell(item)),
+  ).map((sp) =>
+    srdOnly
+      ? {
+          ...sp,
+          classes: sp.classes.filter((clsName) => SRD_CORE_CLASSES.has(clsName)),
+        }
+      : sp,
   );
   const allowedClassFeatures = srdOnly
     ? raw.classFeatures.filter(isSrdFeatureRecord)

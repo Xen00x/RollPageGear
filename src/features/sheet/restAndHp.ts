@@ -232,7 +232,13 @@ export function applyLongRestToState(
   const hpRestored = Math.max(0, maxHp - state.currentHp);
 
   const totalHitDice = sheet.hitDice.reduce((sum, pool) => sum + pool.total, 0);
-  let restoreBudget = totalHitDice > 0 ? Math.max(1, Math.floor(totalHitDice / 2)) : 0;
+  // 2024 (SRD 5.2): Long Rest restores ALL spent Hit Dice; 2014 (SRD 5.1): half total (min 1)
+  let restoreBudget =
+    totalHitDice > 0
+      ? sheet.edition === '2024'
+        ? totalHitDice
+        : Math.max(1, Math.floor(totalHitDice / 2))
+      : 0;
   let hitDiceRestored = 0;
 
   const nextHitDiceUsed: Record<string, number> = { ...state.hitDiceUsed };

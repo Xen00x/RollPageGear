@@ -195,7 +195,7 @@ function resolveTag(tagName: string, rawBody: string): ParsedSegment[] {
     ];
   }
 
-  if (tag === 'hit') {
+  if (tag === 'hit' || tag === 'd20') {
     const parts = splitTopLevelPipes(rawBody);
     const rawValue = (parts[0] ?? '').trim();
     const display = (parts[1] ?? '').trim();
@@ -297,12 +297,55 @@ function resolveTag(tagName: string, rawBody: string): ParsedSegment[] {
     ];
   }
 
-  // Graceful fallback for unknown tags: {@foo bar|src|disp} -> disp || bar
+  // Tags whose display text is ALWAYS in parts[0] (later pipe segments hold query filters, book codes, or URLs)
+  if (
+    tag === 'filter' ||
+    tag === 'book' ||
+    tag === 'adventure' ||
+    tag === 'link' ||
+    tag === '5etools'
+  ) {
+    const parts = splitTopLevelPipes(rawBody);
+    const display = (parts[0] ?? '').trim();
+    return display ? parseInlineTags(display) : [];
+  }
+
+  if (tag === 'note') {
+    const parts = splitTopLevelPipes(rawBody);
+    const display = (parts[0] ?? '').trim();
+    return display ? parseInlineTags(display) : [];
+  }
+
+  if (tag === 'classfeature' || tag === 'subclassfeature') {
+    const parts = splitTopLevelPipes(rawBody);
+    const display =
+      tag === 'classfeature'
+        ? (parts[5] ?? '').trim() || (parts[0] ?? '').trim()
+        : (parts[7] ?? '').trim() || (parts[0] ?? '').trim();
+    return display ? parseInlineTags(display) : [];
+  }
+
+  if (tag === 'table') {
+    const parts = splitTopLevelPipes(rawBody);
+    const display = (parts[2] ?? '').trim() || (parts[0] ?? '').trim();
+    return display ? parseInlineTags(display) : [];
+  }
+
+  if (tag === 'card') {
+    const parts = splitTopLevelPipes(rawBody);
+    const display = (parts[3] ?? '').trim() || (parts[0] ?? '').trim();
+    return display ? parseInlineTags(display) : [];
+  }
+
+  // Graceful fallback for unknown tags: never pick query filters (`a=b`) or chapter numbers as display text
   const parts = splitTopLevelPipes(rawBody);
   const first = (parts[0] ?? '').trim();
-  const fifth = (parts[4] ?? '').trim();
+  const isMetaSegment = (seg: string): boolean =>
+    seg.length === 0 || seg.includes('=') || /^\d+$/.test(seg);
+  const rawFifth = (parts[4] ?? '').trim();
   const rawThird = (parts[2] ?? '').trim();
-  const third = /^\d+$/.test(rawThird) && parts.length > 3 ? '' : rawThird;
+  const fifth = isMetaSegment(rawFifth) ? '' : rawFifth;
+  const third = isMetaSegment(rawThird) ? '' : rawThird;
   const fallback = fifth || third || first;
   if (!fallback) {
     return [];

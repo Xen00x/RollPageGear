@@ -5,6 +5,7 @@ import { createUserDataDb } from '@/db/userDb';
 import {
   DEFAULT_BACKUP_METADATA,
   computeDataFingerprint,
+  detectCloudAheadOfLocal,
   evaluateBackupReminder,
   loadBackupMetadata,
   readBackupFromLinkedFile,
@@ -235,5 +236,32 @@ describe('cloudSyncService', () => {
     const afterUnlink = await loadBackupMetadata(db);
     expect(afterUnlink.autoSyncEnabled).toBe(false);
     expect(afterUnlink.syncFileName).toBeNull();
+  });
+
+  it('detects when a linked cloud file has newer or additional heroes than local storage', () => {
+    const localHero = createFighter2024Preset();
+    const newerRemoteHero = {
+      ...localHero,
+      revision: localHero.revision + 2,
+      updatedAt: localHero.updatedAt + 60_000,
+    };
+    const extraRemoteHero = {
+      ...localHero,
+      id: 'hero-from-laptop',
+      name: 'Laptop Wizard',
+    };
+
+    expect(detectCloudAheadOfLocal([localHero], [localHero])).toEqual({
+      isAhead: false,
+      newerCount: 0,
+      missingLocallyCount: 0,
+    });
+    expect(
+      detectCloudAheadOfLocal([newerRemoteHero, extraRemoteHero], [localHero]),
+    ).toEqual({
+      isAhead: true,
+      newerCount: 1,
+      missingLocallyCount: 1,
+    });
   });
 });

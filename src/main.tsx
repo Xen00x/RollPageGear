@@ -6,6 +6,7 @@ import '@fontsource/cinzel/800.css';
 import '@fontsource/cinzel-decorative/700.css';
 import '@fontsource/almendra/700.css';
 import App from '@/App';
+import { ErrorBoundary } from '@/components/layout/ErrorBoundary';
 import '@/index.css';
 
 const rootElement = document.getElementById('root');
@@ -16,6 +17,8 @@ if (!rootElement) {
 
 createRoot(rootElement).render(
   <StrictMode>
-    <App />
+    <ErrorBoundary>
+      <App />
+    </ErrorBoundary>
   </StrictMode>,
 );

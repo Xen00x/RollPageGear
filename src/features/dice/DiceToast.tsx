@@ -5,31 +5,48 @@ import { cn } from '@/lib/utils';
 import type { DiceRollResult } from '@/features/dice/diceEngine';
 import { useRollStore } from '@/features/dice/rollStore';
 
+const MAX_VISIBLE_DICE_PER_TERM = 12;
+
 function formatRollDiceParts(result: DiceRollResult): React.ReactNode {
   if (result.terms.length === 0) {
     return <span>{result.modifier}</span>;
   }
 
   return (
-    <span className="inline-flex flex-wrap items-center gap-1">
+    <span className="inline-flex max-w-full flex-wrap items-center gap-1 overflow-hidden">
       {result.terms.map((term, termIdx) => {
         const prefix = term.sign === -1 ? '−' : termIdx > 0 ? '+' : '';
+        const visibleKept = term.keptRolls.slice(0, MAX_VISIBLE_DICE_PER_TERM);
+        const hiddenKept = Math.max(0, term.keptRolls.length - visibleKept.length);
+        const remainingSlots = Math.max(0, MAX_VISIBLE_DICE_PER_TERM - visibleKept.length);
+        const visibleDropped = term.droppedRolls.slice(0, remainingSlots);
+        const hiddenDropped = Math.max(0, term.droppedRolls.length - visibleDropped.length);
+        const totalHidden = hiddenKept + hiddenDropped;
+
         return (
-          <span key={`${termIdx}-${term.sides}`} className="inline-flex items-center gap-0.5">
+          <span
+            key={`${termIdx}-${term.sides}`}
+            className="inline-flex flex-wrap items-center gap-0.5"
+          >
             {prefix ? <span className="text-[var(--fantasy-muted)]">{prefix}</span> : null}
             <span className="text-[var(--fantasy-muted)]">[</span>
-            {term.keptRolls.map((val, idx) => (
+            {visibleKept.map((val, idx) => (
               <React.Fragment key={`k-${idx}`}>
                 {idx > 0 ? <span className="text-[var(--fantasy-muted)]">,</span> : null}
                 <span className="font-semibold text-foreground">{val}</span>
               </React.Fragment>
             ))}
-            {term.droppedRolls.map((val, idx) => (
+            {visibleDropped.map((val, idx) => (
               <React.Fragment key={`d-${idx}`}>
                 <span className="text-[var(--fantasy-muted)]">,</span>
                 <span className="text-[var(--fantasy-muted)]/60 line-through">{val}</span>
               </React.Fragment>
             ))}
+            {totalHidden > 0 ? (
+              <span className="ml-0.5 text-[var(--fantasy-muted)]">
+                … +{totalHidden} more
+              </span>
+            ) : null}
             <span className="text-[var(--fantasy-muted)]">]</span>
           </span>
         );

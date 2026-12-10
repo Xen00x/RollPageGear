@@ -362,11 +362,21 @@ function renderAdditionalSections(
   handlers: InteractiveRendererHandlers,
 ): React.JSX.Element | null {
   if (record.entityType === 'spell' && record.entity.higherLevel?.length) {
+    const firstNode = record.entity.higherLevel[0];
+    const hasOwnHeading =
+      typeof firstNode === 'object' &&
+      firstNode !== null &&
+      !Array.isArray(firstNode) &&
+      'name' in firstNode &&
+      typeof firstNode.name === 'string' &&
+      firstNode.name.trim().length > 0;
     return (
       <div className="space-y-1.5 rounded-[3px] border border-[var(--fantasy-accent)]/45 bg-[var(--fantasy-accent-glow)]/40 p-3">
-        <h4 className="font-fantasy text-xs font-semibold uppercase tracking-widest text-[var(--fantasy-gold)]">
-          At Higher Levels
-        </h4>
+        {!hasOwnHeading ? (
+          <h4 className="font-fantasy text-xs font-semibold uppercase tracking-widest text-[var(--fantasy-gold)]">
+            At Higher Levels
+          </h4>
+        ) : null}
         <EntryRenderer
           entries={record.entity.higherLevel}
           onOpenReference={handlers.onOpenReference}

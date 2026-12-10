@@ -262,4 +262,16 @@ describe('parseInlineTags', () => {
       },
     ]);
   });
+
+  it('renders @filter, @book, @classFeature, and @d20 cleanly without leaking query parameters', () => {
+    expect(
+      parseInlineTags(
+        'Choose from the {@filter Cleric|spells|level=0;1|class=Cleric} list (see {@book chapter 7|XPHB|7}) with {@d20 8}.',
+      ),
+    ).toEqual([
+      { type: 'text', text: 'Choose from the Cleric list (see chapter 7) with ' },
+      { type: 'roll', roll: { kind: 'hit', bonus: 8, displayText: '+8' } },
+      { type: 'text', text: '.' },
+    ]);
+  });
 });

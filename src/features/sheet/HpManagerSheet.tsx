@@ -161,14 +161,14 @@ export function HpManagerSheet({
               <Button
                 type="button"
                 onClick={() => void handleHeal(1)}
-                className="fantasy-btn-primary min-h-[44px] text-base font-bold"
+                className="fantasy-btn-emerald min-h-[44px] text-base font-bold"
               >
                 +1
               </Button>
               <Button
                 type="button"
                 onClick={() => void handleHeal(5)}
-                className="fantasy-btn-primary min-h-[44px] text-base font-bold"
+                className="fantasy-btn-emerald min-h-[44px] text-base font-bold"
               >
                 +5
               </Button>
