@@ -60,6 +60,87 @@ export function canonicalSpellKey(name: string): string {
   return name.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
+/**
+ * Parses a subclass bonus spell reference, which may be either an exact entity ID
+ * (e.g. `shield_phb`), a bare lowercase name (e.g. `branding smite`), or a 5e.tools
+ * reference string with optional source/tag suffixes (e.g. `heroism|phb#c`).
+ */
+export function parseBonusSpellRef(rawRef: string): {
+  raw: string;
+  nameKey: string;
+  sourceHint: string | null;
+} {
+  const withoutHash = rawRef.split('#')[0] ?? rawRef;
+  const [rawNamePart, rawSourcePart] = withoutHash.split('|');
+  const trimmedName = (rawNamePart ?? rawRef).trim();
+  const sourceHint = rawSourcePart?.trim().toLowerCase() || null;
+  // Also handle slug-style IDs like `branding-smite_phb`
+  const slugName = trimmedName.includes('_')
+    ? trimmedName.split('_').slice(0, -1).join(' ').replace(/-/g, ' ')
+    : trimmedName.replace(/-/g, ' ');
+  return {
+    raw: rawRef.trim(),
+    nameKey: canonicalSpellKey(slugName || trimmedName),
+    sourceHint,
+  };
+}
+
+export function buildSpellNameIndex(
+  spells: Iterable<CompendiumSpell>,
+): Map<string, CompendiumSpell[]> {
+  const byName = new Map<string, CompendiumSpell[]>();
+  for (const sp of spells) {
+    const key = canonicalSpellKey(sp.name);
+    const bucket = byName.get(key);
+    if (bucket) {
+      bucket.push(sp);
+    } else {
+      byName.set(key, [sp]);
+    }
+  }
+  return byName;
+}
+
+export function resolveBonusSpellRef(
+  rawRef: string,
+  spellsById: ReadonlyMap<string, CompendiumSpell>,
+  spellsByName: ReadonlyMap<string, CompendiumSpell[]>,
+  preferredEdition?: Edition,
+): CompendiumSpell | null {
+  const trimmed = rawRef.trim();
+  if (!trimmed) return null;
+
+  const exact = spellsById.get(trimmed);
+  if (exact) return exact;
+
+  const { nameKey, sourceHint } = parseBonusSpellRef(trimmed);
+  const candidates = spellsByName.get(nameKey);
+  if (!candidates || candidates.length === 0) return null;
+
+  if (sourceHint) {
+    const bySource = candidates.find(
+      (sp) => sp.source.trim().toLowerCase() === sourceHint,
+    );
+    if (bySource) return bySource;
+  }
+
+  if (preferredEdition) {
+    const editionMatches = candidates.filter((sp) => sp.edition === preferredEdition);
+    if (editionMatches.length > 0) {
+      const coreSource = preferredEdition === '2024' ? 'xphb' : 'phb';
+      return (
+        editionMatches.find(
+          (sp) => sp.source.trim().toLowerCase() === coreSource,
+        ) ??
+        editionMatches[0] ??
+        null
+      );
+    }
+  }
+
+  return candidates[0] ?? null;
+}
+
 function normalizeClassBaseName(
   classDef: CompendiumClass | undefined,
   classId?: string,
@@ -411,6 +492,11 @@ export function computeCharacterSpellQuota(
     const sp = spellsById.get(bId) ?? ctx.spells[bId];
     if (sp) {
       bonusGrantedSpellNames.add(canonicalSpellKey(sp.name));
+    } else {
+      const parsed = parseBonusSpellRef(bId);
+      if (parsed.nameKey) {
+        bonusGrantedSpellNames.add(parsed.nameKey);
+      }
     }
   }
 

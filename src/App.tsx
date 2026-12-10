@@ -321,9 +321,9 @@ export function App(): React.JSX.Element {
                 setBackupOpen(true);
               }}
             >
-              <span className="text-xs font-bold">RollPageGame Backup (.json)</span>
+              <span className="text-xs font-bold">RollPageGear Backup (.json)</span>
               <span className="font-sans text-xs font-normal normal-case tracking-normal text-[var(--fantasy-muted)]">
-                Restore a character or backup bundle exported from RollPageGame.
+                Restore a character or backup bundle exported from RollPageGear.
               </span>
             </button>
             <button

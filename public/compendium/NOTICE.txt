@@ -1,19 +1,19 @@
-ROLLPAGEGAME (RPG) — LICENSES, CREDITS & LEGAL NOTICES
+ROLLPAGEGEAR (RPG) — LICENSES, CREDITS & LEGAL NOTICES
 Website: https://rollpagegear.com/
 
 ===============================================================================
 1. APPLICATION SOURCE CODE (MIT LICENSE)
 ===============================================================================
-Copyright (c) 2026 RollPageGame (https://rollpagegear.com/)
+Copyright (c) 2026 RollPageGear (https://rollpagegear.com/)
 Licensed under the MIT License. See /LICENSE for full text.
 
-RollPageGame (RPG) is an independent, 5E compatible open-source application.
+RollPageGear (RPG) is an independent, 5E compatible open-source application.
 It is not affiliated with, endorsed by, or sponsored by Wizards of the Coast LLC.
 
 Original Artwork & PWA Icon:
-The RollPageGame ("RPG") emblem icon (icon-192.png, icon-512.png,
+The RollPageGear ("RPG") emblem icon (icon-192.png, icon-512.png,
 apple-touch-icon.png) and custom ornamental border SVGs are original assets
-created for RollPageGame and distributed under the MIT License with this
+created for RollPageGear and distributed under the MIT License with this
 application.
 
 ===============================================================================

@@ -29,8 +29,11 @@ import type { CompendiumSpell, CustomSpell, SpellSchool } from '@/db/schemas';
 import { ABILITY_LABELS } from '@/engine/constants';
 import { EntryRenderer } from '@/engine/entryRenderer';
 import {
+  buildSpellNameIndex,
   canonicalSpellKey,
   computeCharacterSpellQuota,
+  parseBonusSpellRef,
+  resolveBonusSpellRef,
 } from '@/engine/spellLimits';
 import { useRollStore } from '@/features/dice/rollStore';
 import { EmptyCharacterState } from '@/features/sheet/EmptyCharacterState';
@@ -200,25 +203,6 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
   const knownTabLabel = isWizardCaster ? 'Spellbook' : 'Known';
   const inBookLabel = isWizardCaster ? 'In Book' : 'Known';
 
-  const bonusSpellIdSet = React.useMemo(() => {
-    const set = new Set<string>();
-    if (!character) return set;
-    for (const clsChoice of character.choices.classes) {
-      if (!clsChoice.subclassId) continue;
-      const sub = ctx.subclasses[clsChoice.subclassId];
-      if (!sub?.bonusSpells) continue;
-      for (const [lvlStr, ids] of Object.entries(sub.bonusSpells)) {
-        const lvl = Number(lvlStr);
-        if (Number.isFinite(lvl) && lvl <= clsChoice.level) {
-          for (const id of ids) {
-            set.add(id);
-          }
-        }
-      }
-    }
-    return set;
-  }, [character, ctx.subclasses]);
-
   const casterClassNames = React.useMemo(() => {
     const names = new Set<string>();
     if (!character) return names;
@@ -245,6 +229,65 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
     }
     return byId;
   }, [ctx.spells, editionSpells]);
+
+  const spellsByCanonicalName = React.useMemo(
+    () => buildSpellNameIndex(mergedCompendiumSpells.values()),
+    [mergedCompendiumSpells],
+  );
+
+  const bonusSpellIdSet = React.useMemo(() => {
+    const set = new Set<string>();
+    if (!character) return set;
+
+    // Collect canonical names already present in prepared/known so unresolved name refs
+    // never create duplicate placeholder entries when the character already stores the spell ID.
+    const existingNameKeys = new Set<string>();
+    for (const id of new Set([...preparedIdSet, ...knownIdSet])) {
+      const sp = mergedCompendiumSpells.get(id);
+      if (sp) {
+        existingNameKeys.add(canonicalSpellKey(sp.name));
+      } else {
+        existingNameKeys.add(parseBonusSpellRef(id).nameKey);
+      }
+    }
+
+    for (const clsChoice of character.choices.classes) {
+      if (!clsChoice.subclassId) continue;
+      const sub = ctx.subclasses[clsChoice.subclassId];
+      if (!sub?.bonusSpells) continue;
+      for (const [lvlStr, refs] of Object.entries(sub.bonusSpells)) {
+        const lvl = Number(lvlStr);
+        if (Number.isFinite(lvl) && lvl <= clsChoice.level) {
+          for (const rawRef of refs) {
+            const matched = resolveBonusSpellRef(
+              rawRef,
+              mergedCompendiumSpells,
+              spellsByCanonicalName,
+              character.edition,
+            );
+            if (matched) {
+              set.add(matched.id);
+              existingNameKeys.add(canonicalSpellKey(matched.name));
+            } else {
+              const parsed = parseBonusSpellRef(rawRef);
+              if (parsed.nameKey && !existingNameKeys.has(parsed.nameKey)) {
+                set.add(rawRef);
+                existingNameKeys.add(parsed.nameKey);
+              }
+            }
+          }
+        }
+      }
+    }
+    return set;
+  }, [
+    character,
+    ctx.subclasses,
+    knownIdSet,
+    mergedCompendiumSpells,
+    preparedIdSet,
+    spellsByCanonicalName,
+  ]);
 
   const missingPreparedSpellIds = React.useMemo(() => {
     if (!character || editionSpells === undefined) return [] as string[];

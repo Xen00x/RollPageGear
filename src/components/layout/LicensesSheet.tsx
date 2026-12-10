@@ -49,7 +49,7 @@ export function LicensesSheet({
                 <span>Licenses &amp; Credits</span>
               </DrawerTitle>
               <DrawerDescription>
-                RollPageGame (RPG) · 5E Compatible · Offline Legal Notices
+                RollPageGear (RPG) · 5E Compatible · Offline Legal Notices
               </DrawerDescription>
             </div>
             <DrawerClose asChild>
@@ -70,10 +70,10 @@ export function LicensesSheet({
           {/* App Identity & Independence */}
           <section className="fantasy-card space-y-2 rounded-[3px] p-3.5">
             <h3 className="font-fantasy text-xs font-bold uppercase tracking-wider text-[var(--fantasy-gold)]">
-              RollPageGame (RPG) — MIT License
+              RollPageGear (RPG) — MIT License
             </h3>
             <p>
-              Copyright &copy; 2026 RollPageGame (
+              Copyright &copy; 2026 RollPageGear (
               <a
                 href="https://rollpagegear.com/"
                 target="_blank"
@@ -86,7 +86,7 @@ export function LicensesSheet({
               SVG border frames are licensed under the MIT License.
             </p>
             <p className="text-[var(--fantasy-muted)]">
-              RollPageGame is an independent 5E compatible project and is not
+              RollPageGear is an independent 5E compatible project and is not
               affiliated with, endorsed by, or sponsored by Wizards of the Coast
               LLC.
             </p>

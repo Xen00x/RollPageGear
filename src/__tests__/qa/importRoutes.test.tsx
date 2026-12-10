@@ -17,7 +17,7 @@ it.each(['Sheet', 'Actions', 'Spells', 'Gear'])('offers both import formats from
   render(<App />);
   fireEvent.click(screen.getByRole('tab', { name: tab }));
   fireEvent.click(await screen.findByRole('button', { name: 'Import Character' }));
-  expect(screen.getByRole('button', { name: /RollPageGame Backup/ })).toBeVisible();
+  expect(screen.getByRole('button', { name: /RollPageGear Backup/ })).toBeVisible();
   expect(screen.getByRole('button', { name: /External Sheet \/ AI Import/ })).toBeVisible();
 });
 
@@ -30,7 +30,7 @@ it('carries v5 JSON from backup into the external converter', async () => {
   fireEvent.click(roster);
   expect(await screen.findByRole('dialog')).toBeVisible();
   fireEvent.click(await screen.findByRole('button', { name: 'Import Character' }));
-  fireEvent.click(await screen.findByRole('button', { name: /RollPageGame Backup/ }));
+  fireEvent.click(await screen.findByRole('button', { name: /RollPageGear Backup/ }));
   fireEvent.click(await screen.findByText('Paste JSON'));
   const raw = JSON.stringify({ data: {
     name: 'Test Bard', classes: [{ level: 4, definition: { name: 'Bard' } }], stats: [{ id: 1, value: 10 }],

@@ -1,4 +1,8 @@
 import { compendiumDb, type CompendiumDB } from '@/db/compendiumDb';
+import {
+  buildSpellNameIndex,
+  resolveBonusSpellRef,
+} from '@/engine/spellLimits';
 import type {
   CharacterRecord,
   CompendiumBackground,
@@ -132,10 +136,14 @@ export async function loadCompendiumContext(
     }
   }
 
-  // Collect spell IDs from prepared spells and unlocked subclass bonusSpells
+  // Collect spell IDs from prepared spells, known spells, and unlocked subclass bonusSpells
   const spellIdSet = new Set<string>(
-    character.choices.preparedSpellIds.filter((id) => id.length > 0),
+    [
+      ...character.choices.preparedSpellIds,
+      ...(character.choices.knownSpellIds ?? []),
+    ].filter((id) => id.length > 0),
   );
+  const rawBonusSpellRefs: string[] = [];
   for (const clsChoice of character.choices.classes) {
     if (!clsChoice.subclassId) continue;
     const sub = subclasses[clsChoice.subclassId];
@@ -144,7 +152,10 @@ export async function loadCompendiumContext(
       const lvl = Number(lvlStr);
       if (Number.isFinite(lvl) && lvl <= clsChoice.level) {
         for (const id of ids) {
-          if (id.length > 0) spellIdSet.add(id);
+          if (id.length > 0) {
+            spellIdSet.add(id);
+            rawBonusSpellRefs.push(id);
+          }
         }
       }
     }
@@ -158,6 +169,29 @@ export async function loadCompendiumContext(
     spellIds.length > 0 ? db.spells.bulkGet(spellIds) : Promise.resolve([]),
   ]);
 
+  const resolvedSpellsRecord = toRecord(spellRows);
+
+  // Resolve any name-based subclass bonusSpells (e.g. "heroism", "branding smite")
+  const unresolvedBonusRefs = rawBonusSpellRefs.filter(
+    (ref) => !resolvedSpellsRecord[ref],
+  );
+  if (unresolvedBonusRefs.length > 0) {
+    const editionSpellList = await db.spells
+      .where('edition')
+      .equals(character.edition)
+      .toArray();
+    const byId = new Map<string, CompendiumSpell>();
+    for (const sp of Object.values(resolvedSpellsRecord)) byId.set(sp.id, sp);
+    for (const sp of editionSpellList) byId.set(sp.id, sp);
+    const byName = buildSpellNameIndex(byId.values());
+    for (const ref of unresolvedBonusRefs) {
+      const matched = resolveBonusSpellRef(ref, byId, byName, character.edition);
+      if (matched) {
+        resolvedSpellsRecord[matched.id] = matched;
+      }
+    }
+  }
+
   return {
     classes,
     subclasses,
@@ -165,6 +199,6 @@ export async function loadCompendiumContext(
     background: background ?? null,
     feats: toRecord(featRows),
     items,
-    spells: toRecord(spellRows),
+    spells: resolvedSpellsRecord,
   };
 }

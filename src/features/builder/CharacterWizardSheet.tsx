@@ -58,6 +58,10 @@ import { resolvePendingChoices, type PendingChoice } from '@/engine/choiceResolv
 import type { CompendiumContext } from '@/engine/compendiumContext';
 import { ABILITY_LABELS, SKILL_LABELS } from '@/engine/constants';
 import { computeCharacterSheet } from '@/engine/modifierPipeline';
+import {
+  buildSpellNameIndex,
+  resolveBonusSpellRef,
+} from '@/engine/spellLimits';
 import { AbilityAllocationControl } from '@/features/builder/AbilityAllocationControl';
 import {
   adjustPointBuy,
@@ -933,11 +937,16 @@ export function CharacterWizardSheet({
 
   const subclassBonusLevel1Spells = React.useMemo(() => {
     if (!selectedSubclass?.bonusSpells) return [] as CompendiumSpell[];
-    const ids = selectedSubclass.bonusSpells['1'] ?? [];
-    return ids
-      .map((id) => spellsById[id])
-      .filter((s): s is CompendiumSpell => Boolean(s));
-  }, [selectedSubclass, spellsById]);
+    const refs = selectedSubclass.bonusSpells['1'] ?? [];
+    const byId = new Map<string, CompendiumSpell>(Object.entries(spellsById));
+    const byName = buildSpellNameIndex(byId.values());
+    const resolved: CompendiumSpell[] = [];
+    for (const ref of refs) {
+      const match = resolveBonusSpellRef(ref, byId, byName, draft.edition);
+      if (match) resolved.push(match);
+    }
+    return resolved;
+  }, [draft.edition, selectedSubclass, spellsById]);
 
   const filteredItems = React.useMemo(() => {
     const query = itemSearch.trim().toLowerCase();

@@ -1,4 +1,4 @@
-# RollPageGame (RPG)
+# RollPageGear (RPG)
 
 **Website:** [rollpagegear.com](https://rollpagegear.com/)
 
@@ -83,7 +83,7 @@ npm run dev
 
 ## Deployment
 
-RollPageGame builds to a 100% static SPA in `dist/` and can be hosted anywhere (e.g. `https://rollpagegear.com/`):
+RollPageGear builds to a 100% static SPA in `dist/` and can be hosted anywhere (e.g. `https://rollpagegear.com/`):
 
 - **Cloudflare Pages / Workers Assets:** Build command `npm run build`, output directory `dist`.
 - **Netlify / Vercel / GitHub Pages:** Upload or deploy `dist/` with SPA fallback to `index.html`.

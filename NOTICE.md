@@ -2,7 +2,7 @@
 
 ## 1. Application Source Code (MIT License)
 
-The source code, original **RPG** crest icon, and ornamental SVG border frames of **RollPageGame (RPG)** (`https://rollpagegear.com/`) are licensed under the MIT License. See [LICENSE](./LICENSE) for full terms.
+The source code, original **RPG** crest icon, and ornamental SVG border frames of **RollPageGear (RPG)** (`https://rollpagegear.com/`) are licensed under the MIT License. See [LICENSE](./LICENSE) for full terms.
 
 ## 2. System Reference Document 5.1 & 5.2 Content (CC-BY-4.0)
 
@@ -17,12 +17,12 @@ The built-in core rules data located in `public/compendium/` contains material d
 - Reformatted tables, dice expressions, and cross-reference tags for interactive rendering.
 - Excluded non-SRD optional features, lore passages, and editorial sidebars so only SRD 5.1 and SRD 5.2 material is distributed.
 
-- RollPageGame (RPG) is an independent **5E compatible** open-source project and is not affiliated with, endorsed by, or sponsored by Wizards of the Coast LLC.
+- RollPageGear (RPG) is an independent **5E compatible** open-source project and is not affiliated with, endorsed by, or sponsored by Wizards of the Coast LLC.
 - Copies of these notices are also bundled offline at `/LICENSE`, `/NOTICE`, `/licenses.txt`, `/compendium/NOTICE.txt`, and inside the in-app **Licenses & Credits** view.
 
 ## 3. Fonts (SIL Open Font License 1.1)
 
-RollPageGame bundles the following self-hosted open-source typefaces via Fontsource under the **SIL Open Font License 1.1**:
+RollPageGear bundles the following self-hosted open-source typefaces via Fontsource under the **SIL Open Font License 1.1**:
 
 - **Cinzel** — Natanael Gama (`@fontsource/cinzel`)
 - **Cinzel Decorative** — Natanael Gama (`@fontsource/cinzel-decorative`)

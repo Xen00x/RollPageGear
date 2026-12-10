@@ -1,6 +1,6 @@
 # Architecture Overview
 
-RollPageGame (RPG) is designed as a **local-first, zero-backend Progressive Web App** with strict separation between immutable/replaceable rules data and mutable user character data.
+RollPageGear (RPG) is designed as a **local-first, zero-backend Progressive Web App** with strict separation between immutable/replaceable rules data and mutable user character data.
 
 ---
 

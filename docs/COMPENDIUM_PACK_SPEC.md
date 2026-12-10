@@ -1,6 +1,6 @@
 # Compendium Pack & Backup Specification
 
-RollPageGame (RPG) ships with a built-in CC-BY-4.0 SRD 5.1 + 5.2 library in `public/compendium/`, and supports importing **custom/homebrew compendium packs** and **character backup bundles** locally in the browser.
+RollPageGear (RPG) ships with a built-in CC-BY-4.0 SRD 5.1 + 5.2 library in `public/compendium/`, and supports importing **custom/homebrew compendium packs** and **character backup bundles** locally in the browser.
 
 ---
 

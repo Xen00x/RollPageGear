@@ -1,6 +1,6 @@
 {
-  "name": "rollpagegame",
-  "description": "RollPageGame (RPG) — Local-first offline 5E compatible character sheet, dice roller, and custom compendium PWA (SRD 5.1 & 5.2)",
+  "name": "rollpagegear",
+  "description": "RollPageGear (RPG) — Local-first offline 5E compatible character sheet, dice roller, and custom compendium PWA (SRD 5.1 & 5.2)",
   "homepage": "https://rollpagegear.com/",
   "license": "MIT",
   "private": true,

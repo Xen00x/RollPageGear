@@ -25,7 +25,7 @@ export default defineConfig({
         skipWaiting: true,
       },
       manifest: {
-        name: 'RollPageGame',
+        name: 'RollPageGear',
         short_name: 'RPG',
         description:
           'Local-first offline 5E compatible character sheet, dice roller, and custom compendium PWA (SRD 5.1 & 5.2)',

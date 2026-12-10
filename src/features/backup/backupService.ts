@@ -104,7 +104,7 @@ export async function shareOrDownloadBackup(
       if (canShareFiles) {
         await navigator.share({
           files: [file],
-          title: 'RollPageGame Backup',
+          title: 'RollPageGear Backup',
           text: `Characters in backup: ${bundle.characters.length}`,
         });
         return 'shared';
