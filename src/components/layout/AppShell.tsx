@@ -205,7 +205,7 @@ export function AppShell({
               </div>
               <div className="min-w-0 flex-1">
                 <h1 className="font-display truncate text-sm font-bold tracking-wide text-[var(--fantasy-gold)]">
-                  Characters <ChevronDown className="inline h-4 w-4" />
+                  RollPageGear <ChevronDown className="inline h-4 w-4" />
                 </h1>
                 <div className="flex items-center gap-1.5 text-[11px] leading-tight text-[var(--fantasy-muted)]">
                   {syncStatus === 'syncing' ? (

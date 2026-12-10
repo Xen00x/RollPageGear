@@ -31,6 +31,11 @@ export function EmptyCharacterState({
           <UserCheck className="h-6 w-6" />
         </div>
         <div className="space-y-1">
+          {!isLoading && !hasCharacters ? (
+            <p className="font-fantasy text-[11px] font-semibold uppercase tracking-widest text-[var(--fantasy-muted)]">
+              RollPageGear · Character Sheets for 5e 2014+2024
+            </p>
+          ) : null}
           <h2 className="font-fantasy text-base font-bold text-[var(--fantasy-gold)]">
             {isLoading
               ? loadingTitle

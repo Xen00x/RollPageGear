@@ -28,7 +28,7 @@ export default defineConfig({
         name: 'RollPageGear',
         short_name: 'RPG',
         description:
-          'Local-first offline 5E compatible character sheet, dice roller, and custom compendium PWA (SRD 5.1 & 5.2)',
+          'Character Sheets for 5e 2014+2024 — local-first offline PWA with dice roller and custom compendium',
         id: '/',
         start_url: '/',
         scope: '/',
