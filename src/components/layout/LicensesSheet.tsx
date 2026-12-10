@@ -22,16 +22,17 @@ const RUNTIME_LIBRARIES: ReadonlyArray<{
   license: string;
   author: string;
 }> = [
-  { name: 'React & React DOM', license: 'MIT', author: 'Meta Platforms, Inc.' },
-  { name: 'Lucide Icons (0.483.0)', license: 'ISC', author: 'Lucide Contributors' },
-  { name: 'Dexie.js & dexie-react-hooks', license: 'Apache-2.0', author: 'David Fahlander' },
-  { name: 'MiniSearch', license: 'MIT', author: 'Luca Ongaro' },
-  { name: 'Zustand', license: 'MIT', author: 'Poimandres' },
-  { name: 'Zod', license: 'MIT', author: 'Colin McDonnell' },
-  { name: 'Vaul', license: 'MIT', author: 'Emil Kowalski' },
-  { name: 'Radix UI Slot', license: 'MIT', author: 'WorkOS / Radix UI' },
-  { name: 'class-variance-authority', license: 'Apache-2.0', author: 'Joe Bell' },
-  { name: 'clsx & tailwind-merge', license: 'MIT', author: 'Luke Edwards / Dany Castillo' },
+  { name: 'react & react-dom (19.3.1)', license: 'MIT', author: 'Meta Platforms, Inc.' },
+  { name: 'lucide-react (0.483.0)', license: 'ISC', author: 'Lucide Contributors' },
+  { name: 'dexie (4.4.7) & dexie-react-hooks (1.1.7)', license: 'Apache-2.0', author: 'David Fahlander' },
+  { name: 'minisearch (7.2.0)', license: 'MIT', author: 'Luca Ongaro' },
+  { name: 'zustand (5.1.0)', license: 'MIT', author: 'Poimandres' },
+  { name: 'zod (3.25.76)', license: 'MIT', author: 'Colin McDonnell' },
+  { name: 'vaul (1.1.2)', license: 'MIT', author: 'Emil Kowalski' },
+  { name: '@radix-ui/react-slot (1.5.3)', license: 'MIT', author: 'WorkOS / Radix UI' },
+  { name: 'class-variance-authority (0.7.1)', license: 'Apache-2.0', author: 'Joe Bell' },
+  { name: 'clsx (2.1.1)', license: 'MIT', author: 'Luke Edwards' },
+  { name: 'tailwind-merge (3.7.3)', license: 'MIT', author: 'Dany Castillo' },
 ];
 
 export function LicensesSheet({
@@ -236,6 +237,15 @@ export function LicensesSheet({
                 className="inline-flex items-center gap-1 text-[var(--fantasy-gold)] underline"
               >
                 <span>/NOTICE</span>
+                <ExternalLink className="h-3 w-3" />
+              </a>
+              <a
+                href="/licenses.txt"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-[var(--fantasy-gold)] underline"
+              >
+                <span>/licenses.txt (Full Texts)</span>
                 <ExternalLink className="h-3 w-3" />
               </a>
               <a

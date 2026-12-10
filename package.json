@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "vite",
     "etl": "tsx scripts/build-compendium.ts",
+    "licenses": "tsx scripts/generate-licenses.ts",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

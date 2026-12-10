@@ -119,6 +119,20 @@ const SRD_PI_REPLACEMENTS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\s*Almost any non-evil deity can claim influence over this domain, particularly agricultural deities \([^)]+\), sun gods \([^)]+\), gods of healing or endurance \([^)]+\), and gods of home and community \([^)]+\)\./gi, ' Almost any non-evil deity can claim influence over this domain, particularly agricultural deities, sun gods, gods of healing or endurance, and gods of home and community.'],
   [/Deck of Many Things/g, 'Mysterious Deck'],
   [/\{@5etools\s+([^|}]+)(?:\|[^}]*)?\}/gi, '$1'],
+  // Strip DMG-only optional Sanity / Dungeon Master's Workshop sentence absent from SRD 5.1 Madness
+  [
+    /\s*If your game includes the \{@variantrule New Ability Scores: Honor and Sanity\|\|Sanity score\}\s*\(see chapter 9,\s*"Dungeon Master's Workshop"\),\s*a creature makes a Sanity saving throw instead\./gi,
+    '',
+  ],
+  [
+    /\s*instead of the spell effects in the \{@book Player's Handbook\|PHB\}\./gi,
+    ' instead of the spell effects.',
+  ],
+  // Strip DMG-only Oathbreaker reference from 2014 Breaking Your Oath if encountered anywhere
+  [
+    /,\s*or perhaps to take the Oathbreaker paladin option that appears in the Dungeon Master's Guide/gi,
+    '',
+  ],
 ];
 
 function isNonSrdEntryNode(node: unknown): boolean {
@@ -134,10 +148,20 @@ function isNonSrdEntryNode(node: unknown): boolean {
   }
   if (typeof node === 'object' && node !== null && !Array.isArray(node)) {
     const obj = node as Record<string, unknown>;
-    // Strip DMG-only DM advice sidebars not present in SRD 5.1 / 5.2 (e.g. "A Question of Enmity" on Mysterious Deck)
+    // Strip non-SRD flavor/DM-advice sidebars absent from SRD 5.1 / 5.2:
+    // - "A Question of Enmity" (DMG/XDMG Mysterious Deck)
+    // - "A Bard's Repertoire" (XPHB flavor sidebar absent from SRD 5.2 / 5.2.1)
     if (
       (obj.type === 'inset' || obj.type === 'entries') &&
-      obj.name === 'A Question of Enmity'
+      (obj.name === 'A Question of Enmity' || obj.name === "A Bard's Repertoire")
+    ) {
+      return true;
+    }
+    // Strip 2014 PHB "Breaking Your Oath" inset containing DMG-only Oathbreaker reference
+    if (
+      obj.type === 'inset' &&
+      obj.name === 'Breaking Your Oath' &&
+      JSON.stringify(obj).includes('Oathbreaker')
     ) {
       return true;
     }

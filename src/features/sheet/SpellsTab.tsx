@@ -502,6 +502,11 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
     spell: DisplaySpell,
     asRitual = false,
   ): Promise<void> => {
+    if (spell.isMissingFromCompendium || spell.level < 0) {
+      setCompendiumSourceOpen(true);
+      return;
+    }
+
     if (asRitual && spell.ritual) {
       setCastFeedback({
         message: `Cast "${spell.name}" as a ritual (no slot expended).`,
@@ -1065,7 +1070,18 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                       </button>
 
                       {/* Mode-specific unambiguous right-side status & actions */}
-                      {mode === 'prepared' ? (
+                      {spell.isMissingFromCompendium ? (
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setCompendiumSourceOpen(true)}
+                            aria-label={`Open Compendium Sources for ${spell.name}`}
+                            className="fantasy-btn-iron inline-flex min-h-[44px] items-center justify-center rounded-[2px] px-3 text-xs font-semibold transition-all touch-manipulation active:scale-[0.97]"
+                          >
+                            Sources
+                          </button>
+                        </div>
+                      ) : mode === 'prepared' ? (
                         <div className="flex shrink-0 items-center gap-1.5">
                           {!spell.isCustom && !isLockedBonus ? (
                             <button

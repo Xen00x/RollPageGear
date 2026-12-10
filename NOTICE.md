@@ -30,9 +30,16 @@ RollPageGear bundles the following self-hosted open-source typefaces via Fontsou
 
 ## 4. Open-Source Dependencies
 
-Verified against `package.json` / `package-lock.json`:
-- **React & React DOM** — MIT License
-- **Lucide Icons (0.483.0)** — ISC License
-- **Dexie.js & dexie-react-hooks** — Apache License 2.0
-- **MiniSearch, Zustand, Zod, Vaul, Radix UI Slot, clsx, tailwind-merge, vite-plugin-pwa** — MIT License
-- **class-variance-authority** — Apache License 2.0
+Verified against `package-lock.json` (verbatim license texts and NOTICE files for all 41 bundled runtime packages are included in [`public/licenses.txt`](./public/licenses.txt)):
+- **react & react-dom (`19.3.1`)** — MIT License
+- **lucide-react (`0.483.0`)** — ISC License
+- **dexie (`4.4.7`) & dexie-react-hooks (`1.1.7`)** — Apache License 2.0
+- **minisearch (`7.2.0`)** — MIT License
+- **zustand (`5.1.0`)** — MIT License
+- **zod (`3.25.76`)** — MIT License
+- **vaul (`1.1.2`)** — MIT License
+- **@radix-ui/react-slot (`1.5.3`)** — MIT License
+- **class-variance-authority (`0.7.1`)** — Apache License 2.0
+- **clsx (`2.1.1`)** — MIT License
+- **tailwind-merge (`3.7.3`)** — MIT License
+- **@fontsource/cinzel, @fontsource/cinzel-decorative, @fontsource/almendra (`5.3.1`)** — SIL Open Font License 1.1

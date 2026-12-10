@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   ChevronDown,
   Dices,
+  ExternalLink,
   Crosshair,
   Eye,
   Flame,
@@ -25,6 +26,7 @@ import {
   UserRound,
   UsersRound,
   VenetianMask,
+  X,
   Zap,
   type LucideIcon,
 } from 'lucide-react';
@@ -138,6 +140,12 @@ export function AppShell({
     window.addEventListener('keydown', handleGlobalKeyDown);
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
   }, [setActiveTab]);
+
+  const [dismissedMigrationBanner, setDismissedMigrationBanner] =
+    React.useState(false);
+  const isLegacyWorkersDomain =
+    typeof window !== 'undefined' &&
+    window.location.hostname.endsWith('.workers.dev');
 
   return (
     <div className="fantasy-backdrop relative flex h-full w-full flex-col overflow-hidden text-foreground">
@@ -282,6 +290,47 @@ export function AppShell({
         className="order-2 lg:order-3 flex-1 overflow-y-auto overscroll-contain pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
       >
         <div className="mx-auto w-full max-w-6xl px-3 pt-3 pb-[calc(5.75rem+env(safe-area-inset-bottom))] md:px-5 md:pt-4 lg:px-6 lg:py-5">
+          {isLegacyWorkersDomain && !dismissedMigrationBanner ? (
+            <div
+              role="status"
+              className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-[3px] border border-amber-500/45 bg-amber-950/40 px-3 py-2.5 text-xs text-amber-100"
+            >
+              <div className="min-w-0 flex-1 leading-snug">
+                <strong className="font-semibold text-amber-200">
+                  RollPageGear has moved to rollpagegear.com.
+                </strong>{' '}
+                Browser storage is separate per domain — export a Full Backup here
+                first, then import it on the new domain to transfer your heroes.
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setBackupOpen(true)}
+                  className="fantasy-btn-primary inline-flex min-h-[36px] items-center gap-1.5 rounded-[2px] px-2.5 text-[11px] font-bold touch-manipulation"
+                >
+                  <HardDriveDownload className="h-3.5 w-3.5" />
+                  <span>Full Backup</span>
+                </button>
+                <a
+                  href="https://rollpagegear.com/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="fantasy-btn-iron inline-flex min-h-[36px] items-center gap-1 rounded-[2px] px-2.5 text-[11px] font-bold touch-manipulation"
+                >
+                  <span>rollpagegear.com</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setDismissedMigrationBanner(true)}
+                  aria-label="Dismiss migration notice"
+                  className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-[2px] text-amber-200/80 hover:bg-black/30 hover:text-amber-100 touch-manipulation"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          ) : null}
           {children}
         </div>
       </main>

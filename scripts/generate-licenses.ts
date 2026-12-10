@@ -1,0 +1,139 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+interface LockPackage {
+  version?: string;
+  license?: string;
+  dev?: boolean;
+  devOptional?: boolean;
+}
+
+interface LockFile {
+  packages: Record<string, LockPackage>;
+}
+
+const ROOT = process.cwd();
+const lock = JSON.parse(
+  fs.readFileSync(path.join(ROOT, 'package-lock.json'), 'utf8'),
+) as LockFile;
+const rootLicense = fs.readFileSync(path.join(ROOT, 'LICENSE'), 'utf8').trim();
+
+const prodPackages = Object.entries(lock.packages)
+  .filter(([key, pkg]) => key.startsWith('node_modules/') && !pkg.dev && !pkg.devOptional)
+  .map(([key, pkg]) => {
+    const name = key.replace(/^node_modules\//, '');
+    const pkgDir = path.join(ROOT, key);
+    const files = fs.existsSync(pkgDir)
+      ? fs
+          .readdirSync(pkgDir)
+          .filter((f) => /^(license|licence|notice|copying|copyrightnotice)/i.test(f))
+          .sort()
+      : [];
+    const texts: { file: string; content: string }[] = [];
+    for (const f of files) {
+      const full = path.join(pkgDir, f);
+      if (fs.statSync(full).isFile()) {
+        texts.push({ file: f, content: fs.readFileSync(full, 'utf8').trim() });
+      }
+    }
+    return {
+      name,
+      version: pkg.version ?? 'unknown',
+      license: pkg.license ?? 'Unknown',
+      texts,
+    };
+  })
+  .filter((p) => !p.name.startsWith('@types/'))
+  .sort((a, b) => a.name.localeCompare(b.name));
+
+const SRD_AND_PROJECT_HEADER = `ROLLPAGEGEAR (RPG) — LICENSES, CREDITS & LEGAL NOTICES
+========================================================================
+Website: https://rollpagegear.com/
+Source:  https://github.com/Xen00x/RollPageGear
+
+1. APPLICATION SOURCE CODE & ORIGINAL ASSETS (MIT LICENSE)
+------------------------------------------------------------------------
+${rootLicense}
+
+RollPageGear (RPG) is an independent, 5E compatible open-source application.
+It is not affiliated with, endorsed by, or sponsored by Wizards of the Coast LLC.
+
+The RollPageGear ("RPG") emblem icon (icon-192.png, icon-512.png,
+apple-touch-icon.png) and all ornamental SVG card border frames were originally
+created for RollPageGear and are distributed under the MIT License above.
+
+2. BUILT-IN RULES COMPENDIUM — CREATIVE COMMONS ATTRIBUTION 4.0 (CC BY 4.0)
+------------------------------------------------------------------------
+The built-in compendium bundled under /compendium/ contains material taken
+from the System Reference Document 5.1 ("SRD 5.1") and the System Reference
+Document 5.2 ("SRD 5.2"):
+
+  This work includes material taken from the System Reference Document 5.1
+  ("SRD 5.1") by Wizards of the Coast LLC and available at
+  https://dnd.wizards.com/resources/systems-reference-document. The SRD 5.1
+  is licensed under the Creative Commons Attribution 4.0 International License
+  available at https://creativecommons.org/licenses/by/4.0/legalcode.
+
+  This work includes material from the System Reference Document 5.2 ("SRD 5.2")
+  by Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd.
+  The SRD 5.2 is licensed under the Creative Commons Attribution 4.0
+  International License, available at
+  https://creativecommons.org/licenses/by/4.0/legalcode.
+
+Statement of Modifications (CC BY 4.0 Section 3(a)(1)(B)):
+  SRD 5.1 and SRD 5.2 entries have been transformed into structured JSON
+  records for offline IndexedDB indexing, search, and interactive character
+  sheet calculation. All non-SRD books, optional variant class features,
+  setting-specific lore, and non-SRD editorial sidebars have been excluded
+  from the built-in compendium.
+
+3. BUNDLED RUNTIME DEPENDENCIES & SELF-HOSTED FONTS (LOCKFILE-VERIFIED)
+------------------------------------------------------------------------
+All versions below match package-lock.json exactly:
+`;
+
+const summaryLines = prodPackages.map(
+  (p) => `- ${p.name}@${p.version} (${p.license})`,
+);
+
+const noticeBody = `${SRD_AND_PROJECT_HEADER}${summaryLines.join('\n')}
+
+Full verbatim third-party license texts and copyright notices are bundled in:
+  /licenses.txt
+`;
+
+const fullLicenseSections = prodPackages.map((p) => {
+  const header = `========================================================================
+Package: ${p.name}@${p.version}
+License: ${p.license}
+========================================================================`;
+  if (p.texts.length === 0) {
+    return `${header}\n(Declared "${p.license}" in package.json; no standalone LICENSE file shipped in npm tarball.)`;
+  }
+  const body = p.texts
+    .map((t) => `--- ${t.file} ---\n${t.content}`)
+    .join('\n\n');
+  return `${header}\n${body}`;
+});
+
+const fullLicensesTxt = `${SRD_AND_PROJECT_HEADER}${summaryLines.join('\n')}
+
+4. FULL THIRD-PARTY LICENSE TEXTS & COPYRIGHT NOTICES
+------------------------------------------------------------------------
+The following license texts and NOTICE files are reproduced verbatim from the
+installed packages resolved in package-lock.json.
+
+${fullLicenseSections.join('\n\n')}
+`;
+
+fs.writeFileSync(path.join(ROOT, 'public', 'licenses.txt'), fullLicensesTxt, 'utf8');
+fs.writeFileSync(path.join(ROOT, 'public', 'NOTICE'), noticeBody, 'utf8');
+fs.writeFileSync(
+  path.join(ROOT, 'public', 'compendium', 'NOTICE.txt'),
+  noticeBody,
+  'utf8',
+);
+
+console.log(
+  `Generated public/licenses.txt (${fullLicensesTxt.length} bytes, ${prodPackages.length} packages), public/NOTICE, and public/compendium/NOTICE.txt.`,
+);
