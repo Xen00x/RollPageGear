@@ -30,7 +30,7 @@ RollPageGear bundles the following self-hosted open-source typefaces via Fontsou
 
 ## 4. Open-Source Dependencies
 
-Verified against `package-lock.json` (verbatim license texts and NOTICE files for all 41 bundled runtime packages are included in [`public/licenses.txt`](./public/licenses.txt)):
+Verified against `package-lock.json` (verbatim license texts and NOTICE files for all 45 bundled runtime and Service Worker packages are included in [`public/licenses.txt`](./public/licenses.txt)):
 - **react & react-dom (`19.3.1`)** — MIT License
 - **lucide-react (`0.483.0`)** — ISC License
 - **dexie (`4.4.7`) & dexie-react-hooks (`1.1.7`)** — Apache License 2.0
@@ -42,4 +42,5 @@ Verified against `package-lock.json` (verbatim license texts and NOTICE files fo
 - **class-variance-authority (`0.7.1`)** — Apache License 2.0
 - **clsx (`2.1.1`)** — MIT License
 - **tailwind-merge (`3.7.3`)** — MIT License
+- **workbox-core, workbox-precaching, workbox-routing, workbox-strategies (`7.4.1`)** — MIT License (Google LLC, bundled into `sw.js`)
 - **@fontsource/cinzel, @fontsource/cinzel-decorative, @fontsource/almendra (`5.3.1`)** — SIL Open Font License 1.1

@@ -33,6 +33,11 @@ const RUNTIME_LIBRARIES: ReadonlyArray<{
   { name: 'class-variance-authority (0.7.1)', license: 'Apache-2.0', author: 'Joe Bell' },
   { name: 'clsx (2.1.1)', license: 'MIT', author: 'Luke Edwards' },
   { name: 'tailwind-merge (3.7.3)', license: 'MIT', author: 'Dany Castillo' },
+  {
+    name: 'Workbox (core, precaching, routing, strategies 7.4.1)',
+    license: 'MIT',
+    author: 'Google LLC',
+  },
 ];
 
 export function LicensesSheet({

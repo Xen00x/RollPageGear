@@ -18,8 +18,22 @@ const lock = JSON.parse(
 ) as LockFile;
 const rootLicense = fs.readFileSync(path.join(ROOT, 'LICENSE'), 'utf8').trim();
 
+// Runtime packages bundled into the published PWA Service Worker (dist/sw.js + dist/workbox-*.js)
+// even though their parent generator (vite-plugin-pwa) is listed in devDependencies.
+const BUNDLED_SW_PACKAGES = new Set([
+  'workbox-core',
+  'workbox-precaching',
+  'workbox-routing',
+  'workbox-strategies',
+]);
+
 const prodPackages = Object.entries(lock.packages)
-  .filter(([key, pkg]) => key.startsWith('node_modules/') && !pkg.dev && !pkg.devOptional)
+  .filter(([key, pkg]) => {
+    if (!key.startsWith('node_modules/')) return false;
+    const pkgName = key.replace(/^node_modules\//, '');
+    if (BUNDLED_SW_PACKAGES.has(pkgName)) return true;
+    return !pkg.dev && !pkg.devOptional;
+  })
   .map(([key, pkg]) => {
     const name = key.replace(/^node_modules\//, '');
     const pkgDir = path.join(ROOT, key);
