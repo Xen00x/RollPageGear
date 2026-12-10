@@ -49,6 +49,7 @@
     "typescript": "^5.8.2",
     "vite": "^6.2.0",
     "vite-plugin-pwa": "^0.21.1",
-    "vitest": "^3.0.9"
+    "vitest": "^3.0.9",
+    "wrangler": "^4.173.1"
   }
 }

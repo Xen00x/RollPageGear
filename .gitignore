@@ -3,6 +3,7 @@ node_modules/
 dist/
 coverage/
 .vite/
+.wrangler/
 
 # Local private data, personal exports & local-only helper scripts
 data/
@@ -16,6 +17,7 @@ docs/REVIEW_LOG.md
 # Environment & Logs
 .env
 .env.*
+.dev.vars*
 *.log
 npm-debug.log*
 
