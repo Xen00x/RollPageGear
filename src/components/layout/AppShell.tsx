@@ -7,6 +7,7 @@ import {
   Brain,
   CheckCircle2,
   ChevronDown,
+  Cloud,
   Dices,
   ExternalLink,
   Crosshair,
@@ -34,6 +35,7 @@ import { BottomTabBar } from '@/components/layout/BottomTabBar';
 import { ThemeSettingsSheet } from '@/components/layout/ThemeSettingsSheet';
 import { Badge } from '@/components/ui/badge';
 import type { Edition } from '@/db/schemas';
+import type { CloudBackupSyncState } from '@/features/backup/useCloudBackupSync';
 import { EntityPreviewSheet } from '@/features/compendium/EntityPreviewSheet';
 import { DiceToast } from '@/features/dice/DiceToast';
 import { DiceTraySheet } from '@/features/dice/DiceTraySheet';
@@ -63,12 +65,14 @@ export interface AppShellProps {
   children: React.ReactNode;
   characterSummary?: CharacterHeaderSummary | null;
   onOpenCharacterSwitcher?: () => void;
+  cloudSync?: CloudBackupSyncState;
 }
 
 export function AppShell({
   children,
   characterSummary,
   onOpenCharacterSwitcher,
+  cloudSync,
 }: AppShellProps): React.JSX.Element {
   const ClassIcon = classIcons.get(characterSummary?.className?.trim().toLowerCase() ?? '') ?? UserRound;
   const activeTab = useAppStore((s) => s.activeTab);
@@ -262,11 +266,28 @@ export function AppShell({
               type="button"
               onClick={() => setBackupOpen(true)}
               aria-label="Open Backup & Export"
-              title="Backup & Export"
-              className="fantasy-btn-iron inline-flex min-h-[42px] min-w-[42px] shrink-0 items-center justify-center gap-1.5 rounded-[2px] px-2 text-foreground transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fantasy-accent)] md:px-3"
+              title={
+                cloudSync?.evaluation.status === 'auto-synced'
+                  ? `Backup & Cloud Sync active (${cloudSync.meta.syncFileName ?? 'linked'})`
+                  : cloudSync?.evaluation.shouldShowHeaderDot === 'amber'
+                    ? 'Backup recommended — unsaved local changes'
+                    : 'Backup & Export'
+              }
+              className="fantasy-btn-iron relative inline-flex min-h-[42px] min-w-[42px] shrink-0 items-center justify-center gap-1.5 rounded-[2px] px-2 text-foreground transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fantasy-accent)] md:px-3"
             >
               <HardDriveDownload className="h-[18px] w-[18px] shrink-0" />
               <span className="hidden text-xs font-bold md:inline">Backup</span>
+              {cloudSync?.evaluation.shouldShowHeaderDot === 'emerald' ? (
+                <span
+                  aria-label="Cloud auto-sync active"
+                  className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border border-[var(--fantasy-surface)] bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.75)]"
+                />
+              ) : cloudSync?.evaluation.shouldShowHeaderDot === 'amber' ? (
+                <span
+                  aria-label="Backup recommended"
+                  className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border border-[var(--fantasy-surface)] bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.8)]"
+                />
+              ) : null}
             </button>
 
             <button
@@ -327,6 +348,62 @@ export function AppShell({
                   className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-[2px] text-amber-200/80 hover:bg-black/30 hover:text-amber-100 touch-manipulation"
                 >
                   <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          ) : null}
+          {!isLegacyWorkersDomain && cloudSync?.evaluation.shouldShowBanner ? (
+            <div
+              role="status"
+              className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-[3px] border border-amber-500/40 bg-amber-950/35 px-3 py-2 text-xs text-amber-100"
+            >
+              <div className="flex min-w-0 flex-1 items-start gap-2 leading-snug">
+                <Cloud className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+                {cloudSync.evaluation.status === 'needs-reconnect' ? (
+                  <span>
+                    <strong className="font-semibold text-amber-200">
+                      Reconnect Cloud Sync ({cloudSync.meta.syncFileName ?? 'sync file'}).
+                    </strong>{' '}
+                    Your browser requires a quick one-tap confirmation after restarting to resume auto-saving.
+                  </span>
+                ) : (
+                  <span>
+                    <strong className="font-semibold text-amber-200">
+                      {cloudSync.evaluation.status === 'never-backed-up'
+                        ? 'Protect your characters with a backup.'
+                        : 'You have unbacked-up character changes.'}
+                    </strong>{' '}
+                    {cloudSync.supported
+                      ? 'Save a quick backup or link a Cloud Sync file (Google Drive / iCloud / OneDrive) for automatic saves.'
+                      : 'Save a quick backup to iCloud Drive, Files, or Google Drive so browser data clears cannot lose your heroes.'}
+                  </span>
+                )}
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                {cloudSync.evaluation.status === 'needs-reconnect' ? (
+                  <button
+                    type="button"
+                    onClick={() => void cloudSync.reconnectAndSync()}
+                    className="fantasy-btn-primary inline-flex min-h-[36px] items-center gap-1.5 rounded-[2px] px-2.5 text-[11px] font-bold touch-manipulation"
+                  >
+                    <span>Reconnect</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setBackupOpen(true)}
+                    className="fantasy-btn-primary inline-flex min-h-[36px] items-center gap-1.5 rounded-[2px] px-2.5 text-[11px] font-bold touch-manipulation"
+                  >
+                    <HardDriveDownload className="h-3.5 w-3.5" />
+                    <span>Backup / Sync</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void cloudSync.snoozeReminder(24)}
+                  className="fantasy-btn-iron inline-flex min-h-[36px] items-center rounded-[2px] px-2.5 text-[11px] font-semibold touch-manipulation"
+                >
+                  Later (24h)
                 </button>
               </div>
             </div>

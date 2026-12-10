@@ -4,6 +4,7 @@ import { compendiumClient } from '@/db/compendiumClient';
 import type { CharacterRecord } from '@/db/schemas';
 import { CompendiumShellView } from '@/features/compendium/CompendiumShellView';
 import { requestPersistentStorage } from '@/features/backup/storagePersistence';
+import { useCloudBackupSync } from '@/features/backup/useCloudBackupSync';
 import {
   Drawer,
   DrawerBody,
@@ -197,6 +198,7 @@ export function App(): React.JSX.Element {
   ]);
 
   const api = useActiveCharacter();
+  const cloudSync = useCloudBackupSync();
   const primaryClassId = api.character?.choices.classes[0]?.classId;
 
   const characterSummary: CharacterHeaderSummary | null = api.character
@@ -215,6 +217,7 @@ export function App(): React.JSX.Element {
     <AppShell
       characterSummary={characterSummary}
       onOpenCharacterSwitcher={() => setCharacterSwitcherOpen(true)}
+      cloudSync={cloudSync}
     >
       {activeTab === 'overview' ? (
         <OverviewTab api={api} />
@@ -285,6 +288,7 @@ export function App(): React.JSX.Element {
             onOpenChange={setBackupOpen}
             activeCharacter={api.character}
             allCharacters={api.characters}
+            cloudSync={cloudSync}
             onImported={async (id) => {
               await api.selectCharacter(id);
             }}

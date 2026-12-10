@@ -1,17 +1,23 @@
 import * as React from 'react';
 import {
   AlertCircle,
+  Bell,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Cloud,
   Copy,
   Database,
   FileJson,
+  FolderSync,
   HardDriveDownload,
+  Link2,
   Loader2,
+  RefreshCw,
   Share2,
   ShieldAlert,
   ShieldCheck,
+  Unlink,
   Upload,
   X,
 } from 'lucide-react';
@@ -38,6 +44,13 @@ import {
   type ShareOutcome,
 } from '@/features/backup/backupService';
 import {
+  formatRelativeTime,
+  isIosNonStandaloneBrowser,
+  recordManualBackup,
+  type ReminderIntervalHours,
+} from '@/features/backup/cloudSyncService';
+import type { CloudBackupSyncState } from '@/features/backup/useCloudBackupSync';
+import {
   getStorageStatus,
   requestPersistentStorage,
   type StorageStatus,
@@ -52,8 +65,20 @@ export interface BackupSheetProps {
   onOpenChange: (open: boolean) => void;
   activeCharacter: CharacterRecord | null;
   allCharacters: CharacterRecord[];
+  cloudSync?: CloudBackupSyncState;
   onImported: (firstImportedId: string) => void | Promise<void>;
 }
+
+const REMINDER_INTERVAL_OPTIONS: ReadonlyArray<{
+  hours: ReminderIntervalHours;
+  label: string;
+}> = [
+  { hours: 6, label: '6h' },
+  { hours: 24, label: 'Daily' },
+  { hours: 72, label: '3 Days' },
+  { hours: 168, label: '7 Days' },
+  { hours: 0, label: 'Off' },
+];
 
 type ConflictStrategy = 'copy' | 'overwrite';
 
@@ -118,6 +143,7 @@ export function BackupSheet({
   onOpenChange,
   activeCharacter,
   allCharacters,
+  cloudSync,
   onImported,
 }: BackupSheetProps): React.JSX.Element {
   const setCompendiumSourceOpen = useAppStore((s) => s.setCompendiumSourceOpen);
@@ -130,6 +156,9 @@ export function BackupSheet({
 
   const [isExporting, setIsExporting] = React.useState(false);
   const [exportNotice, setExportNotice] = React.useState<StatusNotice | null>(null);
+  const [syncNotice, setSyncNotice] = React.useState<StatusNotice | null>(null);
+  const [isLinkingSync, setIsLinkingSync] = React.useState(false);
+  const isIosTab = React.useMemo(() => isIosNonStandaloneBrowser(), []);
 
   const [rawJson, setRawJson] = React.useState('');
   const [selectedFileName, setSelectedFileName] = React.useState<string | null>(null);
@@ -305,6 +334,9 @@ export function BackupSheet({
       const bundle = buildBackupBundle([activeCharacter]);
       const slug = toFilenameSlug(activeCharacter.name);
       const outcome = await shareOrDownloadBackup(bundle, `${slug}-character.json`);
+      if (allCharacters.length === 1) {
+        await recordManualBackup();
+      }
       setExportNotice({
         tone: 'success',
         message: getShareOutcomeMessage(outcome),
@@ -331,6 +363,7 @@ export function BackupSheet({
       const homebrew = await userDb.homebrew.toArray();
       const bundle = buildBackupBundle(allCharacters, homebrew);
       const outcome = await shareOrDownloadBackup(bundle);
+      await recordManualBackup();
       setExportNotice({
         tone: 'success',
         message: getShareOutcomeMessage(outcome),
@@ -469,6 +502,324 @@ export function BackupSheet({
               Manage
             </Button>
           </section>
+
+          {/* BYO Cloud Folder Auto-Sync & Backup Reminders */}
+          {cloudSync ? (
+            <section className="fantasy-card space-y-3 rounded-[3px] p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Cloud className="h-4 w-4 text-[var(--fantasy-gold)]" />
+                  <h3 className="font-fantasy text-sm font-bold text-[var(--fantasy-gold)]">
+                    Cloud Folder Sync &amp; Reminders
+                  </h3>
+                </div>
+                {cloudSync.evaluation.status === 'auto-synced' ? (
+                  <Badge variant="emerald" className="gap-1">
+                    <CheckCircle2 className="h-3 w-3" />
+                    <span>Auto-Sync Active</span>
+                  </Badge>
+                ) : cloudSync.evaluation.status === 'needs-reconnect' ? (
+                  <Badge variant="edition2014" className="gap-1">
+                    <AlertCircle className="h-3 w-3" />
+                    <span>Needs Permission</span>
+                  </Badge>
+                ) : cloudSync.evaluation.status === 'backed-up' ? (
+                  <Badge variant="emerald" className="gap-1">
+                    <CheckCircle2 className="h-3 w-3" />
+                    <span>Up to Date</span>
+                  </Badge>
+                ) : cloudSync.evaluation.status === 'empty' ? (
+                  <Badge variant="secondary">No Heroes Yet</Badge>
+                ) : (
+                  <Badge variant="edition2014" className="gap-1">
+                    <Bell className="h-3 w-3" />
+                    <span>Backup Recommended</span>
+                  </Badge>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-[2px] border border-[var(--fantasy-border-outer)]/60 bg-background/60 px-3 py-2 text-xs">
+                <span className="text-muted-foreground">Last full backup / sync</span>
+                <span className="font-mono font-semibold text-foreground">
+                  {formatRelativeTime(cloudSync.meta.lastBackupAt)}
+                </span>
+              </div>
+
+              {cloudSync.supported ? (
+                cloudSync.linkedHandle ? (
+                  <div className="space-y-2.5 rounded-[2px] border border-[var(--fantasy-border-outer)]/70 bg-black/25 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                          <FolderSync className="h-3.5 w-3.5 shrink-0 text-[var(--fantasy-gold)]" />
+                          <span className="truncate">{cloudSync.linkedHandle.name}</span>
+                        </div>
+                        <p className="text-[11px] text-muted-foreground">
+                          {cloudSync.isSyncing
+                            ? 'Saving changes...'
+                            : cloudSync.meta.lastSyncAt
+                              ? `Last file sync: ${formatRelativeTime(cloudSync.meta.lastSyncAt)}`
+                              : 'Linked — click Sync Now to write'}
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={cloudSync.meta.autoSyncEnabled}
+                        onClick={() =>
+                          void cloudSync.setAutoSyncEnabled(!cloudSync.meta.autoSyncEnabled)
+                        }
+                        className={cn(
+                          'inline-flex min-h-[36px] items-center gap-1.5 rounded-[2px] px-2.5 text-[11px] font-bold transition-colors touch-manipulation',
+                          cloudSync.meta.autoSyncEnabled
+                            ? 'fantasy-btn-emerald'
+                            : 'fantasy-btn-iron',
+                        )}
+                      >
+                        <span>
+                          Auto-Sync: {cloudSync.meta.autoSyncEnabled ? 'ON' : 'OFF'}
+                        </span>
+                      </button>
+                    </div>
+
+                    {cloudSync.meta.lastSyncError ? (
+                      <p className="text-[11px] text-red-300">
+                        {cloudSync.meta.lastSyncError}
+                      </p>
+                    ) : null}
+
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      <Button
+                        type="button"
+                        disabled={cloudSync.isSyncing || allCharacters.length === 0}
+                        onClick={async () => {
+                          setSyncNotice(null);
+                          const ok =
+                            cloudSync.permission !== 'granted'
+                              ? await cloudSync.reconnectAndSync()
+                              : await cloudSync.syncNow();
+                          setSyncNotice(
+                            ok
+                              ? { tone: 'success', message: 'Synced to linked file.' }
+                              : {
+                                  tone: 'error',
+                                  message: 'Write permission was not granted.',
+                                },
+                          );
+                        }}
+                        className="fantasy-btn-primary min-h-[42px] gap-1.5 rounded-[2px] text-xs font-bold"
+                      >
+                        {cloudSync.isSyncing ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <RefreshCw className="h-3.5 w-3.5" />
+                        )}
+                        <span>
+                          {cloudSync.permission !== 'granted'
+                            ? 'Reconnect & Sync'
+                            : 'Sync Now'}
+                        </span>
+                      </Button>
+
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        disabled={cloudSync.isSyncing}
+                        onClick={async () => {
+                          setSyncNotice(null);
+                          const pulled = await cloudSync.pullFromLinkedFile();
+                          if (!pulled) {
+                            setSyncNotice({
+                              tone: 'error',
+                              message: 'Read permission was not granted.',
+                            });
+                            return;
+                          }
+                          setRawJson(pulled.rawJson);
+                          setSelectedFileName(pulled.fileName);
+                          setSyncNotice({
+                            tone: 'success',
+                            message: `Loaded "${pulled.fileName}" into Import Preview below.`,
+                          });
+                        }}
+                        className="fantasy-btn-iron min-h-[42px] gap-1.5 rounded-[2px] text-xs font-bold"
+                      >
+                        <Upload className="h-3.5 w-3.5" />
+                        <span>Pull from File</span>
+                      </Button>
+
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        onClick={async () => {
+                          await cloudSync.unlinkFile();
+                          setSyncNotice({
+                            tone: 'success',
+                            message: 'Unlinked sync file.',
+                          });
+                        }}
+                        className="fantasy-btn-iron min-h-[42px] gap-1.5 rounded-[2px] text-xs font-semibold text-red-200"
+                      >
+                        <Unlink className="h-3.5 w-3.5" />
+                        <span>Unlink</span>
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    <p className="text-xs leading-relaxed text-muted-foreground">
+                      Link a <code className="font-mono text-foreground">.json</code> file inside
+                      your <strong>Google Drive</strong>, <strong>iCloud Drive</strong>,{' '}
+                      <strong>OneDrive</strong>, <strong>Dropbox</strong>, or local folder.
+                      Changes auto-save automatically with zero accounts or servers.
+                    </p>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <Button
+                        type="button"
+                        disabled={isLinkingSync}
+                        onClick={async () => {
+                          setSyncNotice(null);
+                          setIsLinkingSync(true);
+                          try {
+                            const res = await cloudSync.linkAndSyncFile('create');
+                            setSyncNotice({
+                              tone: 'success',
+                              message: `Auto-Sync linked to "${res.fileName}".`,
+                            });
+                          } catch (error) {
+                            if (!isAbortError(error)) {
+                              setSyncNotice({
+                                tone: 'error',
+                                message:
+                                  error instanceof Error
+                                    ? error.message
+                                    : 'Failed to create sync file.',
+                              });
+                            }
+                          } finally {
+                            setIsLinkingSync(false);
+                          }
+                        }}
+                        className="fantasy-btn-primary min-h-[44px] gap-1.5 rounded-[2px] text-xs font-bold"
+                      >
+                        <FolderSync className="h-4 w-4" />
+                        <span>Create Sync File</span>
+                      </Button>
+
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        disabled={isLinkingSync}
+                        onClick={async () => {
+                          setSyncNotice(null);
+                          setIsLinkingSync(true);
+                          try {
+                            const res = await cloudSync.linkAndSyncFile('open');
+                            if (res.pulled) {
+                              setRawJson(res.pulled.rawJson);
+                              setSelectedFileName(res.pulled.fileName);
+                            }
+                            setSyncNotice({
+                              tone: 'success',
+                              message: `Linked "${res.fileName}" — review its characters in Import Preview below.`,
+                            });
+                          } catch (error) {
+                            if (!isAbortError(error)) {
+                              setSyncNotice({
+                                tone: 'error',
+                                message:
+                                  error instanceof Error
+                                    ? error.message
+                                    : 'Failed to link existing sync file.',
+                              });
+                            }
+                          } finally {
+                            setIsLinkingSync(false);
+                          }
+                        }}
+                        className="fantasy-btn-iron min-h-[44px] gap-1.5 rounded-[2px] text-xs font-bold"
+                      >
+                        <Link2 className="h-4 w-4" />
+                        <span>Link Existing File</span>
+                      </Button>
+                    </div>
+                  </div>
+                )
+              ) : (
+                <div className="space-y-2.5">
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    Background file writing is not supported in this browser (e.g. iOS Safari or
+                    Firefox). Save directly to <strong>iCloud Drive</strong>,{' '}
+                    <strong>Files</strong>, or <strong>Google Drive</strong> via the share sheet in
+                    one tap:
+                  </p>
+                  <Button
+                    type="button"
+                    disabled={allCharacters.length === 0 || isExporting}
+                    onClick={() => void handleExportAll()}
+                    className="fantasy-btn-primary min-h-[44px] w-full gap-2 rounded-[2px] text-xs font-bold"
+                  >
+                    <Share2 className="h-4 w-4" />
+                    <span>Save / Share to iCloud or Cloud Drive</span>
+                  </Button>
+                  {isIosTab ? (
+                    <div className="rounded-[2px] border border-amber-500/40 bg-amber-950/35 px-3 py-2 text-[11px] leading-relaxed text-amber-100">
+                      <strong className="text-amber-200">iOS Safari tip:</strong> Safari may clear
+                      data for websites not opened for 7 days. Add RollPageGear to your{' '}
+                      <strong>Home Screen (Share → Add to Home Screen)</strong> for protected
+                      offline storage.
+                    </div>
+                  ) : null}
+                </div>
+              )}
+
+              {syncNotice ? (
+                <div
+                  role="status"
+                  className={cn(
+                    'flex items-center gap-2 rounded-[2px] border px-3 py-2 text-xs',
+                    syncNotice.tone === 'success'
+                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
+                      : 'border-red-500/40 bg-red-500/10 text-red-200',
+                  )}
+                >
+                  {syncNotice.tone === 'success' ? (
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  ) : (
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                  )}
+                  <span>{syncNotice.message}</span>
+                </div>
+              ) : null}
+
+              {/* Reminder Frequency Selector (used when Auto-Sync is not active) */}
+              <div className="space-y-1.5 border-t border-[var(--fantasy-border-outer)]/50 pt-2.5">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-foreground/90">
+                    <Bell className="h-3.5 w-3.5 text-[var(--fantasy-gold)]" />
+                    <span>Backup Reminder (when Auto-Sync is off)</span>
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5" role="group" aria-label="Backup reminder frequency">
+                  {REMINDER_INTERVAL_OPTIONS.map((opt) => {
+                    const active = cloudSync.meta.reminderIntervalHours === opt.hours;
+                    return (
+                      <button
+                        key={opt.hours}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => void cloudSync.setReminderInterval(opt.hours)}
+                        className="fantasy-chip min-h-[36px] px-2.5 text-xs touch-manipulation"
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </section>
+          ) : null}
 
           {/* Section 1: Persistent Storage */}
           <section className="fantasy-card space-y-3 rounded-[3px] p-3.5">
