@@ -12,6 +12,7 @@ import {
   DrawerTitle,
 } from '@/components/ui/drawer';
 import { Input } from '@/components/ui/input';
+import type { LifeStatus } from '@/db/schemas';
 import { cn } from '@/lib/utils';
 
 export interface HpManagerSheetProps {
@@ -21,8 +22,9 @@ export interface HpManagerSheetProps {
   maxHp: number;
   tempHp: number;
   deathSaves: { successes: number; failures: number };
-  onApplyDamage: (amount: number) => Promise<void> | void;
-  onApplyHeal: (amount: number) => Promise<void> | void;
+  lifeStatus?: LifeStatus;
+  onApplyDamage: (amount: number, options?: { isCriticalHit?: boolean }) => Promise<void> | void;
+  onApplyHeal: (amount: number, options?: { revive?: boolean }) => Promise<void> | void;
   onSetTempHp: (amount: number) => Promise<void> | void;
   onSetDeathSaves: (successes: number, failures: number) => Promise<void> | void;
 }
@@ -34,16 +36,19 @@ export function HpManagerSheet({
   maxHp,
   tempHp,
   deathSaves,
+  lifeStatus = 'alive',
   onApplyDamage,
   onApplyHeal,
   onSetTempHp,
   onSetDeathSaves,
 }: HpManagerSheetProps): React.JSX.Element {
   const [amountInput, setAmountInput] = React.useState<string>('');
+  const [isCriticalHit, setIsCriticalHit] = React.useState<boolean>(false);
 
   React.useEffect(() => {
     if (!open) {
       setAmountInput('');
+      setIsCriticalHit(false);
     }
   }, [open]);
 
@@ -56,13 +61,14 @@ export function HpManagerSheet({
 
   const handleDamage = async (val: number): Promise<void> => {
     if (val <= 0) return;
-    await onApplyDamage(val);
+    await onApplyDamage(val, { isCriticalHit });
     setAmountInput('');
+    setIsCriticalHit(false);
   };
 
-  const handleHeal = async (val: number): Promise<void> => {
+  const handleHeal = async (val: number, revive = false): Promise<void> => {
     if (val <= 0) return;
-    await onApplyHeal(val);
+    await onApplyHeal(val, revive ? { revive: true } : undefined);
     setAmountInput('');
   };
 
@@ -86,6 +92,13 @@ export function HpManagerSheet({
                 {tempHp > 0 ? (
                   <Badge variant="edition2014">+{tempHp} Temp HP</Badge>
                 ) : null}
+                {lifeStatus === 'dead' ? (
+                  <Badge variant="destructive">Dead</Badge>
+                ) : lifeStatus === 'stable' ? (
+                  <Badge variant="emerald">Stable (0 HP)</Badge>
+                ) : lifeStatus === 'dying' ? (
+                  <Badge variant="destructive">Dying (Unconscious)</Badge>
+                ) : null}
               </div>
               <DrawerDescription>
                 Current: {currentHp} / {maxHp} HP ({hpPct}%)
@@ -106,6 +119,28 @@ export function HpManagerSheet({
         </DrawerHeader>
 
         <DrawerBody className="space-y-5">
+          {lifeStatus === 'dead' ? (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-[3px] border border-red-500/60 bg-red-950/50 p-3 text-xs text-red-100"
+            >
+              <div>
+                <div className="font-semibold text-red-200">Character is Dead</div>
+                <p className="text-red-100/80">
+                  Standard healing does not restore HP while Dead. Use Revive (e.g., Revivify / Raise Dead) to return to 1 HP.
+                </p>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => void handleHeal(1, true)}
+                className="fantasy-btn-emerald min-h-[40px] shrink-0 px-3 text-xs font-bold"
+              >
+                Revive (1 HP)
+              </Button>
+            </div>
+          ) : null}
+
           {/* HP Progress Bar */}
           <div className="fantasy-card space-y-2 rounded-[3px] p-3">
             <div className="flex items-baseline justify-between">
@@ -193,6 +228,17 @@ export function HpManagerSheet({
               onChange={(e) => setAmountInput(e.target.value)}
               className="min-h-[44px] text-base"
             />
+            {currentHp <= 0 && lifeStatus !== 'dead' ? (
+              <label className="flex cursor-pointer items-center gap-2 text-xs text-amber-200">
+                <input
+                  type="checkbox"
+                  checked={isCriticalHit}
+                  onChange={(e) => setIsCriticalHit(e.target.checked)}
+                  className="h-4 w-4 accent-red-500"
+                />
+                <span>Critical Hit at 0 HP (+2 Death Save failures instead of +1)</span>
+              </label>
+            ) : null}
             <div className="grid grid-cols-3 gap-2">
               <Button
                 type="button"

@@ -1120,6 +1120,12 @@ export async function buildCharacterFromImport(
     });
   }
 
+  const hasCustomImportedContent =
+    customFeatures.length > 0 ||
+    customItems.length > 0 ||
+    customSpells.length > 0 ||
+    customModifiers.length > 0;
+
   const record: CharacterRecord = {
     id: generateId('char'),
     name: payload.name.trim(),
@@ -1131,6 +1137,7 @@ export async function buildCharacterFromImport(
       hpMode: hasExplicitHpRolls ? 'rolled' : 'fixed',
       abilityGenMethod: 'manual',
       useTashaAbilityRules,
+      rulesMode: hasCustomImportedContent ? 'campaign' : 'strict',
     },
     choices: {
       baseAbilities: { ...payload.baseAbilities },

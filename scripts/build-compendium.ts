@@ -22,7 +22,7 @@ async function main(): Promise<void> {
       manifest.isDemoDataset
         ? 'Fallback SRD Demo Dataset'
         : srdOnly
-          ? 'Core SRD 5.1 + 5.2 (CC-BY-4.0 Hosting Safe)'
+          ? 'Core SRD 5.1 + 5.2.1 (CC-BY-4.0 Hosting Safe)'
           : 'Full Dataset (Local Only)'
     }`,
   );

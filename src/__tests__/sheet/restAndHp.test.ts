@@ -25,9 +25,11 @@ import {
 } from '@/__tests__/fixtures/demoCharacters';
 import {
   applyDamageToState,
+  applyDamageWithOutcome,
   applyHealingToState,
   applyLongRestToState,
   applyShortRestToState,
+  setDeathSavesOnState,
   setTempHpOnState,
 } from '@/features/sheet/restAndHp';
 
@@ -55,24 +57,32 @@ function makeSheet(options: {
   hitDice?: ComputedCharacterSheet['hitDice'];
   pactSlots?: ComputedCharacterSheet['spellcasting']['pactSlots'];
   resources?: ComputedCharacterSheet['resources'];
+  rulesMode?: ComputedCharacterSheet['rulesMode'];
+  hasResourceful?: boolean;
 } = {}): ComputedCharacterSheet {
   const baseAbilities = {
-    str: { key: 'str', score: 10, modifier: 0, base: 10, sources: [] },
-    dex: { key: 'dex', score: 10, modifier: 0, base: 10, sources: [] },
+    str: { key: 'str', score: 10, modifier: 0, base: 10, checkBonus: 0, checkDisadvantage: false, sources: [] },
+    dex: { key: 'dex', score: 10, modifier: 0, base: 10, checkBonus: 0, checkDisadvantage: false, sources: [] },
     con: {
       key: 'con',
       score: 10 + (options.conMod ?? 2) * 2,
       modifier: options.conMod ?? 2,
       base: 10,
+      checkBonus: options.conMod ?? 2,
+      checkDisadvantage: false,
       sources: [],
     },
-    int: { key: 'int', score: 10, modifier: 0, base: 10, sources: [] },
-    wis: { key: 'wis', score: 10, modifier: 0, base: 10, sources: [] },
-    cha: { key: 'cha', score: 10, modifier: 0, base: 10, sources: [] },
+    int: { key: 'int', score: 10, modifier: 0, base: 10, checkBonus: 0, checkDisadvantage: false, sources: [] },
+    wis: { key: 'wis', score: 10, modifier: 0, base: 10, checkBonus: 0, checkDisadvantage: false, sources: [] },
+    cha: { key: 'cha', score: 10, modifier: 0, base: 10, checkBonus: 0, checkDisadvantage: false, sources: [] },
   } as ComputedCharacterSheet['abilities'];
 
   return {
     edition: options.edition ?? '2024',
+    rulesMode: options.rulesMode ?? 'strict',
+    isDraft: false,
+    lifeStatus: 'alive',
+    hasResourceful: options.hasResourceful ?? false,
     totalLevel: 5,
     proficiencyBonus: 3,
     abilities: baseAbilities,
@@ -758,6 +768,109 @@ describe('restAndHp', () => {
       expect(sheet.resistances).toContain('Poison');
 
       await db.delete();
+    });
+  });
+
+  describe('H-01, H-02, H-03 RAW Death Saves, Massive Damage & Rest Rules', () => {
+    it('H-01: triggers Massive Damage instant death when overflow >= maxHp', () => {
+      const state = makeState({ currentHp: 3, tempHp: 0 });
+      const { nextState: next, instantDeath } = applyDamageWithOutcome(state, 15, { maxHp: 12 });
+      expect(instantDeath).toBe(true);
+      expect(next.currentHp).toBe(0);
+      expect(next.lifeStatus).toBe('dead');
+      expect(next.deathSaves.failures).toBe(3);
+
+      // Healing a dead character is blocked unless revive: true
+      const blockedHeal = applyHealingToState(next, 10, 12);
+      expect(blockedHeal.currentHp).toBe(0);
+      expect(blockedHeal.lifeStatus).toBe('dead');
+
+      const revived = applyHealingToState(next, 1, 12, { revive: true });
+      expect(revived.currentHp).toBe(1);
+      expect(revived.lifeStatus).toBe('alive');
+      expect(revived.deathSaves).toEqual({ successes: 0, failures: 0 });
+    });
+
+    it('H-01: damage at 0 HP adds +1 normal / +2 crit failure, destabilizes Stable, and kills at 3 failures', () => {
+      const stableState = setDeathSavesOnState(
+        makeState({ currentHp: 0, activeConditions: ['unconscious'] }),
+        3,
+        0,
+      );
+      expect(stableState.lifeStatus).toBe('stable');
+
+      // Normal hit while Stable destabilizes and adds 1 failure
+      const afterHit = applyDamageToState(stableState, 4, { maxHp: 30 });
+      expect(afterHit.lifeStatus).toBe('dying');
+      expect(afterHit.deathSaves.failures).toBe(1);
+      expect(afterHit.deathSaves.successes).toBe(0);
+
+      // Critical hit at 0 HP adds +2 failures -> 3 total -> dead!
+      const afterCrit = applyDamageToState(afterHit, 4, { maxHp: 30, isCriticalHit: true });
+      expect(afterCrit.deathSaves.failures).toBe(3);
+      expect(afterCrit.lifeStatus).toBe('dead');
+    });
+
+    it('H-02 & H-03: 2014 vs 2024 Short Rest floor, 2014 Long Rest 0-HP guard, player-chosen Hit Dice recovery, and 2024 Human Resourceful', () => {
+      // 2014 Short Rest: roll 1 + CON(-1) = 0
+      const sheet2014LowCon = makeSheet({ edition: '2014', maxHp: 20, conMod: -1 });
+      const sr2014 = applyShortRestToState(
+        makeState({ currentHp: 5 }),
+        sheet2014LowCon,
+        { 10: 1 },
+        () => 1,
+      );
+      expect(sr2014.nextState.currentHp).toBe(5);
+
+      // 2024 Short Rest: roll 1 + CON(-1) = min 1
+      const sheet2024LowCon = makeSheet({ edition: '2024', maxHp: 20, conMod: -1 });
+      const sr2024 = applyShortRestToState(
+        makeState({ currentHp: 5 }),
+        sheet2024LowCon,
+        { 10: 1 },
+        () => 1,
+      );
+      expect(sr2024.nextState.currentHp).toBe(6);
+
+      // 2014 Strict RAW Long Rest blocked at 0 HP
+      const sheet2014Multi = makeSheet({
+        edition: '2014',
+        maxHp: 40,
+        hitDice: [
+          { die: 10, total: 3, used: 3, remaining: 0 },
+          { die: 6, total: 3, used: 3, remaining: 0 },
+        ],
+      });
+      const lrBlocked = applyLongRestToState(
+        makeState({ currentHp: 0, hitDiceUsed: { '10': 3, '6': 3 } }),
+        sheet2014Multi,
+      );
+      expect(lrBlocked.blockedReason).toMatch(/at least 1 HP/i);
+      expect(lrBlocked.nextState.currentHp).toBe(0);
+
+      // 2014 Long Rest with player-selected recoverByDie (total 6 -> half = 3: choose 2×d6 + 1×d10 instead of auto-largest)
+      const lrSelected = applyLongRestToState(
+        makeState({ currentHp: 10, hitDiceUsed: { '10': 3, '6': 3 } }),
+        sheet2014Multi,
+        { recoverByDie: { 6: 2, 10: 1 } },
+      );
+      expect(lrSelected.nextState.currentHp).toBe(40);
+      expect(lrSelected.nextState.hitDiceUsed['6']).toBe(1);
+      expect(lrSelected.nextState.hitDiceUsed['10']).toBe(2);
+
+      // 2024 Long Rest recovers ALL Hit Dice and grants Human Resourceful Heroic Inspiration
+      const sheet2024Human = makeSheet({
+        edition: '2024',
+        maxHp: 40,
+        hasResourceful: true,
+        hitDice: [{ die: 10, total: 5, used: 5, remaining: 0 }],
+      });
+      const lr2024 = applyLongRestToState(
+        makeState({ currentHp: 1, hitDiceUsed: { '10': 5 }, heroicInspiration: false }),
+        sheet2024Human,
+      );
+      expect(lr2024.nextState.hitDiceUsed['10']).toBe(0);
+      expect(lr2024.nextState.heroicInspiration).toBe(true);
     });
   });
 });

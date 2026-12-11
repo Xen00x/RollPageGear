@@ -1,15 +1,28 @@
 import type {
+  AbilityKey,
   CharacterRecord,
   CompendiumClass,
   CompendiumItem,
   CompendiumSpell,
   CompendiumSubclass,
   Edition,
+  ItemGrantedSpell,
 } from '@/db/schemas';
 import type { CompendiumContext } from '@/engine/compendiumContext';
-import type { EntryNode } from '@/types/entries';
 
-export type ClassSpellModel = 'known' | 'spellbook' | 'prepared-all' | 'none';
+export type ClassSpellModel =
+  | 'known'
+  | 'spellbook'
+  | 'prepared-all'
+  | 'prepared-table'
+  | 'none';
+
+export interface SpellSwapRule {
+  trigger: 'levelUp' | 'longRest' | 'none';
+  maxSwaps: number | 'all';
+  cantripSwapOnLevelUp: boolean;
+  cantripSwapOnLongRest: boolean;
+}
 
 // Index 0 = level 0, indices 1..20 = class level 1..20
 const CANTRIPS_BARD_DRUID_WARLOCK = [
@@ -34,13 +47,13 @@ const CANTRIPS_ARCANE_TRICKSTER = [
 const KNOWN_BARD_2014 = [
   0, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 15, 16, 18, 19, 19, 20, 22, 22, 22,
 ] as const;
-const KNOWN_BARD_2024 = [
+const PREPARED_FULL_2024 = [
   0, 4, 5, 6, 7, 9, 10, 11, 12, 14, 15, 16, 16, 17, 17, 18, 18, 19, 20, 21, 22,
 ] as const;
 const KNOWN_SORCERER_2014 = [
   0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 12, 13, 13, 14, 14, 15, 15, 15, 15,
 ] as const;
-const KNOWN_SORCERER_2024 = [
+const PREPARED_SORCERER_2024 = [
   0, 2, 4, 6, 7, 9, 10, 11, 12, 14, 15, 16, 16, 17, 17, 18, 18, 19, 20, 21, 22,
 ] as const;
 const KNOWN_WARLOCK = [
@@ -49,7 +62,7 @@ const KNOWN_WARLOCK = [
 const KNOWN_RANGER_2014 = [
   0, 0, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11,
 ] as const;
-const KNOWN_RANGER_2024 = [
+const PREPARED_HALF_2024 = [
   0, 2, 3, 4, 5, 6, 6, 7, 7, 9, 9, 10, 10, 11, 11, 12, 12, 14, 14, 15, 15,
 ] as const;
 const KNOWN_THIRD_CASTER = [
@@ -74,7 +87,6 @@ export function parseBonusSpellRef(rawRef: string): {
   const [rawNamePart, rawSourcePart] = withoutHash.split('|');
   const trimmedName = (rawNamePart ?? rawRef).trim();
   const sourceHint = rawSourcePart?.trim().toLowerCase() || null;
-  // Also handle slug-style IDs like `branding-smite_phb`
   const slugName = trimmedName.includes('_')
     ? trimmedName.split('_').slice(0, -1).join(' ').replace(/-/g, ' ')
     : trimmedName.replace(/-/g, ' ');
@@ -101,44 +113,121 @@ export function buildSpellNameIndex(
   return byName;
 }
 
-export function resolveBonusSpellRef(
+export interface ResolveBonusSpellOptions {
+  /**
+   * When true, permits falling back across editions (Campaign / Homebrew compatibility).
+   * Defaults to false (Strict RAW: never silently mix 2014 and 2024 spells).
+   */
+  allowCrossEdition?: boolean;
+}
+
+export interface BonusSpellResolutionResult {
+  spell: CompendiumSpell | null;
+  rawRef: string;
+  editionMismatch: boolean;
+  error?: string;
+}
+
+export function resolveBonusSpellRefDetailed(
   rawRef: string,
   spellsById: ReadonlyMap<string, CompendiumSpell>,
   spellsByName: ReadonlyMap<string, CompendiumSpell[]>,
   preferredEdition?: Edition,
-): CompendiumSpell | null {
+  options: ResolveBonusSpellOptions = {},
+): BonusSpellResolutionResult {
   const trimmed = rawRef.trim();
-  if (!trimmed) return null;
+  const allowCrossEdition = options.allowCrossEdition === true;
+
+  if (!trimmed) {
+    return { spell: null, rawRef, editionMismatch: false, error: 'Empty spell reference' };
+  }
 
   const exact = spellsById.get(trimmed);
-  if (exact) return exact;
+  if (exact) {
+    if (preferredEdition && !allowCrossEdition && exact.edition !== preferredEdition) {
+      return {
+        spell: null,
+        rawRef: trimmed,
+        editionMismatch: true,
+        error: `Spell "${exact.name}" (${exact.id}) belongs to ${exact.edition}, not ${preferredEdition}`,
+      };
+    }
+    return { spell: exact, rawRef: trimmed, editionMismatch: false };
+  }
 
   const { nameKey, sourceHint } = parseBonusSpellRef(trimmed);
   const candidates = spellsByName.get(nameKey);
-  if (!candidates || candidates.length === 0) return null;
+  if (!candidates || candidates.length === 0) {
+    return {
+      spell: null,
+      rawRef: trimmed,
+      editionMismatch: false,
+      error: `Unresolved spell reference "${trimmed}"`,
+    };
+  }
 
   if (sourceHint) {
     const bySource = candidates.find(
-      (sp) => sp.source.trim().toLowerCase() === sourceHint,
+      (sp) =>
+        sp.source.trim().toLowerCase() === sourceHint ||
+        sp.originId?.split(':')[0]?.trim().toLowerCase() === sourceHint ||
+        sp.id.endsWith(`_${sourceHint}`),
     );
-    if (bySource) return bySource;
+    if (bySource) {
+      if (preferredEdition && !allowCrossEdition && bySource.edition !== preferredEdition) {
+        return {
+          spell: null,
+          rawRef: trimmed,
+          editionMismatch: true,
+          error: `Referenced spell "${trimmed}" resolves to ${bySource.edition}, conflicting with ${preferredEdition}`,
+        };
+      }
+      return { spell: bySource, rawRef: trimmed, editionMismatch: false };
+    }
   }
 
   if (preferredEdition) {
     const editionMatches = candidates.filter((sp) => sp.edition === preferredEdition);
     if (editionMatches.length > 0) {
       const coreSource = preferredEdition === '2024' ? 'xphb' : 'phb';
-      return (
+      const preferred =
         editionMatches.find(
-          (sp) => sp.source.trim().toLowerCase() === coreSource,
+          (sp) =>
+            sp.source.trim().toLowerCase() === coreSource ||
+            sp.id.endsWith(`_${coreSource}`),
         ) ??
         editionMatches[0] ??
-        null
-      );
+        null;
+      return { spell: preferred, rawRef: trimmed, editionMismatch: false };
+    }
+
+    if (!allowCrossEdition) {
+      return {
+        spell: null,
+        rawRef: trimmed,
+        editionMismatch: true,
+        error: `No ${preferredEdition} edition match for spell "${trimmed}" (found only in ${candidates.map((c) => c.edition).join('/')})`,
+      };
     }
   }
 
-  return candidates[0] ?? null;
+  return { spell: candidates[0] ?? null, rawRef: trimmed, editionMismatch: false };
+}
+
+export function resolveBonusSpellRef(
+  rawRef: string,
+  spellsById: ReadonlyMap<string, CompendiumSpell>,
+  spellsByName: ReadonlyMap<string, CompendiumSpell[]>,
+  preferredEdition?: Edition,
+  options: ResolveBonusSpellOptions = {},
+): CompendiumSpell | null {
+  return resolveBonusSpellRefDetailed(
+    rawRef,
+    spellsById,
+    spellsByName,
+    preferredEdition,
+    options,
+  ).spell;
 }
 
 function normalizeClassBaseName(
@@ -179,37 +268,240 @@ function isThirdCasterSub(
   return null;
 }
 
+/**
+ * Returns whether a class has active Spellcasting / Pact Magic at the given class level and edition.
+ * In 2014 (SRD 5.1), Paladin and Ranger do NOT have Spellcasting at level 1 (unlocks at level 2).
+ * In 2024 (SRD 5.2.1), Paladin and Ranger have Spellcasting from level 1.
+ */
+export function hasClassSpellcastingAtLevel(
+  classDef: CompendiumClass | undefined,
+  subclassDef: CompendiumSubclass | undefined,
+  level: number,
+  edition: Edition,
+  classId?: string,
+  subclassId?: string,
+): boolean {
+  if (level <= 0) return false;
+  const clsName = normalizeClassBaseName(classDef, classId);
+  if (
+    clsName === 'bard' ||
+    clsName === 'cleric' ||
+    clsName === 'druid' ||
+    clsName === 'sorcerer' ||
+    clsName === 'warlock' ||
+    clsName === 'wizard' ||
+    clsName === 'artificer'
+  ) {
+    return true;
+  }
+  if (clsName === 'paladin' || clsName === 'ranger') {
+    return edition === '2024' ? level >= 1 : level >= 2;
+  }
+  if (isThirdCasterSub(subclassDef, subclassId) !== null) {
+    return level >= (classDef?.subclassLevel ?? 3);
+  }
+  if (classDef?.casterProgression && classDef.casterProgression !== 'none') {
+    if (classDef.casterProgression === 'half') {
+      return edition === '2024' ? level >= 1 : level >= 2;
+    }
+    if (classDef.casterProgression === 'third') {
+      return level >= 3;
+    }
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Returns the maximum spell level a specific class can prepare or learn at its own class level
+ * (critical for multiclassing: a Wizard 3 / Paladin 5 can only prepare up to 2nd-level Wizard
+ * spells and 2nd-level Paladin spells, even though combined slots reach 3rd level).
+ */
+export function getMaxSpellLevelForClass(
+  classDef: CompendiumClass | undefined,
+  subclassDef: CompendiumSubclass | undefined,
+  classLevel: number,
+  edition: Edition,
+  classId?: string,
+  subclassId?: string,
+): number {
+  const clamped = Math.max(0, Math.min(20, Math.floor(classLevel)));
+  if (!hasClassSpellcastingAtLevel(classDef, subclassDef, clamped, edition, classId, subclassId)) {
+    return 0;
+  }
+  const clsName = normalizeClassBaseName(classDef, classId);
+  if (
+    clsName === 'bard' ||
+    clsName === 'cleric' ||
+    clsName === 'druid' ||
+    clsName === 'sorcerer' ||
+    clsName === 'wizard' ||
+    classDef?.casterProgression === 'full'
+  ) {
+    return Math.min(9, Math.ceil(clamped / 2));
+  }
+  if (clsName === 'warlock' || classDef?.casterProgression === 'pact') {
+    // Pact Magic caps at 5th level slots (Mystic Arcanum grants 6th..9th separately at 11/13/15/17)
+    if (clamped >= 17) return 9;
+    if (clamped >= 15) return 8;
+    if (clamped >= 13) return 7;
+    if (clamped >= 11) return 6;
+    return Math.min(5, Math.ceil(clamped / 2));
+  }
+  if (
+    clsName === 'paladin' ||
+    clsName === 'ranger' ||
+    clsName === 'artificer' ||
+    classDef?.casterProgression === 'half'
+  ) {
+    return Math.min(5, Math.ceil(clamped / 4));
+  }
+  if (isThirdCasterSub(subclassDef, subclassId) !== null || classDef?.casterProgression === 'third') {
+    if (clamped >= 19) return 4;
+    if (clamped >= 13) return 3;
+    if (clamped >= 7) return 2;
+    return clamped >= 3 ? 1 : 0;
+  }
+  return 0;
+}
+
 export function getClassSpellModel(
   classDef: CompendiumClass | undefined,
   subclassDef: CompendiumSubclass | undefined,
+  edition: Edition = '2014',
   classId?: string,
   subclassId?: string,
 ): ClassSpellModel {
   const clsName = normalizeClassBaseName(classDef, classId);
   if (clsName === 'wizard') return 'spellbook';
-  if (
-    clsName === 'bard' ||
-    clsName === 'sorcerer' ||
-    clsName === 'warlock' ||
-    clsName === 'ranger'
-  ) {
-    return 'known';
+
+  if (edition === '2024') {
+    if (
+      clsName === 'bard' ||
+      clsName === 'sorcerer' ||
+      clsName === 'warlock' ||
+      clsName === 'ranger' ||
+      clsName === 'cleric' ||
+      clsName === 'druid' ||
+      clsName === 'paladin'
+    ) {
+      return 'prepared-table';
+    }
+    if (clsName === 'artificer') return 'prepared-all';
+    if (isThirdCasterSub(subclassDef, subclassId) !== null) {
+      return 'prepared-table';
+    }
+  } else {
+    if (
+      clsName === 'bard' ||
+      clsName === 'sorcerer' ||
+      clsName === 'warlock' ||
+      clsName === 'ranger'
+    ) {
+      return 'known';
+    }
+    if (
+      clsName === 'cleric' ||
+      clsName === 'druid' ||
+      clsName === 'paladin' ||
+      clsName === 'artificer'
+    ) {
+      return 'prepared-all';
+    }
+    if (isThirdCasterSub(subclassDef, subclassId) !== null) {
+      return 'known';
+    }
   }
-  if (
-    clsName === 'cleric' ||
-    clsName === 'druid' ||
-    clsName === 'paladin' ||
-    clsName === 'artificer'
-  ) {
-    return 'prepared-all';
-  }
-  if (isThirdCasterSub(subclassDef, subclassId) !== null) {
-    return 'known';
-  }
+
   if (classDef?.casterProgression && classDef.casterProgression !== 'none') {
-    return 'prepared-all';
+    return edition === '2024' ? 'prepared-table' : 'prepared-all';
   }
   return 'none';
+}
+
+export function getClassSpellSwapRule(
+  classDef: CompendiumClass | undefined,
+  subclassDef: CompendiumSubclass | undefined,
+  edition: Edition,
+  classId?: string,
+  subclassId?: string,
+): SpellSwapRule {
+  const clsName = normalizeClassBaseName(classDef, classId);
+  if (edition === '2024') {
+    if (clsName === 'cleric' || clsName === 'druid') {
+      return {
+        trigger: 'longRest',
+        maxSwaps: 'all',
+        cantripSwapOnLevelUp: true,
+        cantripSwapOnLongRest: false,
+      };
+    }
+    if (clsName === 'wizard') {
+      return {
+        trigger: 'longRest',
+        maxSwaps: 'all',
+        cantripSwapOnLevelUp: false,
+        cantripSwapOnLongRest: true,
+      };
+    }
+    if (clsName === 'paladin' || clsName === 'ranger') {
+      return {
+        trigger: 'longRest',
+        maxSwaps: 1,
+        cantripSwapOnLevelUp: false,
+        cantripSwapOnLongRest: false,
+      };
+    }
+    if (
+      clsName === 'bard' ||
+      clsName === 'sorcerer' ||
+      clsName === 'warlock' ||
+      isThirdCasterSub(subclassDef, subclassId) !== null
+    ) {
+      return {
+        trigger: 'levelUp',
+        maxSwaps: 1,
+        cantripSwapOnLevelUp: true,
+        cantripSwapOnLongRest: false,
+      };
+    }
+  } else {
+    if (
+      clsName === 'cleric' ||
+      clsName === 'druid' ||
+      clsName === 'paladin' ||
+      clsName === 'wizard' ||
+      clsName === 'artificer'
+    ) {
+      return {
+        trigger: 'longRest',
+        maxSwaps: 'all',
+        cantripSwapOnLevelUp: false,
+        cantripSwapOnLongRest: false,
+      };
+    }
+    if (
+      clsName === 'bard' ||
+      clsName === 'sorcerer' ||
+      clsName === 'warlock' ||
+      clsName === 'ranger' ||
+      isThirdCasterSub(subclassDef, subclassId) !== null
+    ) {
+      return {
+        trigger: 'levelUp',
+        maxSwaps: 1,
+        cantripSwapOnLevelUp: false,
+        cantripSwapOnLongRest: false,
+      };
+    }
+  }
+
+  return {
+    trigger: 'none',
+    maxSwaps: 0,
+    cantripSwapOnLevelUp: false,
+    cantripSwapOnLongRest: false,
+  };
 }
 
 export function getClassCantripsAtLevel(
@@ -251,27 +543,70 @@ export function getClassCantripsAtLevel(
   }
 }
 
-export function getClassKnownLeveledAtLevel(
+/**
+ * Returns the class-specific prepared/known leveled spell quota for a single class at `level`,
+ * accounting for edition (2014 formulas vs 2024 fixed class tables).
+ */
+export function getClassPreparedOrKnownLimit(
   classDef: CompendiumClass | undefined,
   subclassDef: CompendiumSubclass | undefined,
   level: number,
   edition: Edition,
+  abilityMod = 0,
   classId?: string,
   subclassId?: string,
 ): number | null {
   const clamped = Math.max(0, Math.min(20, Math.floor(level)));
   if (clamped <= 0) return 0;
+  if (!hasClassSpellcastingAtLevel(classDef, subclassDef, clamped, edition, classId, subclassId)) {
+    return 0;
+  }
 
   const clsName = normalizeClassBaseName(classDef, classId);
+  if (edition === '2024') {
+    switch (clsName) {
+      case 'bard':
+      case 'cleric':
+      case 'druid':
+      case 'wizard':
+        return PREPARED_FULL_2024[clamped] ?? 0;
+      case 'sorcerer':
+        return PREPARED_SORCERER_2024[clamped] ?? 0;
+      case 'warlock':
+        return KNOWN_WARLOCK[clamped] ?? 0;
+      case 'paladin':
+      case 'ranger':
+        return PREPARED_HALF_2024[clamped] ?? 0;
+      case 'artificer':
+        return Math.max(1, Math.floor(clamped / 2) + abilityMod);
+      default: {
+        const third = isThirdCasterSub(subclassDef, subclassId);
+        if (third !== null) {
+          return KNOWN_THIRD_CASTER[clamped] ?? 0;
+        }
+        return null;
+      }
+    }
+  }
+
+  // 2014 Edition (SRD 5.1)
   switch (clsName) {
     case 'bard':
-      return (edition === '2024' ? KNOWN_BARD_2024 : KNOWN_BARD_2014)[clamped] ?? 0;
+      return KNOWN_BARD_2014[clamped] ?? 0;
     case 'sorcerer':
-      return (edition === '2024' ? KNOWN_SORCERER_2024 : KNOWN_SORCERER_2014)[clamped] ?? 0;
+      return KNOWN_SORCERER_2014[clamped] ?? 0;
     case 'warlock':
       return KNOWN_WARLOCK[clamped] ?? 0;
     case 'ranger':
-      return (edition === '2024' ? KNOWN_RANGER_2024 : KNOWN_RANGER_2014)[clamped] ?? 0;
+      return KNOWN_RANGER_2014[clamped] ?? 0;
+    case 'cleric':
+    case 'druid':
+    case 'wizard':
+      return Math.max(1, clamped + abilityMod);
+    case 'paladin':
+      return clamped >= 2 ? Math.max(1, Math.floor(clamped / 2) + abilityMod) : 0;
+    case 'artificer':
+      return Math.max(1, Math.floor(clamped / 2) + abilityMod);
     default: {
       const third = isThirdCasterSub(subclassDef, subclassId);
       if (third !== null) {
@@ -282,16 +617,48 @@ export function getClassKnownLeveledAtLevel(
   }
 }
 
+export function getClassKnownLeveledAtLevel(
+  classDef: CompendiumClass | undefined,
+  subclassDef: CompendiumSubclass | undefined,
+  level: number,
+  edition: Edition,
+  classId?: string,
+  subclassId?: string,
+): number | null {
+  const clsName = normalizeClassBaseName(classDef, classId);
+  if (edition === '2014') {
+    if (clsName === 'cleric' || clsName === 'druid' || clsName === 'paladin' || clsName === 'wizard') {
+      return null;
+    }
+  }
+  return getClassPreparedOrKnownLimit(
+    classDef,
+    subclassDef,
+    level,
+    edition,
+    0,
+    classId,
+    subclassId,
+  );
+}
+
+export function getWizardSpellbookExpectedSize(wizardLevel: number): number {
+  const clamped = Math.max(0, Math.min(20, Math.floor(wizardLevel)));
+  if (clamped <= 0) return 0;
+  return 6 + (clamped - 1) * 2;
+}
+
 export interface LevelUpSpellDelta {
   model: ClassSpellModel;
   newCantripsAllowed: number;
   /**
    * Exact number of new leveled spells (1st+) granted by this level-up,
-   * or `null` for `prepared-all` casters (Cleric/Druid/Paladin/Artificer)
-   * who prepare from their entire class list freely.
+   * or `null` for 2014 `prepared-all` casters (Cleric/Druid/Paladin/Artificer)
+   * who prepare freely from their full class list.
    */
   newLeveledSpellsAllowed: number | null;
   canReplaceKnownSpell: boolean;
+  swapRule: SpellSwapRule;
 }
 
 export function computeLevelUpSpellDelta(params: {
@@ -304,14 +671,19 @@ export function computeLevelUpSpellDelta(params: {
   subclassId?: string;
 }): LevelUpSpellDelta {
   const { classDef, subclassDef, prevLevel, nextLevel, edition, classId, subclassId } = params;
-  const model = getClassSpellModel(classDef, subclassDef, classId, subclassId);
+  const model = getClassSpellModel(classDef, subclassDef, edition, classId, subclassId);
+  const swapRule = getClassSpellSwapRule(classDef, subclassDef, edition, classId, subclassId);
 
-  if (model === 'none') {
+  if (
+    model === 'none' ||
+    !hasClassSpellcastingAtLevel(classDef, subclassDef, nextLevel, edition, classId, subclassId)
+  ) {
     return {
-      model,
+      model: 'none',
       newCantripsAllowed: 0,
       newLeveledSpellsAllowed: 0,
       canReplaceKnownSpell: false,
+      swapRule,
     };
   }
 
@@ -338,25 +710,28 @@ export function computeLevelUpSpellDelta(params: {
       newCantripsAllowed,
       newLeveledSpellsAllowed,
       canReplaceKnownSpell: false,
+      swapRule,
     };
   }
 
-  if (model === 'known') {
+  if (model === 'known' || model === 'prepared-table') {
     const prevKnown =
-      getClassKnownLeveledAtLevel(
+      getClassPreparedOrKnownLimit(
         classDef,
         prevLevel >= (classDef?.subclassLevel ?? 3) ? subclassDef : undefined,
         prevLevel,
         edition,
+        0,
         classId,
         prevLevel >= (classDef?.subclassLevel ?? 3) ? subclassId : undefined,
       ) ?? 0;
     const nextKnown =
-      getClassKnownLeveledAtLevel(
+      getClassPreparedOrKnownLimit(
         classDef,
         nextLevel >= (classDef?.subclassLevel ?? 3) ? subclassDef : undefined,
         nextLevel,
         edition,
+        0,
         classId,
         nextLevel >= (classDef?.subclassLevel ?? 3) ? subclassId : undefined,
       ) ?? 0;
@@ -364,7 +739,9 @@ export function computeLevelUpSpellDelta(params: {
       model,
       newCantripsAllowed,
       newLeveledSpellsAllowed: Math.max(0, nextKnown - prevKnown),
-      canReplaceKnownSpell: prevLevel >= 1 && nextKnown > 0,
+      canReplaceKnownSpell:
+        prevLevel >= 1 && nextKnown > 0 && swapRule.trigger === 'levelUp',
+      swapRule,
     };
   }
 
@@ -373,54 +750,56 @@ export function computeLevelUpSpellDelta(params: {
     newCantripsAllowed,
     newLeveledSpellsAllowed: null,
     canReplaceKnownSpell: false,
+    swapRule,
   };
 }
 
-function collectSpellMentionsFromEntries(entries: readonly EntryNode[], out: Set<string>): void {
-  const tagRegex = /\{@spell\s+([^|}]+)(?:\|[^}]*)?\}/gi;
-  const walk = (node: unknown): void => {
-    if (typeof node === 'string') {
-      let m: RegExpExecArray | null = tagRegex.exec(node);
-      while (m !== null) {
-        if (m[1]) {
-          out.add(canonicalSpellKey(m[1]));
-        }
-        m = tagRegex.exec(node);
-      }
-      return;
-    }
-    if (Array.isArray(node)) {
-      for (const child of node) walk(child);
-      return;
-    }
-    if (typeof node === 'object' && node !== null) {
-      for (const val of Object.values(node)) walk(val);
-    }
-  };
-  walk(entries);
+export interface ActiveItemGrantedSpell extends ItemGrantedSpell {
+  itemId: string;
+  itemName: string;
+  attuned: boolean;
 }
 
-function collectItemGrantedSpellNames(
+/**
+ * Collects structured item-granted spells from equipped/attuned items using
+ * explicit `CompendiumItem.grantedSpells` metadata (never prose regex scanning).
+ */
+export function collectActiveItemGrantedSpells(
   character: CharacterRecord,
   ctx: CompendiumContext,
-): Set<string> {
-  const granted = new Set<string>();
+): ActiveItemGrantedSpell[] {
+  const out: ActiveItemGrantedSpell[] = [];
   for (const inv of character.choices.inventory) {
-    if (!inv.equipped && !inv.attuned) continue;
+    if ((!inv.equipped && !inv.attuned) || inv.quantity <= 0) continue;
     const itemDef: CompendiumItem | undefined = inv.itemId ? ctx.items[inv.itemId] : undefined;
-    if (itemDef) {
-      if (itemDef.attunement && !inv.attuned) continue;
-      collectSpellMentionsFromEntries(itemDef.entries, granted);
-    }
-    const lowerItemName = inv.name.trim().toLowerCase();
-    if (lowerItemName.includes('hat of disguise')) {
-      granted.add('disguise self');
+    if (!itemDef?.grantedSpells || itemDef.grantedSpells.length === 0) continue;
+    if (itemDef.attunement && !inv.attuned) continue;
+    for (const gs of itemDef.grantedSpells) {
+      if (gs.requiresAttunement && !inv.attuned) continue;
+      out.push({
+        ...gs,
+        itemId: itemDef.id,
+        itemName: inv.name || itemDef.name,
+        attuned: Boolean(inv.attuned),
+      });
     }
   }
-  for (const customItem of character.custom.items) {
-    collectSpellMentionsFromEntries(customItem.entries, granted);
-  }
-  return granted;
+  return out;
+}
+
+export interface ClassSpellQuota {
+  classId: string;
+  className: string;
+  level: number;
+  edition: Edition;
+  model: ClassSpellModel;
+  spellcastingAbility?: AbilityKey;
+  maxSpellLevel: number;
+  maxCantrips: number;
+  maxPreparedOrKnown: number | null;
+  spellbookExpectedSize: number | null;
+  alwaysPreparedSpellNames: string[];
+  swapRule: SpellSwapRule;
 }
 
 export interface CharacterSpellQuota {
@@ -429,33 +808,77 @@ export interface CharacterSpellQuota {
   maxKnownLeveled: number | null;
   currentCantrips: number;
   currentKnownLeveled: number;
+  /** Number of non-bonus leveled spells counted against core class quotas. */
+  currentNonBonusLeveled: number;
   bonusGrantedSpellNames: Set<string>;
+  /** Independent per-class quotas (never collapsed across multiclasses). */
+  perClass: ClassSpellQuota[];
+  /** Structured item-granted spells (charges, attunement, recharge). */
+  itemGrantedSpells: ActiveItemGrantedSpell[];
+  /** Any unresolved or cross-edition bonus spell references detected. */
+  unresolvedBonusRefs: BonusSpellResolutionResult[];
 }
 
 /**
- * Computes the character's current and maximum allowed Cantrips and Known Leveled Spells
- * across all classes, accounting for subclass bonus spells and equipped/attuned item-granted spells.
+ * Computes independent per-class and aggregate spell quotas across all classes,
+ * strictly separating always-prepared bonus spells and item-granted spells from
+ * core class preparation/known limits.
  */
 export function computeCharacterSpellQuota(
   character: CharacterRecord,
   ctx: CompendiumContext,
   spellsById: ReadonlyMap<string, CompendiumSpell>,
+  abilityModifiers?: Partial<Record<AbilityKey, number>>,
 ): CharacterSpellQuota {
+  const allowCrossEdition = character.rulesConfig.rulesMode === 'homebrew' || character.rulesConfig.rulesMode === 'campaign';
+  const spellsByName = buildSpellNameIndex(spellsById.values());
+
   let totalMaxCantrips = 0;
   let totalMaxKnownLeveled = 0;
   let anyCaster = false;
   let anyUncappedLeveled = false;
 
   const bonusSpellIds = new Set<string>();
+  const bonusGrantedSpellNames = new Set<string>();
+  const perClass: ClassSpellQuota[] = [];
+  const unresolvedBonusRefs: BonusSpellResolutionResult[] = [];
 
   for (const clsChoice of character.choices.classes) {
     const clsDef = ctx.classes[clsChoice.classId];
     const subDef = clsChoice.subclassId ? ctx.subclasses[clsChoice.subclassId] : undefined;
-    const model = getClassSpellModel(clsDef, subDef, clsChoice.classId, clsChoice.subclassId);
-    if (model === 'none') continue;
+    const model = getClassSpellModel(
+      clsDef,
+      subDef,
+      character.edition,
+      clsChoice.classId,
+      clsChoice.subclassId,
+    );
+    if (
+      model === 'none' ||
+      !hasClassSpellcastingAtLevel(
+        clsDef,
+        subDef,
+        clsChoice.level,
+        character.edition,
+        clsChoice.classId,
+        clsChoice.subclassId,
+      )
+    ) {
+      continue;
+    }
 
     anyCaster = true;
-    totalMaxCantrips += getClassCantripsAtLevel(
+
+    const abilityKey =
+      clsDef?.spellcastingAbility ??
+      (isThirdCasterSub(subDef, clsChoice.subclassId) !== null ? 'int' : undefined);
+    const abMod =
+      abilityKey !== undefined
+        ? (abilityModifiers?.[abilityKey] ??
+          Math.floor((character.choices.baseAbilities[abilityKey] - 10) / 2))
+        : 0;
+
+    let classMaxCantrips = getClassCantripsAtLevel(
       clsDef,
       subDef,
       clsChoice.level,
@@ -463,41 +886,128 @@ export function computeCharacterSpellQuota(
       clsChoice.subclassId,
     );
 
-    if (model === 'known') {
-      totalMaxKnownLeveled +=
-        getClassKnownLeveledAtLevel(
-          clsDef,
-          subDef,
-          clsChoice.level,
-          character.edition,
-          clsChoice.classId,
-          clsChoice.subclassId,
-        ) ?? 0;
+    // 2024 Cleric Thaumaturge & 2024 Druid Magician grant +1 extra cantrip
+    if (character.edition === '2024') {
+      const clsLower = normalizeClassBaseName(clsDef, clsChoice.classId);
+      if (clsLower === 'cleric') {
+        const divineOrder =
+          character.choices.selections[`${clsChoice.classId}_divine_order_l1`] ?? [];
+        if (divineOrder.some((v) => v.trim().toLowerCase() === 'thaumaturge')) {
+          classMaxCantrips += 1;
+        }
+      } else if (clsLower === 'druid') {
+        const primalOrder =
+          character.choices.selections[`${clsChoice.classId}_primal_order_l1`] ?? [];
+        if (primalOrder.some((v) => v.trim().toLowerCase() === 'magician')) {
+          classMaxCantrips += 1;
+        }
+      }
+    }
+
+    const classMaxPreparedOrKnown = getClassPreparedOrKnownLimit(
+      clsDef,
+      subDef,
+      clsChoice.level,
+      character.edition,
+      abMod,
+      clsChoice.classId,
+      clsChoice.subclassId,
+    );
+    const maxSpellLevel = getMaxSpellLevelForClass(
+      clsDef,
+      subDef,
+      clsChoice.level,
+      character.edition,
+      clsChoice.classId,
+      clsChoice.subclassId,
+    );
+    const swapRule = getClassSpellSwapRule(
+      clsDef,
+      subDef,
+      character.edition,
+      clsChoice.classId,
+      clsChoice.subclassId,
+    );
+
+    const classAlwaysPrepared: string[] = [];
+
+    // 2024 Druid Lv 1 Druidic: Speak with Animals is always prepared
+    if (
+      character.edition === '2024' &&
+      normalizeClassBaseName(clsDef, clsChoice.classId) === 'druid'
+    ) {
+      bonusGrantedSpellNames.add('speak with animals');
+      classAlwaysPrepared.push('speak with animals');
+    }
+
+    // 2024 Ranger Lv 1 Favored Enemy: Hunter's Mark is always prepared
+    if (
+      character.edition === '2024' &&
+      normalizeClassBaseName(clsDef, clsChoice.classId) === 'ranger'
+    ) {
+      bonusGrantedSpellNames.add("hunter's mark");
+      classAlwaysPrepared.push("hunter's mark");
+    }
+
+    if (subDef?.bonusSpells) {
+      for (const [lvlStr, refs] of Object.entries(subDef.bonusSpells)) {
+        const reqLvl = Number(lvlStr);
+        if (Number.isFinite(reqLvl) && reqLvl <= clsChoice.level) {
+          for (const rawRef of refs) {
+            const res = resolveBonusSpellRefDetailed(
+              rawRef,
+              spellsById,
+              spellsByName,
+              character.edition,
+              { allowCrossEdition },
+            );
+            if (res.spell) {
+              bonusSpellIds.add(res.spell.id);
+              const canon = canonicalSpellKey(res.spell.name);
+              bonusGrantedSpellNames.add(canon);
+              classAlwaysPrepared.push(canon);
+            } else {
+              unresolvedBonusRefs.push(res);
+              if (allowCrossEdition) {
+                const parsed = parseBonusSpellRef(rawRef);
+                if (parsed.nameKey) {
+                  bonusGrantedSpellNames.add(parsed.nameKey);
+                  classAlwaysPrepared.push(parsed.nameKey);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    totalMaxCantrips += classMaxCantrips;
+    if (classMaxPreparedOrKnown !== null) {
+      totalMaxKnownLeveled += classMaxPreparedOrKnown;
     } else {
       anyUncappedLeveled = true;
     }
 
-    if (subDef?.bonusSpells) {
-      for (const [lvlStr, ids] of Object.entries(subDef.bonusSpells)) {
-        const reqLvl = Number(lvlStr);
-        if (Number.isFinite(reqLvl) && reqLvl <= clsChoice.level) {
-          for (const id of ids) bonusSpellIds.add(id);
-        }
-      }
-    }
+    perClass.push({
+      classId: clsChoice.classId,
+      className: clsDef?.name ?? clsChoice.classId,
+      level: clsChoice.level,
+      edition: character.edition,
+      model,
+      spellcastingAbility: abilityKey,
+      maxSpellLevel,
+      maxCantrips: classMaxCantrips,
+      maxPreparedOrKnown: classMaxPreparedOrKnown,
+      spellbookExpectedSize:
+        model === 'spellbook' ? getWizardSpellbookExpectedSize(clsChoice.level) : null,
+      alwaysPreparedSpellNames: Array.from(new Set(classAlwaysPrepared)),
+      swapRule,
+    });
   }
 
-  const bonusGrantedSpellNames = collectItemGrantedSpellNames(character, ctx);
-  for (const bId of bonusSpellIds) {
-    const sp = spellsById.get(bId) ?? ctx.spells[bId];
-    if (sp) {
-      bonusGrantedSpellNames.add(canonicalSpellKey(sp.name));
-    } else {
-      const parsed = parseBonusSpellRef(bId);
-      if (parsed.nameKey) {
-        bonusGrantedSpellNames.add(parsed.nameKey);
-      }
-    }
+  const itemGrantedSpells = collectActiveItemGrantedSpells(character, ctx);
+  for (const gs of itemGrantedSpells) {
+    bonusGrantedSpellNames.add(canonicalSpellKey(gs.spellName));
   }
 
   const activeKnownIds =
@@ -511,8 +1021,6 @@ export function computeCharacterSpellQuota(
   for (const id of activeKnownIds) {
     const sp = spellsById.get(id) ?? ctx.spells[id];
     if (!sp) {
-      // Unresolved spell ID (e.g. non-SRD spell before full pack is loaded):
-      // still count toward known leveled spells so quotas are never undercounted.
       const fallbackKey = canonicalSpellKey(
         id.replace(/_[a-z0-9]+$/i, '').replace(/-/g, ' '),
       );
@@ -542,6 +1050,8 @@ export function computeCharacterSpellQuota(
     }
   }
 
+  const currentNonBonusLeveled = Math.max(0, seenLeveledNames.size - activeBonusLeveled);
+
   if (!anyCaster) {
     return {
       hasKnownLimit: false,
@@ -549,7 +1059,11 @@ export function computeCharacterSpellQuota(
       maxKnownLeveled: null,
       currentCantrips: seenCantripNames.size,
       currentKnownLeveled: seenLeveledNames.size,
+      currentNonBonusLeveled,
       bonusGrantedSpellNames,
+      perClass,
+      itemGrantedSpells,
+      unresolvedBonusRefs,
     };
   }
 
@@ -561,6 +1075,10 @@ export function computeCharacterSpellQuota(
       : totalMaxKnownLeveled + activeBonusLeveled,
     currentCantrips: seenCantripNames.size,
     currentKnownLeveled: seenLeveledNames.size,
+    currentNonBonusLeveled,
     bonusGrantedSpellNames,
+    perClass,
+    itemGrantedSpells,
+    unresolvedBonusRefs,
   };
 }

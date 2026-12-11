@@ -9,6 +9,21 @@ import App from '@/App';
 import { ErrorBoundary } from '@/components/layout/ErrorBoundary';
 import '@/index.css';
 
+// Recover seamlessly if a post-deploy lazy JS chunk fails with a stale hash / MIME error
+const CHUNK_RELOAD_KEY = 'rpg_chunk_reload_at';
+window.addEventListener('vite:preloadError', (event) => {
+  event.preventDefault();
+  try {
+    const lastReload = Number(sessionStorage.getItem(CHUNK_RELOAD_KEY) ?? '0');
+    if (Date.now() - lastReload > 15_000) {
+      sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()));
+      window.location.reload();
+    }
+  } catch {
+    window.location.reload();
+  }
+});
+
 const rootElement = document.getElementById('root');
 
 if (!rootElement) {

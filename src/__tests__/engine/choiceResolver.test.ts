@@ -272,7 +272,7 @@ describe('resolvePendingChoices', () => {
         backgroundId: acolyte2024.id,
         classes: [{ classId: cleric2024.id, level: 2, hpPerLevel: [] }],
         selections: {
-          'background:ability': ['wis:+2', 'con:+1'],
+          'background:ability': ['wis:+2', 'cha:+1'],
           [`class:skills:${cleric2024.id}`]: ['insight', 'religion'],
         },
       },
@@ -318,7 +318,7 @@ describe('resolvePendingChoices', () => {
         backgroundId: acolyte2024.id,
         classes: [{ classId: wizard2024.id, level: 2, hpPerLevel: [] }],
         selections: {
-          'background:ability': ['int:+2', 'con:+1'],
+          'background:ability': ['int:+2', 'wis:+1'],
           [`class:skills:${wizard2024.id}`]: ['arcana', 'history'],
         },
       },

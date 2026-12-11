@@ -9,6 +9,7 @@ export interface AbilityAllocationControlProps {
   onChange: (tokens: string[]) => void;
   allowedOptions?: AbilityKey[];
   requiredPoints?: number;
+  maxPerAbility?: number;
   title?: string;
   subtitle?: string;
 }
@@ -63,6 +64,7 @@ export function AbilityAllocationControl({
   onChange,
   allowedOptions,
   requiredPoints = 3,
+  maxPerAbility: maxPerAbilityProp,
   title,
   subtitle,
 }: AbilityAllocationControlProps) {
@@ -70,10 +72,18 @@ export function AbilityAllocationControl({
     allowedOptions && allowedOptions.length > 0 ? allowedOptions : [...ABILITY_KEYS];
 
   const counts = parseTokensToMap(tokens);
-  const maxPerAbility = Math.min(2, Math.max(1, requiredPoints));
+  const maxPerAbility =
+    maxPerAbilityProp !== undefined
+      ? Math.max(1, maxPerAbilityProp)
+      : Math.min(2, Math.max(1, requiredPoints));
   const totalSpent = options.reduce((sum, key) => sum + counts[key], 0);
   const remaining = Math.max(0, requiredPoints - totalSpent);
-  const validation = validateAbilityBonusAllocation(tokens, options, requiredPoints);
+  const validation = validateAbilityBonusAllocation(
+    tokens,
+    options,
+    requiredPoints,
+    maxPerAbility,
+  );
 
   const updateAbility = (key: AbilityKey, nextValue: number) => {
     const clamped = Math.max(0, Math.min(maxPerAbility, nextValue));
@@ -157,7 +167,7 @@ export function AbilityAllocationControl({
             +1 / +1 / +1
           </button>
         )}
-        {requiredPoints === 2 && options.length >= 1 && (
+        {requiredPoints === 2 && maxPerAbility >= 2 && options.length >= 1 && (
           <button
             type="button"
             onClick={applyPresetSingleTwo}

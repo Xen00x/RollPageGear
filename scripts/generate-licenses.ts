@@ -113,7 +113,7 @@ created for RollPageGear and are distributed under the MIT License above.
 ------------------------------------------------------------------------
 The built-in compendium bundled under /compendium/ contains material from
 the System Reference Document 5.1 ("SRD 5.1") and the System Reference
-Document 5.2 ("SRD 5.2"):
+Document 5.2.1 ("SRD 5.2.1"):
 
   This work includes material taken from the System Reference Document 5.1
   ("SRD 5.1") by Wizards of the Coast LLC and available at
@@ -121,18 +121,19 @@ Document 5.2 ("SRD 5.2"):
   is licensed under the Creative Commons Attribution 4.0 International License
   available at https://creativecommons.org/licenses/by/4.0/legalcode.
 
-  This work includes material from the System Reference Document 5.2 ("SRD 5.2")
-  by Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd.
-  The SRD 5.2 is licensed under the Creative Commons Attribution 4.0
-  International License, available at
+  This work includes material from the System Reference Document 5.2.1
+  ("SRD 5.2.1") by Wizards of the Coast LLC and available at
+  https://www.dndbeyond.com/srd. The SRD 5.2.1 is licensed under the Creative
+  Commons Attribution 4.0 International License available at
   https://creativecommons.org/licenses/by/4.0/legalcode.
 
 Statement of Modifications (CC BY 4.0 Section 3(a)(1)(B)):
-  SRD 5.1 and SRD 5.2 entries have been transformed into structured JSON
-  records for offline IndexedDB indexing, search, and interactive character
-  sheet calculation. All non-SRD books, optional variant class features,
-  setting-specific lore, and non-SRD editorial sidebars have been excluded
-  from the built-in compendium.
+  SRD 5.1 and SRD 5.2.1 entries have been transformed into structured JSON
+  records with provenance metadata for offline IndexedDB indexing, search,
+  and interactive character sheet calculation. All non-SRD books, optional
+  variant class spell expansions, variant features, setting-specific lore,
+  and non-SRD editorial sidebars have been excluded from the built-in
+  compendium.
 
 3. BUNDLED RUNTIME DEPENDENCIES & SELF-HOSTED FONTS (LOCKFILE-VERIFIED)
 ------------------------------------------------------------------------

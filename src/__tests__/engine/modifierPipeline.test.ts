@@ -433,9 +433,23 @@ describe('computeCharacterSheet', () => {
       expect(sheet.saves.int.proficient).toBe(false); // Wizard multiclass does NOT grant INT save
       expect(sheet.saves.wis.proficient).toBe(true); // Resilient WIS
       expect(sheet.saves.str.bonus).toBe(3 + 3 + 1); // STR +3, PB +3, Cloak +1
-      expect(sheet.saves.str.advantage).toBe(true); // Rage
+      expect(sheet.saves.str.advantage).toBe(false); // Strict RAW blocks Rage on non-Barbarian
       expect(sheet.saves.str.notes).toContain('+1d4 (Bless)');
       expect(sheet.saves.wis.bonus).toBe(1 + 3 + 1); // WIS 13 (+1), PB +3, Cloak +1
+
+      // In Homebrew mode (or on a Barbarian), Rage grants STR save advantage
+      const sheetHomebrew = computeCharacterSheet(
+        {
+          ...char,
+          rulesConfig: { ...char.rulesConfig, rulesMode: 'homebrew' },
+        },
+        buildContext({
+          classes: { [fighter.id]: fighter, [wizard.id]: wizard },
+          feats: { [resilient.id]: resilient },
+          items: { [cloak.id]: cloak },
+        }),
+      );
+      expect(sheetHomebrew.saves.str.advantage).toBe(true);
     });
 
     it('calculates skills, expertise, half-proficiency, and passives', () => {
@@ -780,23 +794,24 @@ describe('computeCharacterSheet', () => {
         },
       });
 
-      const sheet1H = computeCharacterSheet(char, ctx);
-      const sword1H = sheet1H.attacks.find((a) => a.name === '+1 Longsword');
-      const rapierAtk = sheet1H.attacks.find((a) => a.name === 'Rapier');
-      const bowAtk = sheet1H.attacks.find((a) => a.name === 'Longbow');
-      const unarmed = sheet1H.attacks.find((a) => a.id === 'unarmed_strike');
+      const sheetMulti = computeCharacterSheet(char, ctx);
+      const swordMulti = sheetMulti.attacks.find((a) => a.name === '+1 Longsword');
+      const rapierMulti = sheetMulti.attacks.find((a) => a.name === 'Rapier');
+      const bowAtk = sheetMulti.attacks.find((a) => a.name === 'Longbow');
+      const unarmed = sheetMulti.attacks.find((a) => a.id === 'unarmed_strike');
 
-      expect(sword1H).toMatchObject({
+      // With multiple weapons equipped simultaneously, Dueling (+2) does NOT apply in Strict RAW
+      expect(swordMulti).toMatchObject({
         ability: 'str',
         proficient: true,
         attackBonus: 2 + 2 + 1, // STR +2, PB +2, +1 magic
-        damageFormula: '1d8 + 5', // STR +2, +1 magic, +2 Dueling
+        damageFormula: '1d8 + 3', // STR +2, +1 magic (no Dueling with other weapons equipped)
         mastery: 'Sap',
       });
-      expect(rapierAtk).toMatchObject({
+      expect(rapierMulti).toMatchObject({
         ability: 'dex', // Finesse picks DEX +4 over STR +2
         attackBonus: 4 + 2,
-        damageFormula: '1d8 + 6', // DEX +4 + Dueling +2
+        damageFormula: '1d8 + 4', // DEX +4 (no Dueling with other weapons equipped)
         mastery: 'Vex',
       });
       expect(bowAtk).toMatchObject({
@@ -808,19 +823,38 @@ describe('computeCharacterSheet', () => {
       });
       expect(unarmed).toBeDefined();
 
+      // With only +1 Longsword equipped one-handed, Dueling (+2) applies cleanly
+      const charSoloSword: CharacterRecord = {
+        ...char,
+        choices: {
+          ...char.choices,
+          inventory: [
+            { id: 'w1', itemId: longswordPlus1.id, name: '+1 Longsword', quantity: 1, equipped: true },
+          ],
+        },
+      };
+      const sheet1H = computeCharacterSheet(charSoloSword, ctx);
+      expect(sheet1H.attacks.find((a) => a.name === '+1 Longsword')).toMatchObject({
+        ability: 'str',
+        proficient: true,
+        attackBonus: 2 + 2 + 1,
+        damageFormula: '1d8 + 5', // STR +2, +1 magic, +2 Dueling
+        mastery: 'Sap',
+      });
+
       // Now activate two_handed toggle: Longsword switches to 1d10 and loses Dueling +2
       const char2H = {
-        ...char,
-        state: { ...char.state, activeToggles: ['two_handed'] },
+        ...charSoloSword,
+        state: { ...charSoloSword.state, activeToggles: ['two_handed'] },
       };
       const sheet2H = computeCharacterSheet(char2H, ctx);
       const sword2H = sheet2H.attacks.find((a) => a.name === '+1 Longsword');
       expect(sword2H?.damageFormula).toBe('1d10 + 3'); // STR +2 + magic +1
 
       // Encumbrance: 3 + 2 + 2 = 7 lb, carryCapacity = 14 * 15 = 210
-      expect(sheet1H.encumbrance.totalWeight).toBe(7);
-      expect(sheet1H.encumbrance.carryCapacity).toBe(210);
-      expect(sheet1H.attunement).toEqual({ used: 0, max: 3 });
+      expect(sheetMulti.encumbrance.totalWeight).toBe(7);
+      expect(sheetMulti.encumbrance.carryCapacity).toBe(210);
+      expect(sheetMulti.attunement).toEqual({ used: 0, max: 3 });
     });
 
     it('scales maximum attunement slots for Artificers at levels 10 (4), 14 (5), and 18 (6)', () => {

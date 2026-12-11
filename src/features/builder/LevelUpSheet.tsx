@@ -45,6 +45,12 @@ import {
 import { userDb } from '@/db/userDb';
 import type { CompendiumContext } from '@/engine/compendiumContext';
 import {
+  checkFeatEligibility,
+  checkMulticlassEligibility,
+  getRulesMode,
+  type FeatSlotKind,
+} from '@/engine/characterValidator';
+import {
   ABILITY_LABELS,
   PACT_MAGIC_TABLE,
   SKILL_LABELS,
@@ -941,7 +947,56 @@ export function LevelUpSheet({
     }));
   };
 
+  const isStrictMode = character ? getRulesMode(character) === 'strict' : true;
+  const currentAbilityScores = React.useMemo<Record<AbilityKey, number>>(
+    () => ({
+      str: sheet?.abilities.str.score ?? character?.choices.baseAbilities.str ?? 10,
+      dex: sheet?.abilities.dex.score ?? character?.choices.baseAbilities.dex ?? 10,
+      con: sheet?.abilities.con.score ?? character?.choices.baseAbilities.con ?? 10,
+      int: sheet?.abilities.int.score ?? character?.choices.baseAbilities.int ?? 10,
+      wis: sheet?.abilities.wis.score ?? character?.choices.baseAbilities.wis ?? 10,
+      cha: sheet?.abilities.cha.score ?? character?.choices.baseAbilities.cha ?? 10,
+    }),
+    [sheet, character],
+  );
+
+  const nextTotalLevel = (sheet?.totalLevel ?? 0) + 1;
+  const featSlotKind: FeatSlotKind =
+    character?.edition === '2024' && nextTotalLevel >= 19 ? 'epicBoon' : 'asi';
+
+  const getFeatEligibility = React.useCallback(
+    (feat: CompendiumFeat) => {
+      if (!character) return { eligible: true, reasons: [] as string[] };
+      return checkFeatEligibility(feat, {
+        character,
+        ctx,
+        totalLevel: nextTotalLevel,
+        slotKind: featSlotKind,
+        abilityScores: currentAbilityScores,
+        existingFeatIds: activeNonRepeatableFeatIds,
+      });
+    },
+    [
+      character,
+      ctx,
+      nextTotalLevel,
+      featSlotKind,
+      currentAbilityScores,
+      activeNonRepeatableFeatIds,
+    ],
+  );
+
   const handleSelectFeat = (feat: CompendiumFeat): void => {
+    if (isStrictMode) {
+      const elig = getFeatEligibility(feat);
+      if (!elig.eligible) {
+        setSubmitError(
+          `Cannot select "${feat.name}": ${elig.reasons.join('; ')}`,
+        );
+        return;
+      }
+    }
+    setSubmitError(null);
     setSelectedFeatId(feat.id);
     const options = getFeatAbilityOptions(feat);
     setSelectedFeatAbility(options.length === 1 ? options[0] : undefined);
@@ -1274,14 +1329,22 @@ export function LevelUpSheet({
                   <div className="fantasy-card grid grid-cols-1 gap-2 rounded-[3px] p-2.5 sm:grid-cols-2">
                     {remainingMulticlasses.map((cls) => {
                       const active = isNewClass && selectedClassId === cls.id;
+                      const mcCheck = character
+                        ? checkMulticlassEligibility(character, cls, currentAbilityScores, ctx)
+                        : { eligible: true, unmetRequirements: [] };
+                      const blocked = isStrictMode && !mcCheck.eligible;
                       return (
                         <button
                           key={cls.id}
                           type="button"
                           aria-pressed={active}
-                          onClick={() => resetFormForClass(cls.id, true, cls.hitDie)}
+                          disabled={blocked}
+                          onClick={() => {
+                            if (blocked) return;
+                            resetFormForClass(cls.id, true, cls.hitDie);
+                          }}
                           className={cn(
-                            'flex min-h-[44px] items-center justify-between gap-2 rounded-[3px] border px-3 py-2 text-left transition-colors touch-manipulation',
+                            'flex min-h-[44px] items-center justify-between gap-2 rounded-[3px] border px-3 py-2 text-left transition-colors touch-manipulation disabled:cursor-not-allowed disabled:opacity-45',
                             active
                               ? 'border-[var(--fantasy-accent)] bg-[var(--fantasy-accent)]/20 text-[var(--fantasy-gold)]'
                               : 'border-[var(--fantasy-border-outer)]/70 bg-background/60 text-foreground hover:bg-accent/50',
@@ -1294,6 +1357,11 @@ export function LevelUpSheet({
                             <div className="text-xs text-muted-foreground">
                               d{cls.hitDie} • {cls.source}
                             </div>
+                            {!mcCheck.eligible ? (
+                              <div className="text-[11px] text-amber-300">
+                                {mcCheck.unmetRequirements[0]}
+                              </div>
+                            ) : null}
                           </div>
                           {active ? (
                             <Check className="h-4 w-4 shrink-0 text-[var(--fantasy-gold)]" />
@@ -1562,7 +1630,9 @@ export function LevelUpSheet({
             <section className="fantasy-card space-y-3 rounded-[3px] p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="font-fantasy text-xs font-bold uppercase tracking-wider text-[var(--fantasy-gold)]">
-                  5. Ability Score Improvement / Feat
+                  {character.edition === '2024' && nextTotalLevel >= 19
+                    ? '5. Epic Boon / Ability Score Improvement'
+                    : '5. Ability Score Improvement / Feat'}
                 </h3>
                 {asiMode === 'asi' ? (
                   <Badge variant={asiTotalSpent === 2 ? 'emerald' : 'edition2024'}>
@@ -1715,15 +1785,18 @@ export function LevelUpSheet({
                         const active = selectedFeatId === feat.id;
                         const alreadyTaken =
                           !feat.repeatable && activeNonRepeatableFeatIds.has(feat.id);
+                        const elig = getFeatEligibility(feat);
+                        const blocked = isStrictMode && !elig.eligible;
 
                         return (
                           <button
                             key={feat.id}
                             type="button"
                             aria-pressed={active}
+                            disabled={blocked}
                             onClick={() => handleSelectFeat(feat)}
                             className={cn(
-                              'flex min-h-[44px] w-full items-start justify-between gap-2 rounded-[3px] border px-3 py-2 text-left transition-colors touch-manipulation',
+                              'flex min-h-[44px] w-full items-start justify-between gap-2 rounded-[3px] border px-3 py-2 text-left transition-colors touch-manipulation disabled:cursor-not-allowed disabled:opacity-45',
                               active
                                 ? 'border-orange-400 bg-orange-500/15 text-orange-100'
                                 : 'border-[var(--fantasy-border-outer)]/70 bg-background/60 text-foreground hover:bg-accent/50',
@@ -1742,6 +1815,11 @@ export function LevelUpSheet({
                               {feat.prerequisite ? (
                                 <div className="text-[11px] text-muted-foreground">
                                   Prereq: {feat.prerequisite}
+                                </div>
+                              ) : null}
+                              {!elig.eligible ? (
+                                <div className="text-[11px] text-amber-300">
+                                  {elig.reasons[0]}
                                 </div>
                               ) : null}
                             </div>
@@ -1790,6 +1868,8 @@ export function LevelUpSheet({
                             {selectedFeatAbilityOptions.map((ability) => {
                               const active = selectedFeatAbility === ability;
                               const cur = sheet.abilities[ability].score;
+                              const featCap =
+                                selectedFeatDef.category === 'epicBoon' ? 30 : 20;
                               return (
                                 <button
                                   key={ability}
@@ -1800,7 +1880,7 @@ export function LevelUpSheet({
                                 >
                                   <span>{ABILITY_LABELS[ability]}</span>
                                   <span className="text-[11px] text-muted-foreground tabular-nums">
-                                    ({cur} → {Math.min(20, cur + 1)})
+                                    ({cur} → {Math.min(featCap, cur + 1)})
                                   </span>
                                 </button>
                               );

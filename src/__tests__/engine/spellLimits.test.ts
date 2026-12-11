@@ -64,14 +64,19 @@ describe('bonusSpells resolution', () => {
     );
   });
 
-  it('handles source and hash tags cleanly', () => {
+  it('handles source and hash tags cleanly and isolates editions in Strict RAW', () => {
     expect(parseBonusSpellRef('heroism|xphb#c')).toEqual({
       raw: 'heroism|xphb#c',
       nameKey: 'heroism',
       sourceHint: 'xphb',
     });
-    expect(resolveBonusSpellRef('heroism|xphb#c', byId, byName, '2014')?.id).toBe(
-      'heroism_xphb',
-    );
+    // Strict RAW (default): blocks cross-edition xphb lookup on a 2014 character
+    expect(resolveBonusSpellRef('heroism|xphb#c', byId, byName, '2014')).toBeNull();
+    // Explicit cross-edition opt-in (Campaign / Homebrew): resolves to xphb
+    expect(
+      resolveBonusSpellRef('heroism|xphb#c', byId, byName, '2014', {
+        allowCrossEdition: true,
+      })?.id,
+    ).toBe('heroism_xphb');
   });
 });

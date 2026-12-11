@@ -5,12 +5,15 @@ import {
   ChevronUp,
   Dices,
   Flame,
+  RotateCcw,
   ShieldAlert,
   Sparkles,
   Swords,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
+import { getRulesMode } from '@/engine/characterValidator';
 import { TOGGLE_DEFINITIONS } from '@/engine/constants';
 import { EntryRenderer, resolveCompendiumReference } from '@/engine/entryRenderer';
 import { useRollStore } from '@/features/dice/rollStore';
@@ -41,11 +44,16 @@ interface StandardActionDef {
   summary: string;
 }
 
-const STANDARD_COMBAT_ACTIONS: readonly StandardActionDef[] = [
+const STANDARD_ACTIONS_2014: readonly StandardActionDef[] = [
   {
     key: 'attack',
     label: 'Attack',
-    summary: 'Make a melee or ranged weapon attack, or an Unarmed Strike.',
+    summary: 'Make a melee or ranged weapon attack, or an Unarmed Strike (including Grapple/Shove as special melee attacks).',
+  },
+  {
+    key: 'cast_spell',
+    label: 'Cast a Spell',
+    summary: 'Cast a spell with a casting time of 1 action. (Bonus Action spell limits other spells that turn to 1-action cantrips.)',
   },
   {
     key: 'dash',
@@ -64,6 +72,18 @@ const STANDARD_COMBAT_ACTIONS: readonly StandardActionDef[] = [
       'Attack rolls against you have Disadvantage, and you make Dexterity saves with Advantage.',
   },
   {
+    key: 'grapple',
+    label: 'Grapple (Contested)',
+    summary:
+      '2014: Replace one attack with Strength (Athletics) contested by target’s Athletics or Acrobatics.',
+  },
+  {
+    key: 'shove',
+    label: 'Shove (Contested)',
+    summary:
+      '2014: Replace one attack with Strength (Athletics) contested by target’s Athletics or Acrobatics to knock Prone or push 5 ft.',
+  },
+  {
     key: 'help',
     label: 'Help',
     summary:
@@ -72,13 +92,96 @@ const STANDARD_COMBAT_ACTIONS: readonly StandardActionDef[] = [
   {
     key: 'hide',
     label: 'Hide',
-    summary: 'Make a Dexterity (Stealth) check to attempt to conceal yourself from enemies.',
+    summary: 'Make a Dexterity (Stealth) check contested by creatures’ Passive Perception.',
   },
   {
     key: 'ready',
     label: 'Ready',
     summary:
       'Prepare an action or movement to trigger using your Reaction when a specified condition occurs.',
+  },
+  {
+    key: 'search',
+    label: 'Search',
+    summary: 'Make a Wisdom (Perception) or Intelligence (Investigation) check to find something.',
+  },
+  {
+    key: 'use_object',
+    label: 'Use an Object',
+    summary: 'Interact with a second object or activate a non-magical object requiring your action.',
+  },
+];
+
+const STANDARD_ACTIONS_2024: readonly StandardActionDef[] = [
+  {
+    key: 'attack',
+    label: 'Attack',
+    summary: 'Make an attack with a weapon or an Unarmed Strike (Damage, Grapple, or Shove).',
+  },
+  {
+    key: 'magic',
+    label: 'Magic',
+    summary: 'Cast a spell, use a magic item, or use a magical feature. (At most one spell slot spent per turn.)',
+  },
+  {
+    key: 'utilize',
+    label: 'Utilize',
+    summary: 'Use a non-magical object that requires an action or interact with a second object on your turn.',
+  },
+  {
+    key: 'dash',
+    label: 'Dash',
+    summary: 'Gain extra movement for the current turn equal to your Speed.',
+  },
+  {
+    key: 'disengage',
+    label: 'Disengage',
+    summary: 'Your movement doesn’t provoke Opportunity Attacks for the rest of the current turn.',
+  },
+  {
+    key: 'dodge',
+    label: 'Dodge',
+    summary:
+      'Until the start of your next turn, attack rolls against you have Disadvantage and you have Advantage on Dexterity saves.',
+  },
+  {
+    key: 'help',
+    label: 'Help',
+    summary:
+      'Assist an ally’s Ability Check (requires proficiency) or distract a foe within 5 ft. for Advantage on the next attack roll.',
+  },
+  {
+    key: 'hide',
+    label: 'Hide (DC 15)',
+    summary:
+      '2024: Succeed on a DC 15 Dexterity (Stealth) check while heavily obscured or behind 3/4/total cover to gain Invisible.',
+  },
+  {
+    key: 'influence',
+    label: 'Influence',
+    summary: 'Make a Charisma (Deception, Intimidation, Performance, or Persuasion) or Wisdom (Animal Handling) check to alter an NPC’s attitude.',
+  },
+  {
+    key: 'ready',
+    label: 'Ready',
+    summary:
+      'Wait for a particular circumstance before acting using your Reaction (requires Concentration if readying a spell).',
+  },
+  {
+    key: 'search',
+    label: 'Search',
+    summary: 'Make a Wisdom (Insight, Medicine, Perception, or Survival) check to discern something not obvious.',
+  },
+  {
+    key: 'study',
+    label: 'Study',
+    summary: 'Make an Intelligence (Arcana, History, Investigation, Nature, or Religion) check to study memory, a book, or a clue.',
+  },
+  {
+    key: 'grapple_shove',
+    label: 'Grapple / Shove (Save)',
+    summary:
+      '2024 Unarmed Strike option: target makes a STR or DEX Saving Throw vs DC (8 + STR mod + PB) instead of a contested check.',
   },
 ];
 
@@ -235,7 +338,22 @@ export function ActionsTab({ api }: ActionsTabProps): React.JSX.Element {
   }
 
   const activeToggleSet = new Set(character.state.activeToggles);
-  const hasReckless = activeToggleSet.has('reckless_attack');
+  const rulesMode = getRulesMode(character);
+  const isStrict = rulesMode === 'strict';
+  const hasRecklessFeature = character.choices.classes.some((c) => {
+    const clsName = (ctx.classes[c.classId]?.name ?? c.classId).toLowerCase();
+    return clsName.includes('barbarian') && c.level >= 2;
+  });
+  const hasReckless =
+    activeToggleSet.has('reckless_attack') && (!isStrict || hasRecklessFeature);
+  const hasRogueLevels = character.choices.classes.some((c) =>
+    (ctx.classes[c.classId]?.name ?? c.classId).toLowerCase().includes('rogue'),
+  );
+  const turnState = character.state.turnState ?? {};
+  const standardActions =
+    character.edition === '2024' ? STANDARD_ACTIONS_2024 : STANDARD_ACTIONS_2014;
+  const movementUsed = turnState.movementUsed ?? 0;
+  const movementRemaining = Math.max(0, sheet.speed.walk - movementUsed);
 
   const filteredFeatures =
     featureFilter === 'all'
@@ -291,6 +409,90 @@ export function ActionsTab({ api }: ActionsTabProps): React.JSX.Element {
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start lg:gap-5">
       <div className="space-y-4 lg:col-span-6">
+        {/* Turn Economy Tracker (A-01) */}
+        <section aria-label="Turn Economy" className="fantasy-card space-y-2.5 rounded-[3px] p-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="font-fantasy text-xs font-semibold uppercase tracking-widest text-[var(--fantasy-gold)]">
+                Turn Economy ({character.edition})
+              </span>
+              <Badge variant="outline" className="font-mono text-[10px]">
+                Move: {movementRemaining}/{sheet.speed.walk} ft.
+              </Badge>
+            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => void api.resetTurnState?.()}
+              className="fantasy-btn-iron min-h-[34px] gap-1 px-2.5 text-xs"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>Next Turn</span>
+            </Button>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {(
+              [
+                { key: 'actionUsed', label: 'Action' },
+                { key: 'bonusActionUsed', label: 'Bonus Action' },
+                { key: 'reactionUsed', label: 'Reaction' },
+                ...(hasRogueLevels
+                  ? [{ key: 'sneakAttackUsed' as const, label: 'Sneak Attack (1/turn)' }]
+                  : []),
+                ...(character.edition === '2024'
+                  ? [
+                      { key: 'nickUsed' as const, label: 'Nick (1/turn)' },
+                      { key: 'cleaveUsed' as const, label: 'Cleave (1/turn)' },
+                      { key: 'spellSlotSpentThisTurn' as const, label: 'Spell Slot (1/turn)' },
+                    ]
+                  : []),
+              ] as {
+                key:
+                  | 'actionUsed'
+                  | 'bonusActionUsed'
+                  | 'reactionUsed'
+                  | 'sneakAttackUsed'
+                  | 'nickUsed'
+                  | 'cleaveUsed'
+                  | 'spellSlotSpentThisTurn';
+                label: string;
+              }[]
+            ).map((item) => {
+              const used = Boolean(turnState[item.key]);
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  aria-pressed={used}
+                  onClick={() => void api.updateTurnState?.({ [item.key]: !used })}
+                  className={cn(
+                    'inline-flex min-h-[36px] items-center rounded-[2px] border px-2.5 text-xs font-semibold transition-colors touch-manipulation',
+                    used
+                      ? 'border-red-500/60 bg-red-950/45 text-red-200 line-through'
+                      : 'border-[var(--fantasy-border-outer)]/80 bg-background/60 text-foreground',
+                  )}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() =>
+                void api.updateTurnState?.({
+                  movementUsed: Math.min(sheet.speed.walk, movementUsed + 5),
+                })
+              }
+              disabled={movementRemaining <= 0}
+              className="fantasy-btn-iron inline-flex min-h-[36px] items-center rounded-[2px] px-2.5 font-mono text-xs font-semibold disabled:opacity-40 touch-manipulation"
+            >
+              -5 ft.
+            </button>
+          </div>
+        </section>
+
         {/* Weapon Attacks & Crit Mode Header */}
       <section aria-label="Weapon Attacks" className="space-y-2.5">
         <div className="flex items-center justify-between gap-2">
@@ -391,6 +593,33 @@ export function ActionsTab({ api }: ActionsTabProps): React.JSX.Element {
                         {!attack.proficient ? ' • Non-Proficient' : ''}
                       </p>
                     </div>
+                    {attack.canChooseAbility ? (
+                      <div
+                        role="group"
+                        aria-label={`Attack ability for ${attack.name}`}
+                        className="flex shrink-0 items-center gap-1"
+                      >
+                        {(['str', 'dex'] as const).map((ab) => {
+                          const selected = attack.ability === ab;
+                          return (
+                            <button
+                              key={ab}
+                              type="button"
+                              aria-pressed={selected}
+                              onClick={() => void api.setWeaponAbilityOverride?.(attack.id, ab)}
+                              className={cn(
+                                'min-h-[32px] rounded-[2px] border px-2 font-mono text-[11px] font-bold uppercase touch-manipulation',
+                                selected
+                                  ? 'border-[var(--fantasy-accent)] bg-[var(--fantasy-accent)]/25 text-[var(--fantasy-gold)]'
+                                  : 'border-[var(--fantasy-border-outer)]/70 bg-background/50 text-[var(--fantasy-muted)]',
+                              )}
+                            >
+                              {ab}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : null}
                   </div>
 
                   {/* Two >= 44px tactile roll buttons */}
@@ -568,7 +797,7 @@ export function ActionsTab({ api }: ActionsTabProps): React.JSX.Element {
         </div>
 
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-          {STANDARD_COMBAT_ACTIONS.map((action) => (
+          {standardActions.map((action) => (
             <button
               key={action.key}
               type="button"

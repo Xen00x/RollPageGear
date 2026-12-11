@@ -54,12 +54,14 @@ import {
 } from '@/db/schemas';
 import { userDb } from '@/db/userDb';
 import { useAppStore } from '@/store/appStore';
+import { validateCharacter } from '@/engine/characterValidator';
 import { resolvePendingChoices, type PendingChoice } from '@/engine/choiceResolver';
 import type { CompendiumContext } from '@/engine/compendiumContext';
 import { ABILITY_LABELS, SKILL_LABELS } from '@/engine/constants';
 import { computeCharacterSheet } from '@/engine/modifierPipeline';
 import {
   buildSpellNameIndex,
+  hasClassSpellcastingAtLevel,
   resolveBonusSpellRef,
 } from '@/engine/spellLimits';
 import { AbilityAllocationControl } from '@/features/builder/AbilityAllocationControl';
@@ -643,6 +645,7 @@ export function CharacterWizardSheet({
       const nextSelections = { ...prev.selections };
       delete nextSelections['species:originFeat'];
       delete nextSelections['species:ability'];
+      delete nextSelections['species:skills'];
       return {
         ...prev,
         speciesId,
@@ -842,7 +845,7 @@ export function CharacterWizardSheet({
     });
   };
 
-  const handleFinish = async (): Promise<void> => {
+  const handleFinish = async (saveAsDraft = false): Promise<void> => {
     if (isSubmitting) return;
     setIsSubmitting(true);
     setSubmitError(null);
@@ -854,7 +857,11 @@ export function CharacterWizardSheet({
     }
 
     try {
-      const record = finalizeWizardDraft(draft, ctx);
+      const rulesMode = draft.rulesMode ?? 'strict';
+      const record = finalizeWizardDraft(draft, ctx, undefined, {
+        isDraft: saveAsDraft,
+        enforceStrictValidation: !saveAsDraft && rulesMode === 'strict',
+      });
       await userDb.characters.put(record);
       await clearWizardDraft();
       userEditedRef.current = false;
@@ -915,12 +922,24 @@ export function CharacterWizardSheet({
     return specs;
   }, [selectedClass, selectedSubclass]);
 
+  const hasLevelOneSpellcasting = React.useMemo(
+    () =>
+      Boolean(
+        selectedClass &&
+          hasClassSpellcastingAtLevel(
+            selectedClass,
+            selectedSubclass ?? undefined,
+            1,
+            draft.edition,
+            selectedClass.id,
+            selectedSubclass?.id,
+          ),
+      ),
+    [selectedClass, selectedSubclass, draft.edition],
+  );
+
   const classSpells = React.useMemo(() => {
-    if (
-      !selectedClass ||
-      !selectedClass.casterProgression ||
-      selectedClass.casterProgression === 'none'
-    ) {
+    if (!selectedClass || !hasLevelOneSpellcasting) {
       return { cantrips: [] as CompendiumSpell[], level1: [] as CompendiumSpell[] };
     }
     const classNameLower = selectedClass.name.toLowerCase();
@@ -933,20 +952,35 @@ export function CharacterWizardSheet({
       cantrips: matching.filter((s) => s.level === 0),
       level1: matching.filter((s) => s.level === 1),
     };
-  }, [selectedClass, spellsList]);
+  }, [selectedClass, hasLevelOneSpellcasting, spellsList]);
 
   const subclassBonusLevel1Spells = React.useMemo(() => {
     if (!selectedSubclass?.bonusSpells) return [] as CompendiumSpell[];
     const refs = selectedSubclass.bonusSpells['1'] ?? [];
     const byId = new Map<string, CompendiumSpell>(Object.entries(spellsById));
     const byName = buildSpellNameIndex(byId.values());
+    const allowCrossEdition = (draft.rulesMode ?? 'strict') !== 'strict';
     const resolved: CompendiumSpell[] = [];
     for (const ref of refs) {
-      const match = resolveBonusSpellRef(ref, byId, byName, draft.edition);
+      const match = resolveBonusSpellRef(ref, byId, byName, draft.edition, {
+        allowCrossEdition,
+      });
       if (match) resolved.push(match);
     }
     return resolved;
-  }, [draft.edition, selectedSubclass, spellsById]);
+  }, [draft.edition, draft.rulesMode, selectedSubclass, spellsById]);
+
+  const wizardValidation = React.useMemo(
+    () =>
+      validateCharacter(previewCharacter, ctx, {
+        spellsById: new Map(Object.entries(spellsById)),
+      }),
+    [previewCharacter, ctx, spellsById],
+  );
+  const canFinalizeStrictRaw =
+    Boolean(draft.classId) &&
+    ((draft.rulesMode ?? 'strict') !== 'strict' ||
+      (wizardValidation.valid && pendingChoices.length === 0));
 
   const filteredItems = React.useMemo(() => {
     const query = itemSearch.trim().toLowerCase();
@@ -1313,6 +1347,53 @@ export function CharacterWizardSheet({
 
               <div className="space-y-2">
                 <span className="block text-sm font-semibold text-foreground">
+                  Rules Enforcement Mode
+                </span>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      {
+                        id: 'strict',
+                        label: 'Strict RAW',
+                        desc: 'Official SRD validation',
+                      },
+                      {
+                        id: 'campaign',
+                        label: 'Campaign',
+                        desc: 'Warns, lets table decide',
+                      },
+                      {
+                        id: 'homebrew',
+                        label: 'Homebrew',
+                        desc: 'Unrestricted & custom',
+                      },
+                    ] as const
+                  ).map((mode) => (
+                    <button
+                      key={mode.id}
+                      type="button"
+                      aria-pressed={draft.rulesMode === mode.id}
+                      onClick={() =>
+                        updateDraft((prev) => ({ ...prev, rulesMode: mode.id }))
+                      }
+                      className={cn(
+                        'fantasy-card flex min-h-[60px] flex-col items-start justify-center rounded-[3px] p-2.5 text-left transition-colors touch-manipulation',
+                        draft.rulesMode === mode.id
+                          ? 'border-[var(--fantasy-accent)] text-foreground'
+                          : 'text-foreground/80 hover:border-foreground/30',
+                      )}
+                    >
+                      <span className="text-xs font-bold">{mode.label}</span>
+                      <span className="mt-0.5 text-[10px] leading-tight text-muted-foreground">
+                        {mode.desc}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <span className="block text-sm font-semibold text-foreground">
                   Hit Points on Level Up
                 </span>
                 <div className="grid grid-cols-2 gap-2.5">
@@ -1530,6 +1611,60 @@ export function CharacterWizardSheet({
                   </div>
                 )}
               </section>
+
+              {/* Species Skill Choices (e.g. 2024 Human Skillful, 2024 Elf Keen Senses, 2014 Half-Elf) */}
+              {selectedSpecies?.skillChoices && selectedSpecies.skillChoices.count > 0 && (
+                <section className="space-y-2 rounded-[3px] border border-sky-500/35 bg-sky-500/5 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-sm font-semibold text-foreground">
+                        {selectedSpecies.name}: Species Skill Choice
+                      </h4>
+                      <p className="text-xs text-muted-foreground">
+                        Choose {selectedSpecies.skillChoices.count} skill
+                        {selectedSpecies.skillChoices.count > 1 ? 's' : ''}
+                      </p>
+                    </div>
+                    <Badge variant="outline">
+                      {(draft.selections['species:skills'] ?? []).length}/
+                      {selectedSpecies.skillChoices.count}
+                    </Badge>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {selectedSpecies.skillChoices.from.map((sk) => {
+                      const currentSel = draft.selections['species:skills'] ?? [];
+                      const isChecked = currentSel.includes(sk);
+                      const atMax =
+                        !isChecked &&
+                        currentSel.length >= (selectedSpecies.skillChoices?.count ?? 1);
+                      return (
+                        <button
+                          key={sk}
+                          type="button"
+                          disabled={atMax}
+                          onClick={() =>
+                            updateSelectionKey(
+                              'species:skills',
+                              isChecked
+                                ? currentSel.filter((s) => s !== sk)
+                                : [...currentSel, sk],
+                            )
+                          }
+                          className={cn(
+                            'inline-flex min-h-[40px] items-center gap-1 rounded-[2px] border px-2.5 py-1 text-xs font-semibold touch-manipulation disabled:opacity-45',
+                            isChecked
+                              ? 'border-sky-400 bg-sky-500/20 text-sky-100'
+                              : 'border-[var(--fantasy-border-outer)]/80 bg-background/60 text-foreground/85',
+                          )}
+                        >
+                          {isChecked && <Check className="h-3.5 w-3.5" />}
+                          <span>{SKILL_LABELS[sk]}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
 
               {/* 2024 Human Versatile Origin Feat */}
               {is2024Human && (
@@ -1764,20 +1899,40 @@ export function CharacterWizardSheet({
               {draft.edition === '2014' &&
                 !draft.useTashaAbilityRules &&
                 selectedSpecies?.abilityBonusFlexible &&
-                selectedSpecies.abilityBonusFlexible.length > 0 && (
-                  <AbilityAllocationControl
-                    tokens={draft.selections['species:ability'] ?? []}
-                    onChange={(tokens) =>
-                      updateSelectionKey('species:ability', tokens)
-                    }
-                    requiredPoints={selectedSpecies.abilityBonusFlexible.reduce(
-                      (sum, item) => sum + item.count * Math.abs(item.amount),
-                      0,
-                    )}
-                    title={`Flexible Bonuses (${selectedSpecies.name})`}
-                    subtitle="Allocate additional species ability score points"
-                  />
-                )}
+                selectedSpecies.abilityBonusFlexible.length > 0 && (() => {
+                  const flexList = selectedSpecies.abilityBonusFlexible;
+                  const allowedFlex = selectedSpecies.abilityBonuses
+                    ? ABILITY_KEYS.filter(
+                        (ab) => (selectedSpecies.abilityBonuses?.[ab] ?? 0) <= 0,
+                      )
+                    : undefined;
+                  const maxPer = Math.max(
+                    1,
+                    ...flexList.map((item) => Math.abs(item.amount)),
+                  );
+                  return (
+                    <AbilityAllocationControl
+                      tokens={draft.selections['species:ability'] ?? []}
+                      onChange={(tokens) =>
+                        updateSelectionKey('species:ability', tokens)
+                      }
+                      allowedOptions={
+                        allowedFlex && allowedFlex.length > 0 ? allowedFlex : undefined
+                      }
+                      requiredPoints={flexList.reduce(
+                        (sum, item) => sum + item.count * Math.abs(item.amount),
+                        0,
+                      )}
+                      maxPerAbility={maxPer}
+                      title={`Flexible Bonuses (${selectedSpecies.name})`}
+                      subtitle={
+                        maxPer === 1
+                          ? 'Choose distinct ability scores (+1 each)'
+                          : 'Allocate additional species ability score points'
+                      }
+                    />
+                  );
+                })()}
             </div>
           )}
 
@@ -2576,10 +2731,9 @@ export function CharacterWizardSheet({
                   <p className="fantasy-card rounded-[3px] p-3 text-xs text-muted-foreground">
                     Choose a class in Step 3 to see available spells.
                   </p>
-                ) : !selectedClass.casterProgression ||
-                  selectedClass.casterProgression === 'none' ? (
+                ) : !hasLevelOneSpellcasting ? (
                   <p className="fantasy-card rounded-[3px] p-3 text-xs text-muted-foreground">
-                    {selectedClass.name} does not cast spells at level 1.
+                    {selectedClass.name} ({draft.edition}) does not have Spellcasting at level 1.
                   </p>
                 ) : (
                   <div className="space-y-3">
@@ -3037,17 +3191,17 @@ export function CharacterWizardSheet({
                 </div>
               )}
 
-              {/* Pending Choices Banner */}
-              {pendingChoices.length > 0 && (
+              {/* Pending Choices & Strict RAW Validation Banner */}
+              {(pendingChoices.length > 0 || !wizardValidation.valid) && (
                 <div className="space-y-2 rounded-[3px] border border-amber-500/40 bg-amber-500/10 p-3">
                   <div className="flex items-start gap-2">
                     <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
                     <div className="space-y-0.5">
                       <div className="text-sm font-semibold text-amber-200">
-                        Pending Choices ({pendingChoices.length})
+                        Pending Choices &amp; RAW Checks ({Math.max(pendingChoices.length, wizardValidation.errors.length)})
                       </div>
                       <p className="text-xs text-amber-100/80">
-                        You can return to a step below or create the character now and resolve choices later on the sheet.
+                        Complete all required selections for a Strict RAW-valid character, or use &ldquo;Save as Draft&rdquo; to continue later.
                       </p>
                     </div>
                   </div>
@@ -3063,7 +3217,7 @@ export function CharacterWizardSheet({
                             {choice.label}
                           </div>
                           <div className="text-[11px] text-muted-foreground">
-                            {choice.sourceLabel} · {choice.remainingCount} remaining
+                            {choice.sourceLabel} · {choice.error ?? `${choice.remainingCount} remaining`}
                           </div>
                         </div>
                         <Button
@@ -3076,6 +3230,26 @@ export function CharacterWizardSheet({
                         </Button>
                       </div>
                     ))}
+                    {wizardValidation.errors
+                      .filter((err) => err.code !== 'PENDING_CHOICE')
+                      .map((err, idx) => (
+                        <div
+                          key={`${err.code}-${idx}`}
+                          className="flex items-center justify-between gap-2 rounded-[2px] border border-red-500/35 bg-red-950/35 px-2.5 py-1.5 text-xs text-red-100"
+                        >
+                          <span className="min-w-0">{err.message}</span>
+                          {err.code.includes('SPELL') || err.code.includes('CANTRIP') ? (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              onClick={() => setStep(4)}
+                              className="min-h-[36px] shrink-0 px-2 text-xs"
+                            >
+                              Spells
+                            </Button>
+                          ) : null}
+                        </div>
+                      ))}
                   </div>
                 </div>
               )}
@@ -3122,19 +3296,34 @@ export function CharacterWizardSheet({
               )}
             </Button>
           ) : (
-            <Button
-              type="button"
-              disabled={isSubmitting || !draft.classId}
-              onClick={() => void handleFinish()}
-              className="min-h-[44px] flex-1 !bg-none !bg-emerald-600 !border-emerald-500 !text-white hover:!bg-emerald-500 disabled:opacity-50"
-            >
-              <Check className="h-4 w-4" />
-              {isSubmitting
-                ? 'Saving...'
-                : !draft.classId
-                  ? 'Select a Class First'
-                  : 'Create Character'}
-            </Button>
+            <div className="flex flex-[2] items-center gap-2">
+              {!canFinalizeStrictRaw && Boolean(draft.classId) ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={isSubmitting || !draft.classId}
+                  onClick={() => void handleFinish(true)}
+                  className="min-h-[44px] flex-1 border-amber-500/60 text-amber-200 hover:bg-amber-500/15"
+                >
+                  Save as Draft
+                </Button>
+              ) : null}
+              <Button
+                type="button"
+                disabled={isSubmitting || !canFinalizeStrictRaw}
+                onClick={() => void handleFinish(false)}
+                className="min-h-[44px] flex-1 !bg-none !bg-emerald-600 !border-emerald-500 !text-white hover:!bg-emerald-500 disabled:opacity-50"
+              >
+                <Check className="h-4 w-4" />
+                {isSubmitting
+                  ? 'Saving...'
+                  : !draft.classId
+                    ? 'Select a Class First'
+                    : !canFinalizeStrictRaw
+                      ? 'Complete RAW Choices'
+                      : 'Create Character'}
+              </Button>
+            </div>
           )}
         </DrawerFooter>
       </DrawerContent>

@@ -300,7 +300,8 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
     const ability = sheet.abilities[ab];
     useRollStore.getState().rollCheckAction({
       label: ABILITY_LABELS[ab],
-      bonus: ability.modifier,
+      bonus: ability.checkBonus,
+      advantageMode: ability.checkDisadvantage ? 'disadvantage' : undefined,
       characterId: character.id,
     });
   };
@@ -319,7 +320,10 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
     useRollStore.getState().rollCheckAction({
       label: 'Initiative',
       bonus: sheet.initiative.bonus,
-      advantageMode: sheet.initiative.advantage ? 'advantage' : undefined,
+      advantageMode: resolveAdvantageOverride(
+        sheet.initiative.advantage,
+        Boolean(sheet.initiative.disadvantage),
+      ),
       characterId: character.id,
     });
   };
@@ -361,9 +365,26 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
         <CardContent className="space-y-2 p-3">
           <div className="flex items-start justify-between gap-2.5">
             <div className="min-w-0 flex-1 space-y-0.5">
-              <h2 className="font-display font-fantasy truncate text-xl font-bold tracking-wide text-[var(--fantasy-gold)]">
-                {character.name}
-              </h2>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <h2 className="font-display font-fantasy truncate text-xl font-bold tracking-wide text-[var(--fantasy-gold)]">
+                  {character.name}
+                </h2>
+                {character.isDraft ? (
+                  <Badge variant="edition2024" className="text-[10px]">
+                    Draft
+                  </Badge>
+                ) : null}
+                <Badge
+                  variant={sheet.rulesMode === 'strict' ? 'outline' : 'feat'}
+                  className="text-[10px]"
+                >
+                  {sheet.rulesMode === 'strict'
+                    ? 'Strict RAW'
+                    : sheet.rulesMode === 'campaign'
+                      ? 'Campaign'
+                      : 'Homebrew'}
+                </Badge>
+              </div>
               <p className="text-xs font-medium leading-snug text-[var(--fantasy-muted)]">
                 {heroSubtitle}
               </p>
@@ -487,7 +508,7 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
                 </Button>
               </div>
 
-              {currentHp === 0 ? (
+              {currentHp === 0 || sheet.lifeStatus === 'dead' ? (
                 <button
                   type="button"
                   onClick={() => setHpSheetOpen(true)}
@@ -495,8 +516,11 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
                 >
                   <Skull className="h-3.5 w-3.5" />
                   <span>
-                    Death Saves: {character.state.deathSaves.successes} Succ /{' '}
-                    {character.state.deathSaves.failures} Fail
+                    {sheet.lifeStatus === 'dead'
+                      ? 'Dead — Open HP Manager'
+                      : sheet.lifeStatus === 'stable'
+                        ? 'Stable (0 HP) — Death Saves: 3 Succ'
+                        : `Dying — Death Saves: ${character.state.deathSaves.successes} Succ / ${character.state.deathSaves.failures} Fail`}
                   </span>
                 </button>
               ) : null}
@@ -1014,6 +1038,7 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
         maxHp={maxHp}
         tempHp={tempHp}
         deathSaves={character.state.deathSaves}
+        lifeStatus={sheet.lifeStatus}
         onApplyDamage={api.applyDamage}
         onApplyHeal={api.applyHeal}
         onSetTempHp={api.setTempHp}
@@ -1029,6 +1054,7 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
         hasPactSlots={sheet.spellcasting.pactSlots !== null}
         exhaustionLevel={sheet.exhaustionLevel}
         resources={sheet.resources}
+        hasResourceful={Boolean(sheet.hasResourceful)}
         onShortRest={api.performShortRest}
         onLongRest={api.performLongRest}
       />

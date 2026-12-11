@@ -1,9 +1,21 @@
+import { execSync } from 'node:child_process';
 import { fileURLToPath, URL } from 'node:url';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
+function resolveBuildSha(): string {
+  try {
+    return execSync('git rev-parse --short HEAD', { encoding: 'utf8' }).trim();
+  } catch {
+    return 'dev';
+  }
+}
+
 export default defineConfig({
+  define: {
+    __APP_BUILD_SHA__: JSON.stringify(resolveBuildSha()),
+  },
   plugins: [
     react(),
     VitePWA({
@@ -23,6 +35,7 @@ export default defineConfig({
         cleanupOutdatedCaches: true,
         clientsClaim: true,
         skipWaiting: true,
+        navigateFallbackDenylist: [/^\/assets\//, /^\/compendium\//],
       },
       manifest: {
         name: 'RollPageGear',

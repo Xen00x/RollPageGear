@@ -60,22 +60,105 @@ export interface BuildCompendiumOptions {
   allowDemoFallback?: boolean;
 }
 
-const SRD_CORE_SOURCES = new Set(['PHB', 'XPHB', 'DMG', 'XDMG', 'MM', 'XMM']);
+const SRD_2014_SOURCES = new Set(['PHB', 'DMG', 'MM']);
+const SRD_2024_SOURCES = new Set(['XPHB', 'XDMG', 'XMM']);
+const SRD_CORE_SOURCES = new Set([...SRD_2014_SOURCES, ...SRD_2024_SOURCES]);
+
+// Explicit official SRD 5.1 (2014) and SRD 5.2.1 (2024) allowlists for core character-building entities.
+const SRD_ALLOWED_CLASS_IDS = new Set([
+  'barbarian_phb', 'barbarian_xphb',
+  'bard_phb', 'bard_xphb',
+  'cleric_phb', 'cleric_xphb',
+  'druid_phb', 'druid_xphb',
+  'fighter_phb', 'fighter_xphb',
+  'monk_phb', 'monk_xphb',
+  'paladin_phb', 'paladin_xphb',
+  'ranger_phb', 'ranger_xphb',
+  'rogue_phb', 'rogue_xphb',
+  'sorcerer_phb', 'sorcerer_xphb',
+  'warlock_phb', 'warlock_xphb',
+  'wizard_phb', 'wizard_xphb',
+]);
+
+const SRD_ALLOWED_SUBCLASS_IDS = new Set([
+  'path-of-the-berserker_barbarian_phb', 'path-of-the-berserker_barbarian_xphb',
+  'college-of-lore_bard_phb', 'college-of-lore_bard_xphb',
+  'life-domain_cleric_phb', 'life-domain_cleric_xphb',
+  'circle-of-the-land_druid_phb', 'circle-of-the-land_druid_xphb',
+  'champion_fighter_phb', 'champion_fighter_xphb',
+  'way-of-the-open-hand_monk_phb', 'warrior-of-the-open-hand_monk_xphb',
+  'oath-of-devotion_paladin_phb', 'oath-of-devotion_paladin_xphb',
+  'hunter_ranger_phb', 'hunter_ranger_xphb',
+  'thief_rogue_phb', 'thief_rogue_xphb',
+  'draconic-bloodline_sorcerer_phb', 'draconic-sorcery_sorcerer_xphb',
+  'the-fiend_warlock_phb', 'fiend-patron_warlock_xphb',
+  'school-of-evocation_wizard_phb', 'evoker_wizard_xphb',
+]);
+
+const SRD_ALLOWED_SPECIES_IDS = new Set([
+  'dragonborn_phb', 'dragonborn_xphb',
+  'dwarf_phb', 'hill-dwarf_phb', 'dwarf_xphb',
+  'elf_phb', 'high-elf_phb', 'elf_xphb',
+  'gnome_phb', 'rock-gnome_phb', 'gnome_xphb',
+  'goliath_xphb',
+  'half-elf_phb',
+  'half-orc_phb',
+  'halfling_phb', 'lightfoot-halfling_phb', 'halfling_xphb',
+  'human_phb', 'human_xphb',
+  'orc_xphb',
+  'tiefling_phb', 'tiefling_xphb',
+]);
+
+const SRD_ALLOWED_BACKGROUND_IDS = new Set([
+  'acolyte_phb',
+  'acolyte_xphb',
+  'criminal_xphb',
+  'sage_xphb',
+  'soldier_xphb',
+]);
+
+const SRD_ALLOWED_FEAT_IDS = new Set([
+  'grappler_phb',
+  'ability-score-improvement_xphb',
+  'alert_xphb',
+  'archery_xphb',
+  'boon-of-combat-prowess_xphb',
+  'boon-of-dimensional-travel_xphb',
+  'boon-of-fate_xphb',
+  'boon-of-irresistible-offense_xphb',
+  'boon-of-spell-recall_xphb',
+  'boon-of-the-night-spirit_xphb',
+  'boon-of-truesight_xphb',
+  'defense_xphb',
+  'grappler_xphb',
+  'great-weapon-fighting_xphb',
+  'magic-initiate_xphb',
+  'savage-attacker_xphb',
+  'skilled_xphb',
+  'two-weapon-fighting_xphb',
+]);
 
 function isSrdRecord(record: JsonRecord): boolean {
   const source = typeof record.source === 'string' ? record.source.trim().toUpperCase() : '';
-  if (!SRD_CORE_SOURCES.has(source)) {
-    return false;
+  if (SRD_2014_SOURCES.has(source)) {
+    return Boolean(record.srd);
   }
-  return Boolean(record.srd) || Boolean(record.srd52);
+  if (SRD_2024_SOURCES.has(source)) {
+    return Boolean(record.srd52);
+  }
+  return false;
 }
 
 function applySrdRename(record: JsonRecord): JsonRecord {
+  const source = typeof record.source === 'string' ? record.source.trim().toUpperCase() : '';
+  const is2024 = SRD_2024_SOURCES.has(source);
+  const preferredFlag = is2024 ? record.srd52 : record.srd;
+  const fallbackFlag = is2024 ? record.srd : record.srd52;
   const srdName =
-    typeof record.srd52 === 'string' && record.srd52.trim().length > 0
-      ? record.srd52.trim()
-      : typeof record.srd === 'string' && record.srd.trim().length > 0
-        ? record.srd.trim()
+    typeof preferredFlag === 'string' && preferredFlag.trim().length > 0
+      ? preferredFlag.trim()
+      : typeof fallbackFlag === 'string' && fallbackFlag.trim().length > 0
+        ? fallbackFlag.trim()
         : null;
   if (!srdName || srdName === record.name) {
     return record;
@@ -222,14 +305,27 @@ function sanitizeSrdDeep<T>(value: T): T {
   if (typeof value === 'object' && value !== null) {
     const obj = value as Record<string, unknown>;
     const next: Record<string, unknown> = {};
+    const isTopLevelEntity =
+      typeof obj.id === 'string' &&
+      typeof obj.name === 'string' &&
+      typeof obj.source === 'string' &&
+      (obj.edition === '2014' || obj.edition === '2024');
+    const originalSource = typeof obj.source === 'string' ? obj.source : '';
     for (const [k, v] of Object.entries(obj)) {
-      if (k === 'id' || k === 'classId' || k === 'originFeatId') {
+      if (k === 'id' || k === 'classId' || k === 'originFeatId' || k === 'originId' || k === 'srdVersion') {
         next[k] = v;
       } else if (k === 'source' && typeof v === 'string') {
         const edition = obj.edition === '2024' ? '2024' : '2014';
-        next[k] = edition === '2024' ? 'SRD 5.2' : 'SRD 5.1';
+        next[k] = edition === '2024' ? 'SRD 5.2.1' : 'SRD 5.1';
       } else {
         next[k] = sanitizeSrdDeep(v);
+      }
+    }
+    if (isTopLevelEntity) {
+      const edition = obj.edition === '2024' ? '2024' : '2014';
+      next.srdVersion = edition === '2024' ? '5.2.1' : '5.1';
+      if (typeof next.originId !== 'string') {
+        next.originId = `${originalSource}:${String(obj.id)}`;
       }
     }
     // In SRD 5.2 (p. 218), Dragon Orb uses "Dragon Orb" throughout rather than "Orb of Dragonkind"
@@ -464,6 +560,39 @@ function mergeSubracesWithSpecies(
         ? subLangs
         : [...parentLangs, ...subLangs];
 
+    const parentSkills = Array.isArray(parent?.skillProficiencies)
+      ? parent.skillProficiencies
+      : [];
+    const subSkills = Array.isArray(sub.skillProficiencies)
+      ? sub.skillProficiencies
+      : [];
+    const skillProficiencies =
+      overwrite.skillProficiencies === true
+        ? subSkills
+        : [...parentSkills, ...subSkills];
+
+    const parentWeapons = Array.isArray(parent?.weaponProficiencies)
+      ? parent.weaponProficiencies
+      : [];
+    const subWeapons = Array.isArray(sub.weaponProficiencies)
+      ? sub.weaponProficiencies
+      : [];
+    const weaponProficiencies =
+      overwrite.weaponProficiencies === true
+        ? subWeapons
+        : [...parentWeapons, ...subWeapons];
+
+    const parentArmor = Array.isArray(parent?.armorProficiencies)
+      ? parent.armorProficiencies
+      : [];
+    const subArmor = Array.isArray(sub.armorProficiencies)
+      ? sub.armorProficiencies
+      : [];
+    const armorProficiencies =
+      overwrite.armorProficiencies === true
+        ? subArmor
+        : [...parentArmor, ...subArmor];
+
     const parentEntries = Array.isArray(parent?.entries) ? parent.entries : [];
     const subEntries = Array.isArray(sub.entries) ? sub.entries : [];
     const entries =
@@ -482,6 +611,12 @@ function mergeSubracesWithSpecies(
       ability,
       languageProficiencies:
         languageProficiencies.length > 0 ? languageProficiencies : undefined,
+      skillProficiencies:
+        skillProficiencies.length > 0 ? skillProficiencies : undefined,
+      weaponProficiencies:
+        weaponProficiencies.length > 0 ? weaponProficiencies : undefined,
+      armorProficiencies:
+        armorProficiencies.length > 0 ? armorProficiencies : undefined,
       entries,
     });
   }
@@ -627,15 +762,36 @@ function buildDatasetFromRaw(
   ]);
 
   const spells = dedupeById(
-    normalizeSafely(resolvedSpells, 'spell', (item) => normalizeSpell(item)),
-  ).map((sp) =>
-    srdOnly
-      ? {
-          ...sp,
-          classes: sp.classes.filter((clsName) => SRD_SPELL_CLASSES.has(clsName)),
-        }
-      : sp,
-  );
+    normalizeSafely(resolvedSpells, 'spell', (item) =>
+      normalizeSpell(item, undefined, !srdOnly),
+    ),
+  ).map((sp) => {
+    if (!srdOnly) return sp;
+    let next: CompendiumSpell = {
+      ...sp,
+      classes: sp.classes.filter((clsName) => SRD_SPELL_CLASSES.has(clsName)),
+    };
+    // Verified SRD 5.2.1 corrections over upstream 5e.tools discrepancies:
+    // - Power Word Heal (SRD 5.2.1 p. 154): Components are Verbal (V) only, not V, S.
+    if (next.id === 'power-word-heal_xphb') {
+      next = {
+        ...next,
+        components: {
+          ...next.components,
+          verbal: true,
+          somatic: false,
+        },
+      };
+    }
+    // - Flaming Sphere (SRD 5.2.1 p. 132 spell description header): Conjuration.
+    if (next.id === 'flaming-sphere_xphb') {
+      next = {
+        ...next,
+        school: 'conjuration',
+      };
+    }
+    return next;
+  });
   const allowedClassFeatures = srdOnly
     ? raw.classFeatures.filter(isSrdFeatureRecord)
     : raw.classFeatures;
@@ -643,24 +799,56 @@ function buildDatasetFromRaw(
     ? raw.subclassFeatures.filter(isSrdFeatureRecord)
     : raw.subclassFeatures;
 
-  const classes = dedupeById(
-    normalizeSafely(resolvedClasses, 'class', (item) =>
-      normalizeClass(item, allowedClassFeatures),
+  const enforceAllowlist = <T extends { id: string }>(
+    items: T[],
+    allowlist: ReadonlySet<string>,
+    label: string,
+  ): T[] => {
+    if (!srdOnly) return items;
+    const unknown = items.filter((item) => !allowlist.has(item.id));
+    if (unknown.length > 0) {
+      throw new Error(
+        `[ETL SRD Allowlist] Rejected ${unknown.length} unverified ${label} record(s): ${unknown.map((u) => u.id).join(', ')}`,
+      );
+    }
+    return items;
+  };
+
+  const classes = enforceAllowlist(
+    dedupeById(
+      normalizeSafely(resolvedClasses, 'class', (item) =>
+        normalizeClass(item, allowedClassFeatures),
+      ),
     ),
+    SRD_ALLOWED_CLASS_IDS,
+    'class',
   );
-  const subclasses = dedupeById(
-    normalizeSafely(resolvedSubclasses, 'subclass', (item) =>
-      normalizeSubclass(item, allowedSubclassFeatures),
+  const subclasses = enforceAllowlist(
+    dedupeById(
+      normalizeSafely(resolvedSubclasses, 'subclass', (item) =>
+        normalizeSubclass(item, allowedSubclassFeatures),
+      ),
     ),
+    SRD_ALLOWED_SUBCLASS_IDS,
+    'subclass',
   );
-  const species = dedupeById(
-    normalizeSafely(resolvedSpecies, 'species', (item) => normalizeSpecies(item)),
-  );
-  const backgrounds = dedupeById(
-    normalizeSafely(resolvedBackgrounds, 'background', (item) =>
-      normalizeBackground(item, featIdResolver),
+  const species = enforceAllowlist(
+    dedupeById(
+      normalizeSafely(resolvedSpecies, 'species', (item) => normalizeSpecies(item)),
     ),
+    SRD_ALLOWED_SPECIES_IDS,
+    'species',
   );
+  const backgrounds = enforceAllowlist(
+    dedupeById(
+      normalizeSafely(resolvedBackgrounds, 'background', (item) =>
+        normalizeBackground(item, featIdResolver),
+      ),
+    ),
+    SRD_ALLOWED_BACKGROUND_IDS,
+    'background',
+  );
+  const filteredFeats = enforceAllowlist(feats, SRD_ALLOWED_FEAT_IDS, 'feat');
   const items = dedupeById(
     normalizeSafely(resolvedItems, 'item', (item) => normalizeItem(item)),
   );
@@ -675,7 +863,7 @@ function buildDatasetFromRaw(
     subclasses,
     species,
     backgrounds,
-    feats,
+    feats: filteredFeats,
     items,
     rules,
   };

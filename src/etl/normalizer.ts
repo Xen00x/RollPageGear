@@ -25,6 +25,7 @@ import {
   type EntryNode,
   type FeatCategory,
   type FeatureEntry,
+  type ItemGrantedSpell,
   type ItemRarity,
   type ItemType,
   type RuleCategory,
@@ -585,7 +586,11 @@ function normalizeSpellComponents(raw: unknown): {
   };
 }
 
-function extractSpellClasses(raw: RawRecord, classLookup?: Map<string, string[]>): string[] {
+function extractSpellClasses(
+  raw: RawRecord,
+  classLookup?: Map<string, string[]>,
+  includeVariantClasses = false,
+): string[] {
   const names = new Set<string>();
 
   if (Array.isArray(raw.classes)) {
@@ -593,7 +598,10 @@ function extractSpellClasses(raw: RawRecord, classLookup?: Map<string, string[]>
       if (cls.trim().length > 0) names.add(cls.trim());
     }
   } else if (isRecord(raw.classes)) {
-    for (const listKey of ['fromClassList', 'fromClassListVariant'] as const) {
+    const listKeys = includeVariantClasses
+      ? (['fromClassList', 'fromClassListVariant'] as const)
+      : (['fromClassList'] as const);
+    for (const listKey of listKeys) {
       const list = raw.classes[listKey];
       if (!Array.isArray(list)) continue;
       for (const item of list) {
@@ -607,6 +615,13 @@ function extractSpellClasses(raw: RawRecord, classLookup?: Map<string, string[]>
   for (const cls of asStringArray(raw._sourceClasses)) {
     if (cls.trim().length > 0) {
       names.add(cls.trim());
+    }
+  }
+  if (includeVariantClasses) {
+    for (const cls of asStringArray(raw._sourceVariantClasses)) {
+      if (cls.trim().length > 0) {
+        names.add(cls.trim());
+      }
     }
   }
 
@@ -629,6 +644,7 @@ function extractSpellClasses(raw: RawRecord, classLookup?: Map<string, string[]>
 export function normalizeSpell(
   raw: RawRecord,
   classLookup?: Map<string, string[]>,
+  includeVariantClasses = false,
 ): CompendiumSpell {
   const name = asString(raw.name, 'Unnamed Spell');
   const source = asString(raw.source, 'PHB');
@@ -685,7 +701,7 @@ export function normalizeSpell(
     duration,
     concentration,
     ritual,
-    classes: extractSpellClasses(raw, classLookup),
+    classes: extractSpellClasses(raw, classLookup, includeVariantClasses),
     tags: Array.from(tagSet),
     higherLevel: higherLevel.length > 0 ? higherLevel : undefined,
     damageInflict: damageInflict.length > 0 ? damageInflict : undefined,
@@ -816,12 +832,36 @@ function formatEquipmentEntry(entry: unknown): string | null {
   return null;
 }
 
+function formatCoinValueCp(valueCp: number): string {
+  if (valueCp >= 100 && valueCp % 100 === 0) {
+    return `${valueCp / 100} gp`;
+  }
+  if (valueCp >= 10 && valueCp % 10 === 0) {
+    return `${valueCp / 10} sp`;
+  }
+  return `${valueCp} cp`;
+}
+
+function formatEquipmentEntries(entry: unknown): string[] {
+  const out: string[] = [];
+  const primary = formatEquipmentEntry(entry);
+  if (primary) {
+    out.push(primary);
+  }
+  if (isRecord(entry)) {
+    const containsValue = asNumber(entry.containsValue);
+    if (containsValue !== undefined && containsValue > 0) {
+      out.push(formatCoinValueCp(containsValue));
+    }
+  }
+  return out;
+}
+
 function collectDefaultChoiceGroupItems(groupList: readonly unknown[]): string[] {
   const items: string[] = [];
   for (const entry of groupList) {
     if (typeof entry === 'string') {
-      const formatted = formatEquipmentEntry(entry);
-      if (formatted) items.push(formatted);
+      items.push(...formatEquipmentEntries(entry));
       continue;
     }
     if (!isRecord(entry)) {
@@ -835,8 +875,7 @@ function collectDefaultChoiceGroupItems(groupList: readonly unknown[]): string[]
     if (Array.isArray(entry._)) {
       handledGroup = true;
       for (const sub of entry._) {
-        const formatted = formatEquipmentEntry(sub);
-        if (formatted) items.push(formatted);
+        items.push(...formatEquipmentEntries(sub));
       }
     }
     const primaryChoice = Array.isArray(entry.A)
@@ -847,8 +886,7 @@ function collectDefaultChoiceGroupItems(groupList: readonly unknown[]): string[]
     if (primaryChoice) {
       handledGroup = true;
       for (const sub of primaryChoice) {
-        const formatted = formatEquipmentEntry(sub);
-        if (formatted) items.push(formatted);
+        items.push(...formatEquipmentEntries(sub));
       }
     }
 
@@ -865,15 +903,13 @@ function collectDefaultChoiceGroupItems(groupList: readonly unknown[]): string[]
       if (Array.isArray(val)) {
         handledOtherArray = true;
         for (const sub of val) {
-          const formatted = formatEquipmentEntry(sub);
-          if (formatted) items.push(formatted);
+          items.push(...formatEquipmentEntries(sub));
         }
       }
     }
 
     if (!handledOtherArray) {
-      const direct = formatEquipmentEntry(entry);
-      if (direct) items.push(direct);
+      items.push(...formatEquipmentEntries(entry));
     }
   }
   return items;
@@ -900,10 +936,211 @@ function extractStartingEquipment(raw: RawRecord): string[] {
   return [];
 }
 
+const SRD_2024_SIMPLE_WEAPONS = [
+  'Club',
+  'Dagger',
+  'Greatclub',
+  'Handaxe',
+  'Javelin',
+  'Light Hammer',
+  'Mace',
+  'Quarterstaff',
+  'Sickle',
+  'Spear',
+  'Dart',
+  'Light Crossbow',
+  'Shortbow',
+  'Sling',
+];
+
+const SRD_2024_MARTIAL_WEAPONS = [
+  'Battleaxe',
+  'Flail',
+  'Glaive',
+  'Greataxe',
+  'Greatsword',
+  'Halberd',
+  'Lance',
+  'Longsword',
+  'Maul',
+  'Morningstar',
+  'Pike',
+  'Rapier',
+  'Scimitar',
+  'Shortsword',
+  'Trident',
+  'Warhammer',
+  'War Pick',
+  'Whip',
+  'Blowgun',
+  'Hand Crossbow',
+  'Heavy Crossbow',
+  'Longbow',
+  'Musket',
+  'Pistol',
+];
+
+const SRD_2024_ROGUE_MASTERY_WEAPONS = [
+  ...SRD_2024_SIMPLE_WEAPONS,
+  'Rapier',
+  'Scimitar',
+  'Shortsword',
+  'Whip',
+  'Hand Crossbow',
+];
+
+function synthesizeClassFeatureChoiceSpec(
+  classId: string,
+  className: string,
+  edition: Edition,
+  featureName: string,
+  level: number,
+): FeatureEntry['choiceSpec'] | undefined {
+  const clsLower = className.trim().toLowerCase();
+  const featLower = featureName.trim().toLowerCase();
+
+  if (featLower === 'fighting style') {
+    let from: string[];
+    if (clsLower === 'paladin') {
+      from =
+        edition === '2024'
+          ? ['Defense', 'Dueling', 'Great Weapon Fighting', 'Two-Weapon Fighting']
+          : ['Defense', 'Dueling', 'Great Weapon Fighting', 'Protection'];
+    } else if (clsLower === 'ranger') {
+      from = ['Archery', 'Defense', 'Dueling', 'Two-Weapon Fighting'];
+    } else {
+      from =
+        edition === '2024'
+          ? ['Archery', 'Defense', 'Dueling', 'Great Weapon Fighting', 'Two-Weapon Fighting']
+          : [
+              'Archery',
+              'Defense',
+              'Dueling',
+              'Great Weapon Fighting',
+              'Protection',
+              'Two-Weapon Fighting',
+            ];
+    }
+    return {
+      id: `${classId}_fighting_style_l${level}`,
+      label: 'Fighting Style',
+      kind: 'fightingStyle',
+      count: 1,
+      from,
+      requiredLevel: level,
+    };
+  }
+
+  if (featLower === 'expertise') {
+    return {
+      id: `${classId}_expertise_l${level}`,
+      label: `Expertise (Lv. ${level})`,
+      kind: 'expertise',
+      count: 2,
+      requiredLevel: level,
+    };
+  }
+
+  if (edition === '2024' && clsLower === 'ranger' && featLower === 'deft explorer' && level === 1) {
+    return {
+      id: `${classId}_deft_explorer_expertise_l1`,
+      label: 'Deft Explorer (Expertise)',
+      kind: 'expertise',
+      count: 1,
+      requiredLevel: 1,
+    };
+  }
+
+  if (edition === '2024' && clsLower === 'wizard' && featLower === 'scholar' && level === 2) {
+    return {
+      id: `${classId}_scholar_expertise_l2`,
+      label: 'Scholar (Expertise)',
+      kind: 'expertise',
+      count: 1,
+      from: ['arcana', 'history', 'investigation', 'medicine', 'nature', 'religion'],
+      requiredLevel: 2,
+    };
+  }
+
+  if (edition === '2024' && featLower === 'weapon mastery' && level === 1) {
+    const count = clsLower === 'fighter' ? 3 : 2;
+    const from =
+      clsLower === 'rogue'
+        ? SRD_2024_ROGUE_MASTERY_WEAPONS
+        : [...SRD_2024_SIMPLE_WEAPONS, ...SRD_2024_MARTIAL_WEAPONS];
+    return {
+      id: `${classId}_weapon_mastery_l1`,
+      label: 'Weapon Mastery',
+      kind: 'weaponMastery',
+      count,
+      from,
+      requiredLevel: 1,
+    };
+  }
+
+  if (edition === '2024' && clsLower === 'cleric' && featLower === 'divine order' && level === 1) {
+    return {
+      id: `${classId}_divine_order_l1`,
+      label: 'Divine Order',
+      kind: 'featureOption',
+      count: 1,
+      from: ['Protector', 'Thaumaturge'],
+      requiredLevel: 1,
+    };
+  }
+
+  if (edition === '2024' && clsLower === 'druid' && featLower === 'primal order' && level === 1) {
+    return {
+      id: `${classId}_primal_order_l1`,
+      label: 'Primal Order',
+      kind: 'featureOption',
+      count: 1,
+      from: ['Magician', 'Warden'],
+      requiredLevel: 1,
+    };
+  }
+
+  if (edition === '2024' && clsLower === 'cleric' && featLower === 'blessed strikes' && level === 7) {
+    return {
+      id: `${classId}_blessed_strikes_l7`,
+      label: 'Blessed Strikes',
+      kind: 'featureOption',
+      count: 1,
+      from: ['Divine Strike', 'Potent Spellcasting'],
+      requiredLevel: 7,
+    };
+  }
+
+  if (edition === '2024' && clsLower === 'druid' && featLower === 'elemental fury' && level === 7) {
+    return {
+      id: `${classId}_elemental_fury_l7`,
+      label: 'Elemental Fury',
+      kind: 'featureOption',
+      count: 1,
+      from: ['Potent Spellcasting', 'Primal Strike'],
+      requiredLevel: 7,
+    };
+  }
+
+  if (edition === '2014' && clsLower === 'warlock' && featLower === 'pact boon' && level === 3) {
+    return {
+      id: `${classId}_pact_boon_l3`,
+      label: 'Pact Boon',
+      kind: 'featureOption',
+      count: 1,
+      from: ['Pact of the Chain', 'Pact of the Blade', 'Pact of the Tome'],
+      requiredLevel: 3,
+    };
+  }
+
+  return undefined;
+}
+
 function normalizeFeaturesByLevel(
   rawFeaturesByLevel: unknown,
   rawFeatureArray: RawRecord[],
   classOrSubPrefix: string,
+  classContext?: { className: string; edition: Edition },
 ): Record<string, FeatureEntry[]> {
   if (isRecord(rawFeaturesByLevel)) {
     const out: Record<string, FeatureEntry[]> = {};
@@ -911,15 +1148,30 @@ function normalizeFeaturesByLevel(
       if (Array.isArray(list)) {
         out[lvl] = list
           .filter(isRecord)
-          .map((item) => ({
-            id: asString(item.id) || `${classOrSubPrefix}_${slugify(asString(item.name, 'feature'))}_l${lvl}`,
-            name: asString(item.name, 'Feature'),
-            level: Math.min(20, Math.max(1, Math.trunc(asNumber(item.level) ?? (Number(lvl) || 1)))),
-            entries: normalizeEntryNodes(item.entries),
-            choiceSpec: isRecord(item.choiceSpec)
+          .map((item) => {
+            const name = asString(item.name, 'Feature');
+            const level = Math.min(20, Math.max(1, Math.trunc(asNumber(item.level) ?? (Number(lvl) || 1))));
+            const explicitSpec = isRecord(item.choiceSpec)
               ? (item.choiceSpec as FeatureEntry['choiceSpec'])
-              : undefined,
-          }));
+              : undefined;
+            return {
+              id: asString(item.id) || `${classOrSubPrefix}_${slugify(name)}_l${lvl}`,
+              name,
+              level,
+              entries: normalizeEntryNodes(item.entries),
+              choiceSpec:
+                explicitSpec ??
+                (classContext
+                  ? synthesizeClassFeatureChoiceSpec(
+                      classOrSubPrefix,
+                      classContext.className,
+                      classContext.edition,
+                      name,
+                      level,
+                    )
+                  : undefined),
+            };
+          });
       }
     }
     return out;
@@ -932,11 +1184,25 @@ function normalizeFeaturesByLevel(
     if (!name) continue;
     const key = String(level);
     const list = out[key] ?? [];
+    const explicitSpec = isRecord(feat.choiceSpec)
+      ? (feat.choiceSpec as FeatureEntry['choiceSpec'])
+      : undefined;
     list.push({
       id: `${classOrSubPrefix}_${slugify(name)}_l${level}`,
       name,
       level,
       entries: normalizeEntryNodes(feat.entries),
+      choiceSpec:
+        explicitSpec ??
+        (classContext
+          ? synthesizeClassFeatureChoiceSpec(
+              classOrSubPrefix,
+              classContext.className,
+              classContext.edition,
+              name,
+              level,
+            )
+          : undefined),
     });
     out[key] = list;
   }
@@ -980,6 +1246,52 @@ function matchClassFeaturesForClass(
     }
   }
 
+  const expandRefNodes = (node: unknown, visited: Set<string>): unknown => {
+    if (Array.isArray(node)) {
+      return node.map((child) => expandRefNodes(child, visited));
+    }
+    if (!isRecord(node)) {
+      return node;
+    }
+    if (node.type === 'refClassFeature' && typeof node.classFeature === 'string') {
+      const parts = node.classFeature.split('|');
+      const refName = (parts[0] ?? '').trim().toLowerCase();
+      const refClass = (parts[1] && parts[1].trim().length > 0 ? parts[1] : className)
+        .trim()
+        .toLowerCase();
+      const refClassSource = (parts[2] && parts[2].trim().length > 0 ? parts[2] : classSource)
+        .trim()
+        .toLowerCase();
+      const refLevel = Number(parts[3]);
+      const refFeatureSource = (parts[4] && parts[4].trim().length > 0 ? parts[4] : refClassSource)
+        .trim()
+        .toLowerCase();
+      if (refName && Number.isFinite(refLevel)) {
+        const fullKey = `${refName}|${refClass}|${refClassSource}|${refLevel}|${refFeatureSource}`;
+        if (!visited.has(fullKey)) {
+          const resolved =
+            byFullKey.get(fullKey) ??
+            bySimpleKey.get(`${refName}|${refClass}|${refClassSource}|${refLevel}`);
+          if (resolved) {
+            const nextVisited = new Set(visited);
+            nextVisited.add(fullKey);
+            return {
+              type: 'entries',
+              name: asString(resolved.name, parts[0] ?? 'Feature'),
+              entries: expandRefNodes(resolved.entries ?? [], nextVisited),
+            };
+          }
+        }
+      }
+      return node;
+    }
+    const copy: RawRecord = {};
+    for (const [k, v] of Object.entries(node)) {
+      copy[k] = expandRefNodes(v, visited);
+    }
+    return copy;
+  };
+
   const matched: RawRecord[] = [];
   const seen = new Set<string>();
   const addFeature = (feat: RawRecord): void => {
@@ -990,10 +1302,14 @@ function matchClassFeaturesForClass(
       return;
     }
     seen.add(dedupeKey);
-    matched.push(feat);
+    const expandedEntries = expandRefNodes(feat.entries ?? [], new Set([dedupeKey]));
+    matched.push({
+      ...feat,
+      entries: expandedEntries,
+    });
   };
 
-  if (Array.isArray(raw.classFeatures)) {
+  if (Array.isArray(raw.classFeatures) && raw.classFeatures.length > 0) {
     for (const ref of raw.classFeatures) {
       const refStr =
         typeof ref === 'string'
@@ -1024,13 +1340,13 @@ function matchClassFeaturesForClass(
         addFeature(found);
       }
     }
-  }
-
-  for (const feat of classFeatures) {
-    const fClass = asString(feat.className).trim().toLowerCase();
-    const fClassSrc = asString(feat.classSource, classSource).trim().toLowerCase();
-    if (fClass === className.toLowerCase() && fClassSrc === classSource.toLowerCase()) {
-      addFeature(feat);
+  } else {
+    for (const feat of classFeatures) {
+      const fClass = asString(feat.className).trim().toLowerCase();
+      const fClassSrc = asString(feat.classSource, classSource).trim().toLowerCase();
+      if (fClass === className.toLowerCase() && fClassSrc === classSource.toLowerCase()) {
+        addFeature(feat);
+      }
     }
   }
 
@@ -1125,6 +1441,7 @@ export function normalizeClass(
     raw.featuresByLevel,
     matchingFeatures,
     id,
+    { className: name, edition },
   );
 
   const spellcastingAbility = toAbilityKey(raw.spellcastingAbility) ?? undefined;
@@ -1141,7 +1458,13 @@ export function normalizeClass(
         Number.isInteger(lvl) &&
         lvl >= 1 &&
         lvl <= 20 &&
-        list.some((f) => f.name.toLowerCase().includes('ability score improvement'))
+        list.some((f) => {
+          const lower = f.name.toLowerCase();
+          return (
+            lower.includes('ability score improvement') ||
+            lower.includes('epic boon')
+          );
+        })
       ) {
         inferredAsi.push(lvl);
       }
@@ -1474,6 +1797,75 @@ export function normalizeSpecies(raw: RawRecord): CompendiumSpecies {
           entries: node.entries,
         }));
 
+  // Extract species skill proficiencies & flexible skill choices (e.g. Elf Perception, Half-Orc Intimidation, Half-Elf any 2, 2024 Human Skillful)
+  const speciesSkillSet = new Set<SkillKey>();
+  let speciesSkillChoices: { count: number; from: SkillKey[] } | undefined;
+  if (Array.isArray(raw.skillProficiencies)) {
+    for (const entry of raw.skillProficiencies) {
+      if (typeof entry === 'string') {
+        const sk = toSkillKey(entry);
+        if (sk) speciesSkillSet.add(sk);
+      } else if (isRecord(entry)) {
+        for (const [k, v] of Object.entries(entry)) {
+          if (v === true) {
+            const sk = toSkillKey(k);
+            if (sk) speciesSkillSet.add(sk);
+          } else if (k === 'any' && typeof v === 'number' && v >= 1) {
+            speciesSkillChoices = {
+              count: Math.trunc(v),
+              from: [...SKILL_KEYS],
+            };
+          } else if (k === 'choose' && isRecord(v) && Array.isArray(v.from)) {
+            const from = asStringArray(v.from)
+              .map((s) => toSkillKey(s))
+              .filter((s): s is SkillKey => s !== null);
+            const count = Math.max(1, Math.trunc(asNumber(v.count) ?? 1));
+            if (from.length > 0) {
+              speciesSkillChoices = { count, from };
+            }
+          }
+        }
+      }
+    }
+  }
+  if (!speciesSkillChoices && isRecord(raw.skillChoices) && Array.isArray(raw.skillChoices.from)) {
+    const from = asStringArray(raw.skillChoices.from)
+      .map((s) => toSkillKey(s))
+      .filter((s): s is SkillKey => s !== null);
+    const count = Math.max(1, Math.trunc(asNumber(raw.skillChoices.count) ?? 1));
+    if (from.length > 0) {
+      speciesSkillChoices = { count, from };
+    }
+  }
+
+  const extractNamedProfKeys = (rawProfs: unknown): string[] => {
+    if (!Array.isArray(rawProfs)) return [];
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const entry of rawProfs) {
+      if (typeof entry === 'string') {
+        const clean = strip5eTags(entry.split('|')[0] ?? entry).trim();
+        if (clean && !seen.has(clean.toLowerCase())) {
+          seen.add(clean.toLowerCase());
+          out.push(titleCase(clean));
+        }
+      } else if (isRecord(entry)) {
+        for (const [k, v] of Object.entries(entry)) {
+          if (v === true) {
+            const clean = strip5eTags(k.split('|')[0] ?? k).trim();
+            if (clean && !seen.has(clean.toLowerCase())) {
+              seen.add(clean.toLowerCase());
+              out.push(titleCase(clean));
+            }
+          }
+        }
+      }
+    }
+    return out;
+  };
+  const speciesWeaponProfs = extractNamedProfKeys(raw.weaponProficiencies);
+  const speciesArmorProfs = extractNamedProfKeys(raw.armorProficiencies);
+
   return CompendiumSpeciesSchema.parse({
     id: asString(raw.id) || makeEntityId(name, source),
     name,
@@ -1486,6 +1878,10 @@ export function normalizeSpecies(raw: RawRecord): CompendiumSpecies {
     languages,
     abilityBonuses,
     abilityBonusFlexible,
+    skillProficiencies: speciesSkillSet.size > 0 ? Array.from(speciesSkillSet) : undefined,
+    skillChoices: speciesSkillChoices,
+    weaponProficiencies: speciesWeaponProfs.length > 0 ? speciesWeaponProfs : undefined,
+    armorProficiencies: speciesArmorProfs.length > 0 ? speciesArmorProfs : undefined,
     traits,
   });
 }
@@ -1888,6 +2284,114 @@ function parseBonusInt(value: unknown): number | undefined {
   return undefined;
 }
 
+function extractItemGrantedSpells(
+  raw: RawRecord,
+  attunement: boolean | string | undefined,
+): ItemGrantedSpell[] | undefined {
+  const attached = raw.attachedSpells;
+  if (!attached) return undefined;
+
+  const maxCharges = asNumber(raw.charges);
+  const recharge = typeof raw.recharge === 'string' ? raw.recharge.trim() : undefined;
+  const requiresAttunement = Boolean(attunement);
+  const out: ItemGrantedSpell[] = [];
+  const seen = new Set<string>();
+
+  const pushSpellRef = (
+    rawRef: string,
+    castMode: ItemGrantedSpell['castMode'],
+    opts?: { usesPerDay?: number; chargeCost?: number },
+  ): void => {
+    const withoutHash = rawRef.split('#')[0] ?? rawRef;
+    const [rawName, rawSrc] = withoutHash.split('|');
+    const spellName = (rawName ?? '').trim();
+    if (!spellName) return;
+    const key = `${spellName.toLowerCase()}|${castMode}|${opts?.chargeCost ?? ''}|${opts?.usesPerDay ?? ''}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({
+      spellName,
+      ...(rawSrc && rawSrc.trim().length > 0 ? { source: rawSrc.trim().toUpperCase() } : {}),
+      castMode,
+      ...(opts?.usesPerDay !== undefined ? { usesPerDay: opts.usesPerDay } : {}),
+      ...(opts?.chargeCost !== undefined ? { chargeCost: opts.chargeCost } : {}),
+      ...(maxCharges !== undefined && maxCharges >= 1 ? { maxCharges: Math.trunc(maxCharges) } : {}),
+      ...(recharge ? { recharge } : {}),
+      ...(requiresAttunement ? { requiresAttunement: true } : {}),
+    });
+  };
+
+  if (Array.isArray(attached)) {
+    for (const entry of attached) {
+      if (typeof entry === 'string') {
+        pushSpellRef(entry, 'other');
+      }
+    }
+  } else if (isRecord(attached)) {
+    if (Array.isArray(attached.will)) {
+      for (const s of attached.will) {
+        if (typeof s === 'string') pushSpellRef(s, 'atWill');
+      }
+    }
+    if (Array.isArray(attached.ritual)) {
+      for (const s of attached.ritual) {
+        if (typeof s === 'string') pushSpellRef(s, 'ritual');
+      }
+    }
+    if (isRecord(attached.daily)) {
+      for (const [k, list] of Object.entries(attached.daily)) {
+        const uses = Number.parseInt(k.replace(/[^0-9]/g, ''), 10);
+        const usesPerDay = Number.isFinite(uses) && uses >= 1 ? uses : 1;
+        if (Array.isArray(list)) {
+          for (const s of list) {
+            if (typeof s === 'string') pushSpellRef(s, 'daily', { usesPerDay });
+          }
+        }
+      }
+    }
+    if (isRecord(attached.charges)) {
+      for (const [k, list] of Object.entries(attached.charges)) {
+        const cost = Number.parseInt(k.replace(/[^0-9]/g, ''), 10);
+        const chargeCost = Number.isFinite(cost) && cost >= 1 ? cost : 1;
+        if (Array.isArray(list)) {
+          for (const s of list) {
+            if (typeof s === 'string') pushSpellRef(s, 'charges', { chargeCost });
+          }
+        }
+      }
+    }
+    if (isRecord(attached.limited)) {
+      for (const [k, list] of Object.entries(attached.limited)) {
+        const uses = Number.parseInt(k.replace(/[^0-9]/g, ''), 10);
+        const usesPerDay = Number.isFinite(uses) && uses >= 1 ? uses : 1;
+        if (Array.isArray(list)) {
+          for (const s of list) {
+            if (typeof s === 'string') pushSpellRef(s, 'limited', { usesPerDay });
+          }
+        }
+      }
+    }
+    if (isRecord(attached.restLong)) {
+      for (const [k, list] of Object.entries(attached.restLong)) {
+        const uses = Number.parseInt(k.replace(/[^0-9]/g, ''), 10);
+        const usesPerDay = Number.isFinite(uses) && uses >= 1 ? uses : 1;
+        if (Array.isArray(list)) {
+          for (const s of list) {
+            if (typeof s === 'string') pushSpellRef(s, 'daily', { usesPerDay });
+          }
+        }
+      }
+    }
+    if (Array.isArray(attached.other)) {
+      for (const s of attached.other) {
+        if (typeof s === 'string') pushSpellRef(s, 'other');
+      }
+    }
+  }
+
+  return out.length > 0 ? out : undefined;
+}
+
 /**
  * Normalizes a raw 5e.tools item object into a validated `CompendiumItem`.
  */
@@ -2027,6 +2531,10 @@ export function normalizeItem(raw: RawRecord): CompendiumItem {
     }
   }
 
+  const grantedSpells = Array.isArray(raw.grantedSpells)
+    ? (raw.grantedSpells as ItemGrantedSpell[])
+    : extractItemGrantedSpells(raw, attunement);
+
   return CompendiumItemSchema.parse({
     id,
     name,
@@ -2042,6 +2550,7 @@ export function normalizeItem(raw: RawRecord): CompendiumItem {
     armor,
     magicBonus,
     modifiers,
+    grantedSpells,
   });
 }
 

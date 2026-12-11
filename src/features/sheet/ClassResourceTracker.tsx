@@ -55,11 +55,17 @@ export function ClassResourceTracker({
                   </Badge>
                 </div>
                 <p className="text-[11px] text-[var(--fantasy-muted)]">
-                  {res.sourceLabel} ({res.remaining}/{res.max} remaining)
+                  {res.unlimited
+                    ? `${res.sourceLabel} (Unlimited)`
+                    : `${res.sourceLabel} (${res.remaining}/${res.max} remaining)`}
                 </p>
               </div>
 
-              {useStepper ? (
+              {res.unlimited ? (
+                <Badge variant="edition2024" className="font-mono text-xs">
+                  ∞ Unlimited
+                </Badge>
+              ) : useStepper ? (
                 <div className="flex items-center gap-1">
                   <button
                     type="button"

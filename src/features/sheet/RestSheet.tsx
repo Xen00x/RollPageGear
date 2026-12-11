@@ -15,6 +15,7 @@ import type { Edition } from '@/db/schemas';
 import type { ComputedHitDicePool, ComputedResource } from '@/engine/modifierPipeline';
 import {
   computeShortRestResourceRecovery,
+  type LongRestOptions,
   type LongRestResult,
   type ShortRestResult,
 } from '@/features/sheet/restAndHp';
@@ -29,10 +30,11 @@ export interface RestSheetProps {
   hasPactSlots: boolean;
   exhaustionLevel: number;
   resources?: ComputedResource[];
+  hasResourceful?: boolean;
   onShortRest: (
     spendByDie: Partial<Record<6 | 8 | 10 | 12, number>>,
   ) => Promise<ShortRestResult | null>;
-  onLongRest: () => Promise<LongRestResult | null>;
+  onLongRest: (options?: LongRestOptions) => Promise<LongRestResult | null>;
 }
 
 type RestTab = 'short' | 'long';
@@ -46,11 +48,15 @@ export function RestSheet({
   hasPactSlots,
   exhaustionLevel,
   resources = [],
+  hasResourceful = false,
   onShortRest,
   onLongRest,
 }: RestSheetProps): React.JSX.Element {
   const [activeMode, setActiveMode] = React.useState<RestTab>('short');
   const [spendByDie, setSpendByDie] = React.useState<
+    Partial<Record<6 | 8 | 10 | 12, number>>
+  >({});
+  const [recoverByDie, setRecoverByDie] = React.useState<
     Partial<Record<6 | 8 | 10 | 12, number>>
   >({});
   const [shortResult, setShortResult] = React.useState<ShortRestResult | null>(null);
@@ -60,6 +66,7 @@ export function RestSheet({
   React.useEffect(() => {
     if (!open) {
       setSpendByDie({});
+      setRecoverByDie({});
       setShortResult(null);
       setLongResult(null);
       setIsSubmitting(false);
@@ -117,12 +124,45 @@ export function RestSheet({
     }
   };
 
+  const spentPools = React.useMemo(
+    () => hitDice.filter((pool) => pool.used > 0),
+    [hitDice],
+  );
+  const totalSelectedToRecover = React.useMemo(
+    () =>
+      spentPools.reduce(
+        (sum, pool) => sum + Math.min(pool.used, recoverByDie[pool.die] ?? 0),
+        0,
+      ),
+    [spentPools, recoverByDie],
+  );
+  const canChoose2014RecoveryDice =
+    edition === '2014' && spentPools.length > 1 && longRestHitDiceRecover > 0;
+
+  const adjustDieRecover = (die: 6 | 8 | 10 | 12, delta: number, maxForPool: number): void => {
+    setRecoverByDie((prev) => {
+      const current = prev[die] ?? 0;
+      const otherSelected = totalSelectedToRecover - Math.min(maxForPool, current);
+      const maxAllowed = Math.min(maxForPool, Math.max(0, longRestHitDiceRecover - otherSelected));
+      const next = Math.max(0, Math.min(maxAllowed, current + delta));
+      return {
+        ...prev,
+        [die]: next,
+      };
+    });
+  };
+
   const handleConfirmLongRest = async (): Promise<void> => {
     setIsSubmitting(true);
     try {
-      const result = await onLongRest();
+      const hasCustomRecover =
+        canChoose2014RecoveryDice && totalSelectedToRecover > 0;
+      const result = await onLongRest(
+        hasCustomRecover ? { recoverByDie } : undefined,
+      );
       setLongResult(result);
       setShortResult(null);
+      setRecoverByDie({});
     } finally {
       setIsSubmitting(false);
     }
@@ -196,7 +236,7 @@ export function RestSheet({
                   <span className="font-mono font-semibold text-[var(--fantasy-gold)]">
                     1dX {conLabel}
                   </span>{' '}
-                  (minimum 1 HP).
+                  {edition === '2024' ? '(minimum 1 HP).' : '(minimum 0 HP under 2014 rules).'}
                 </p>
                 {hasPactSlots ? (
                   <p className="text-[var(--fantasy-gold)]">
@@ -225,7 +265,9 @@ export function RestSheet({
                               ) : null}
                             </span>
                             <Badge variant="default" className="font-mono">
-                              {res.remaining}/{res.max} → {nextRemaining}/{res.max}
+                              {res.unlimited
+                                ? '∞ Unlimited'
+                                : `${res.remaining}/${res.max} → ${nextRemaining}/${res.max}`}
                             </Badge>
                           </li>
                         );
@@ -366,11 +408,16 @@ export function RestSheet({
                         <span className="font-mono font-semibold text-[var(--fantasy-gold)]">
                           {longRestHitDiceRecover}
                         </span>{' '}
-                        (minimum 1, largest dice first).
+                        (minimum 1{canChoose2014RecoveryDice ? '; choose die types below or default largest first' : ''}).
                       </>
                     )}
                   </li>
                   <li>Death Saves reset.</li>
+                  {hasResourceful ? (
+                    <li className="text-[var(--fantasy-gold)]">
+                      Resourceful (2024 Human): Heroic Inspiration granted.
+                    </li>
+                  ) : null}
                   <li>
                     {exhaustionLevel > 0 ? (
                       <span className="text-[var(--fantasy-gold)]">
@@ -425,6 +472,64 @@ export function RestSheet({
                 </div>
               </div>
 
+              {canChoose2014RecoveryDice ? (
+                <div className="fantasy-card space-y-2 rounded-[3px] p-3">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-fantasy font-semibold uppercase tracking-wider text-[var(--fantasy-gold)]">
+                      Choose Hit Dice to Recover (2014)
+                    </span>
+                    <Badge variant="outline" className="font-mono">
+                      {totalSelectedToRecover} / {longRestHitDiceRecover}
+                    </Badge>
+                  </div>
+                  <div className="space-y-1.5">
+                    {spentPools.map((pool) => {
+                      const sel = Math.min(pool.used, recoverByDie[pool.die] ?? 0);
+                      return (
+                        <div
+                          key={`rec-${pool.die}`}
+                          className="flex items-center justify-between gap-2 text-xs"
+                        >
+                          <span className="font-mono font-semibold text-foreground">
+                            d{pool.die} (spent: {pool.used}/{pool.total})
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="icon"
+                              aria-label={`Decrease d${pool.die} recovery`}
+                              disabled={sel <= 0}
+                              onClick={() => adjustDieRecover(pool.die, -1, pool.used)}
+                              className="fantasy-btn-iron h-9 w-9"
+                            >
+                              <Minus className="h-3.5 w-3.5" />
+                            </Button>
+                            <span className="w-6 text-center font-mono font-bold">
+                              {sel}
+                            </span>
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="icon"
+                              aria-label={`Increase d${pool.die} recovery`}
+                              disabled={
+                                sel >= pool.used ||
+                                totalSelectedToRecover >= longRestHitDiceRecover
+                              }
+                              onClick={() => adjustDieRecover(pool.die, 1, pool.used)}
+                              className="fantasy-btn-iron h-9 w-9"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
+
               <Button
                 type="button"
                 disabled={isSubmitting}
@@ -436,17 +541,28 @@ export function RestSheet({
               </Button>
 
               {longResult ? (
-                <div
-                  role="status"
-                  className="space-y-1 rounded-[3px] border border-[var(--fantasy-accent)]/50 bg-[var(--fantasy-accent)]/15 p-3 text-sm text-[var(--fantasy-gold)]"
-                >
-                  <div className="font-semibold">Long Rest complete</div>
-                  <p className="text-xs text-foreground/90">
-                    HP restored: +{longResult.hpRestored} • Hit Dice: +
-                    {longResult.hitDiceRestored}
-                    {longResult.exhaustionReduced ? ' • Exhaustion -1' : ''}
-                  </p>
-                </div>
+                longResult.blockedReason ? (
+                  <div
+                    role="alert"
+                    className="space-y-1 rounded-[3px] border border-red-500/50 bg-red-950/45 p-3 text-sm text-red-100"
+                  >
+                    <div className="font-semibold text-red-200">Long Rest unavailable</div>
+                    <p className="text-xs text-red-100/85">{longResult.blockedReason}</p>
+                  </div>
+                ) : (
+                  <div
+                    role="status"
+                    className="space-y-1 rounded-[3px] border border-[var(--fantasy-accent)]/50 bg-[var(--fantasy-accent)]/15 p-3 text-sm text-[var(--fantasy-gold)]"
+                  >
+                    <div className="font-semibold">Long Rest complete</div>
+                    <p className="text-xs text-foreground/90">
+                      HP restored: +{longResult.hpRestored} • Hit Dice: +
+                      {longResult.hitDiceRestored}
+                      {longResult.exhaustionReduced ? ' • Exhaustion -1' : ''}
+                      {longResult.heroicInspirationGranted ? ' • Heroic Inspiration gained' : ''}
+                    </p>
+                  </div>
+                )
               ) : null}
             </>
           )}

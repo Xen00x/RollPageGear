@@ -44,6 +44,7 @@ export const ChoiceKindSchema = z.enum([
   'tool',
   'expertise',
   'weaponMastery',
+  'featureOption',
 ]);
 export type ChoiceKind = z.infer<typeof ChoiceKindSchema>;
 
@@ -90,6 +91,8 @@ const CompendiumBaseSchema = z.object({
   source: z.string().min(1),
   edition: EditionSchema,
   entries: z.array(EntryNodeSchema),
+  srdVersion: z.enum(['5.1', '5.2.1']).optional(),
+  originId: z.string().min(1).optional(),
 });
 
 export const SpellSchoolSchema = z.enum([
@@ -202,6 +205,15 @@ export const CompendiumSpeciesSchema = CompendiumBaseSchema.extend({
       }),
     )
     .optional(),
+  skillProficiencies: z.array(SkillKeySchema).optional(),
+  skillChoices: z
+    .object({
+      count: z.number().int().min(1),
+      from: z.array(SkillKeySchema),
+    })
+    .optional(),
+  weaponProficiencies: z.array(z.string()).optional(),
+  armorProficiencies: z.array(z.string()).optional(),
   traits: z.array(SpeciesTraitSchema),
 });
 export type CompendiumSpecies = z.infer<typeof CompendiumSpeciesSchema>;
@@ -286,6 +298,18 @@ export const ArmorDataSchema = z.object({
   stealthDisadvantage: z.boolean().optional(),
 });
 
+export const ItemGrantedSpellSchema = z.object({
+  spellName: z.string().min(1),
+  source: z.string().optional(),
+  castMode: z.enum(['atWill', 'daily', 'charges', 'limited', 'ritual', 'other']),
+  usesPerDay: z.number().int().min(1).optional(),
+  chargeCost: z.number().int().min(1).optional(),
+  maxCharges: z.number().int().min(1).optional(),
+  recharge: z.string().optional(),
+  requiresAttunement: z.boolean().optional(),
+});
+export type ItemGrantedSpell = z.infer<typeof ItemGrantedSpellSchema>;
+
 export const CompendiumItemSchema = CompendiumBaseSchema.extend({
   type: ItemTypeSchema,
   rarity: ItemRaritySchema,
@@ -296,6 +320,7 @@ export const CompendiumItemSchema = CompendiumBaseSchema.extend({
   armor: ArmorDataSchema.optional(),
   magicBonus: z.number().int().optional(),
   modifiers: z.array(StatModifierSchema).optional(),
+  grantedSpells: z.array(ItemGrantedSpellSchema).optional(),
 });
 export type CompendiumItem = z.infer<typeof CompendiumItemSchema>;
 
@@ -425,17 +450,39 @@ export const CharacterClassChoiceSchema = z.object({
 });
 export type CharacterClassChoice = z.infer<typeof CharacterClassChoiceSchema>;
 
+export const RulesModeSchema = z.enum(['strict', 'campaign', 'homebrew']);
+export type RulesMode = z.infer<typeof RulesModeSchema>;
+
+export const LifeStatusSchema = z.enum(['alive', 'dying', 'stable', 'dead']);
+export type LifeStatus = z.infer<typeof LifeStatusSchema>;
+
+export const TurnStateSchema = z.object({
+  actionUsed: z.boolean().optional(),
+  bonusActionUsed: z.boolean().optional(),
+  reactionUsed: z.boolean().optional(),
+  movementUsed: z.number().min(0).optional(),
+  extraAttacksUsed: z.number().int().min(0).optional(),
+  concentratingSpell: z.string().nullable().optional(),
+  sneakAttackUsed: z.boolean().optional(),
+  nickUsed: z.boolean().optional(),
+  cleaveUsed: z.boolean().optional(),
+  spellSlotSpentThisTurn: z.boolean().optional(),
+});
+export type TurnState = z.infer<typeof TurnStateSchema>;
+
 export const CharacterRecordSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   edition: EditionSchema,
   updatedAt: z.number().int(),
   revision: z.number().int().min(1),
+  isDraft: z.boolean().optional(),
   rulesConfig: z.object({
     allowedSources: z.array(z.string()),
     hpMode: z.enum(['fixed', 'rolled']),
     abilityGenMethod: z.enum(['standardArray', 'pointBuy', 'rolled', 'manual']),
     useTashaAbilityRules: z.boolean(),
+    rulesMode: RulesModeSchema.optional(),
   }),
   choices: z.object({
     baseAbilities: AbilityScoresRecordSchema,
@@ -470,6 +517,9 @@ export const CharacterRecordSchema = z.object({
     customOverrides: z.record(z.string(), z.union([z.number(), z.string()])),
     heroicInspiration: z.boolean().optional(),
     resourceUses: z.record(z.string(), z.number().int().min(0)).optional(),
+    lifeStatus: LifeStatusSchema.optional(),
+    weaponAbilityOverrides: z.record(z.string(), z.enum(['str', 'dex'])).optional(),
+    turnState: TurnStateSchema.optional(),
   }),
   custom: z.object({
     features: z.array(CustomFeatureSchema),

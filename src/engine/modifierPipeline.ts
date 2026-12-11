@@ -9,16 +9,20 @@ import {
   type CompendiumSubclass,
   type Edition,
   type FeatureEntry,
+  type LifeStatus,
+  type RulesMode,
   type SkillKey,
   type StatModifier,
 } from '@/db/schemas';
 import type { CompendiumContext } from '@/engine/compendiumContext';
+import { validateOriginAbilityAllocation } from '@/engine/abilityValidation';
 import {
   ABILITY_LABELS,
   MULTICLASS_SLOT_TABLE,
   PACT_MAGIC_TABLE,
   SKILL_ABILITY_MAP,
 } from '@/engine/constants';
+import { hasClassSpellcastingAtLevel } from '@/engine/spellLimits';
 
 export interface BreakdownItem {
   label: string;
@@ -30,6 +34,10 @@ export interface ComputedAbility {
   score: number;
   modifier: number;
   base: number;
+  /** Bonus for a raw ability check (modifier + 2024 Exhaustion penalty + Bard Jack of All Trades). */
+  checkBonus: number;
+  /** Whether raw ability checks currently suffer Disadvantage (2014 Exhaustion 1+, Poisoned, Frightened). */
+  checkDisadvantage: boolean;
   sources: BreakdownItem[];
 }
 
@@ -70,6 +78,7 @@ export interface ComputedResource {
    */
   shortRestRecover?: number;
   die?: string;
+  unlimited?: boolean;
   sourceLabel: string;
 }
 
@@ -78,6 +87,8 @@ export interface ComputedAttack {
   name: string;
   itemId: string | null;
   ability: AbilityKey;
+  /** True when the player can legally choose between STR and DEX (Finesse / Monk Martial Arts). */
+  canChooseAbility?: boolean;
   proficient: boolean;
   attackBonus: number;
   damageFormula: string;
@@ -112,6 +123,10 @@ export interface ComputedHitDicePool {
 
 export interface ComputedCharacterSheet {
   edition: Edition;
+  rulesMode: RulesMode;
+  isDraft: boolean;
+  lifeStatus: LifeStatus;
+  hasResourceful?: boolean;
   totalLevel: number;
   proficiencyBonus: number;
   abilities: Record<AbilityKey, ComputedAbility>;
@@ -133,6 +148,7 @@ export interface ComputedCharacterSheet {
   initiative: {
     bonus: number;
     advantage: boolean;
+    disadvantage?: boolean;
     sources: BreakdownItem[];
   };
   speed: {
@@ -421,7 +437,9 @@ function collectFightingStyles(
   for (const cls of unlockedClasses) {
     for (const feature of cls.features) {
       if (feature.choiceSpec?.kind === 'fightingStyle') {
-        const sel = character.choices.selections[feature.choiceSpec.id];
+        const sel =
+          character.choices.selections[feature.choiceSpec.id] ??
+          character.choices.selections[`${cls.classId}_fighting_style`];
         if (sel) {
           for (const item of sel) {
             styles.add(item.trim().toLowerCase());
@@ -439,57 +457,284 @@ function collectFightingStyles(
   return styles;
 }
 
+interface MulticlassProficiencies {
+  armor: string[];
+  weapons: string[];
+  tools: string[];
+}
+
+const MULTICLASS_PROFICIENCIES_2014: Readonly<Record<string, MulticlassProficiencies>> = {
+  barbarian: { armor: ['Shield'], weapons: ['Simple', 'Martial'], tools: [] },
+  bard: { armor: ['Light'], weapons: [], tools: ['One musical instrument of your choice'] },
+  cleric: { armor: ['Light', 'Medium', 'Shield'], weapons: [], tools: [] },
+  druid: { armor: ['Light', 'Medium', 'Shield'], weapons: [], tools: [] },
+  fighter: { armor: ['Light', 'Medium', 'Shield'], weapons: ['Simple', 'Martial'], tools: [] },
+  monk: { armor: [], weapons: ['Simple', 'Shortswords'], tools: [] },
+  paladin: { armor: ['Light', 'Medium', 'Shield'], weapons: ['Simple', 'Martial'], tools: [] },
+  ranger: { armor: ['Light', 'Medium', 'Shield'], weapons: ['Simple', 'Martial'], tools: [] },
+  rogue: { armor: ['Light'], weapons: [], tools: ["Thieves' Tools"] },
+  sorcerer: { armor: [], weapons: [], tools: [] },
+  warlock: { armor: ['Light'], weapons: ['Simple'], tools: [] },
+  wizard: { armor: [], weapons: [], tools: [] },
+  artificer: { armor: ['Light', 'Medium', 'Shield'], weapons: [], tools: ["Thieves' Tools", "Tinker's Tools"] },
+};
+
+const MULTICLASS_PROFICIENCIES_2024: Readonly<Record<string, MulticlassProficiencies>> = {
+  barbarian: { armor: ['Shield'], weapons: ['Martial'], tools: [] },
+  bard: { armor: ['Light'], weapons: [], tools: ['One musical instrument of your choice'] },
+  cleric: { armor: ['Light', 'Medium', 'Shield'], weapons: [], tools: [] },
+  druid: { armor: ['Light', 'Shield'], weapons: [], tools: [] },
+  fighter: { armor: ['Light', 'Medium', 'Shield'], weapons: ['Martial'], tools: [] },
+  monk: { armor: [], weapons: [], tools: [] },
+  paladin: { armor: ['Light', 'Medium', 'Shield'], weapons: ['Martial'], tools: [] },
+  ranger: { armor: ['Light', 'Medium', 'Shield'], weapons: ['Martial'], tools: [] },
+  rogue: { armor: ['Light'], weapons: [], tools: ["Thieves' Tools"] },
+  sorcerer: { armor: [], weapons: [], tools: [] },
+  warlock: { armor: ['Light'], weapons: [], tools: [] },
+  wizard: { armor: [], weapons: [], tools: [] },
+  artificer: { armor: ['Light', 'Medium', 'Shield'], weapons: [], tools: ["Thieves' Tools", "Tinker's Tools"] },
+};
+
+function getClassNameLower(cls: UnlockedClassInfo): string {
+  return (
+    cls.classDef?.name.trim().toLowerCase() ||
+    cls.classId.split('_')[0]?.replace(/-/g, ' ').trim().toLowerCase() ||
+    ''
+  );
+}
+
+function getSelectedFeatureOptions(
+  character: CharacterRecord,
+  cls: UnlockedClassInfo,
+  featureNameLower: string,
+  fallbackKeys: string[] = [],
+): string[] {
+  const values: string[] = [];
+  for (const feature of cls.features) {
+    if (
+      feature.name.trim().toLowerCase() === featureNameLower &&
+      feature.choiceSpec
+    ) {
+      const sel = character.choices.selections[feature.choiceSpec.id];
+      if (sel) values.push(...sel);
+    }
+  }
+  for (const key of fallbackKeys) {
+    const sel = character.choices.selections[key];
+    if (sel) values.push(...sel);
+  }
+  return values.map((v) => v.trim().toLowerCase()).filter((v) => v.length > 0);
+}
+
+function collectEffectiveWeaponAndArmorProficiencies(
+  character: CharacterRecord,
+  ctx: CompendiumContext,
+  unlockedClasses: UnlockedClassInfo[],
+  modifiers: StatModifier[],
+): { armor: string[]; weapons: string[]; tools: string[] } {
+  const armor: string[] = [];
+  const armorSeen = new Set<string>();
+  const weapons: string[] = [];
+  const weaponSeen = new Set<string>();
+  const tools: string[] = [];
+  const toolSeen = new Set<string>();
+
+  const pushUnique = (target: string[], seen: Set<string>, list: string[] | undefined): void => {
+    if (!list) return;
+    for (const raw of list) {
+      const trimmed = raw.trim();
+      if (!trimmed) continue;
+      const key = trimmed.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      target.push(trimmed);
+    }
+  };
+
+  const mcTable =
+    character.edition === '2024'
+      ? MULTICLASS_PROFICIENCIES_2024
+      : MULTICLASS_PROFICIENCIES_2014;
+
+  for (let idx = 0; idx < unlockedClasses.length; idx += 1) {
+    const cls = unlockedClasses[idx]!;
+    const clsName = getClassNameLower(cls);
+
+    if (idx === 0) {
+      pushUnique(armor, armorSeen, cls.classDef?.armorProficiencies);
+      pushUnique(weapons, weaponSeen, cls.classDef?.weaponProficiencies);
+    } else {
+      const mcProfs = mcTable[clsName];
+      if (mcProfs) {
+        pushUnique(armor, armorSeen, mcProfs.armor);
+        pushUnique(weapons, weaponSeen, mcProfs.weapons);
+        pushUnique(tools, toolSeen, mcProfs.tools);
+      } else {
+        pushUnique(armor, armorSeen, cls.classDef?.armorProficiencies);
+        pushUnique(weapons, weaponSeen, cls.classDef?.weaponProficiencies);
+      }
+    }
+
+    // 2024 Cleric Divine Order: Protector -> Heavy armor + Martial weapons
+    if (character.edition === '2024' && clsName === 'cleric') {
+      const divineOrder = getSelectedFeatureOptions(character, cls, 'divine order', [
+        `${cls.classId}_divine_order_l1`,
+        'divine_order',
+      ]);
+      if (divineOrder.includes('protector')) {
+        pushUnique(armor, armorSeen, ['Heavy']);
+        pushUnique(weapons, weaponSeen, ['Martial']);
+      }
+    }
+
+    // 2014 Cleric Life Domain Lv 1 Bonus Proficiency -> Heavy armor
+    if (
+      character.edition === '2014' &&
+      clsName === 'cleric' &&
+      (cls.subclassDef?.name.toLowerCase().includes('life') ||
+        (cls.subclassId?.toLowerCase().includes('life') ?? false))
+    ) {
+      pushUnique(armor, armorSeen, ['Heavy']);
+    }
+
+    // 2024 Druid Primal Order: Warden -> Medium armor + Martial weapons
+    if (character.edition === '2024' && clsName === 'druid') {
+      const primalOrder = getSelectedFeatureOptions(character, cls, 'primal order', [
+        `${cls.classId}_primal_order_l1`,
+        'primal_order',
+      ]);
+      if (primalOrder.includes('warden')) {
+        pushUnique(armor, armorSeen, ['Medium']);
+        pushUnique(weapons, weaponSeen, ['Martial']);
+      }
+    }
+  }
+
+  // Species weapon & armor proficiencies (e.g. 2014 Dwarf Combat Training, High Elf Weapon Training)
+  pushUnique(weapons, weaponSeen, ctx.species?.weaponProficiencies);
+  pushUnique(armor, armorSeen, ctx.species?.armorProficiencies);
+
+  // StatModifiers granting weapon or armor proficiencies
+  for (const mod of modifiers) {
+    if (mod.operation !== 'proficiency') continue;
+    const target = mod.target.trim().toLowerCase();
+    if (target.startsWith('weapon.')) {
+      const val = target.slice('weapon.'.length).trim();
+      if (val) pushUnique(weapons, weaponSeen, [val]);
+    } else if (target.startsWith('armor.')) {
+      const val = target.slice('armor.'.length).trim();
+      if (val) pushUnique(armor, armorSeen, [val]);
+    }
+  }
+
+  return { armor, weapons, tools };
+}
+
 function isProficientWithWeapon(
   item: CompendiumItem,
-  unlockedClasses: UnlockedClassInfo[],
+  effectiveWeaponProfs: readonly string[],
 ): boolean {
   const weapon = item.weapon;
   if (!weapon) return false;
   const propsLower = weapon.properties.map((p) => p.toLowerCase());
   const itemNameLower = item.name.replace(/^\+\d+\s+/, '').trim().toLowerCase();
 
-  for (const cls of unlockedClasses) {
-    const profs = cls.classDef?.weaponProficiencies ?? [];
-    for (const rawProf of profs) {
-      const prof = rawProf.trim().toLowerCase();
+  for (const rawProf of effectiveWeaponProfs) {
+    const prof = rawProf.trim().toLowerCase();
+    if (
+      weapon.category === 'simple' &&
+      (prof === 'simple' || prof.includes('simple weapons'))
+    ) {
+      return true;
+    }
+    if (weapon.category === 'martial') {
       if (
-        weapon.category === 'simple' &&
-        (prof === 'simple' || prof.includes('simple weapons'))
+        prof.includes('finesse or light') &&
+        (propsLower.includes('finesse') || propsLower.includes('light'))
       ) {
         return true;
       }
-      if (weapon.category === 'martial') {
-        if (
-          prof.includes('finesse or light') &&
-          (propsLower.includes('finesse') || propsLower.includes('light'))
-        ) {
-          return true;
-        }
-        if (prof === 'martial' || prof === 'martial weapons') {
-          return true;
-        }
-      }
-      const singularProf = prof.endsWith('s') ? prof.slice(0, -1) : prof;
       if (
-        prof === itemNameLower ||
-        singularProf === itemNameLower ||
-        itemNameLower.includes(singularProf)
+        prof.includes('martial') &&
+        prof.includes('light') &&
+        !prof.includes('finesse') &&
+        propsLower.includes('light')
       ) {
+        return true;
+      }
+      if (
+        prof.includes('martial') &&
+        prof.includes('finesse') &&
+        !prof.includes('light') &&
+        propsLower.includes('finesse')
+      ) {
+        return true;
+      }
+      if (prof === 'martial' || prof === 'martial weapons') {
         return true;
       }
     }
-    // 2024 Cleric Divine Order: Protector grants Martial weapons
+    const singularProf = prof.endsWith('s') ? prof.slice(0, -1) : prof;
     if (
-      weapon.category === 'martial' &&
-      cls.features.some((f) => f.name === 'Divine Order') &&
-      cls.classDef?.name === 'Cleric'
+      prof === itemNameLower ||
+      singularProf === itemNameLower ||
+      (singularProf.length >= 4 && itemNameLower.includes(singularProf))
     ) {
-      // Check if Protector was chosen if any selection exists
-      // (Only grant if explicitly selected, or skip automatic assumption)
+      return true;
     }
   }
 
   return false;
+}
+
+function getMartialArtsDie(monkLevel: number, edition: Edition): string {
+  if (edition === '2024') {
+    if (monkLevel >= 17) return '1d12';
+    if (monkLevel >= 11) return '1d10';
+    if (monkLevel >= 5) return '1d8';
+    return '1d6';
+  }
+  // 2014 (SRD 5.1 p. 26)
+  if (monkLevel >= 17) return '1d10';
+  if (monkLevel >= 11) return '1d8';
+  if (monkLevel >= 5) return '1d6';
+  return '1d4';
+}
+
+function getDieMaxFaces(diceFormula: string): number {
+  const m = diceFormula.trim().match(/^(\d+)d(\d+)$/i);
+  if (!m) return 0;
+  return Number(m[1]) * Number(m[2]);
+}
+
+function isMonkWeapon(item: CompendiumItem, edition: Edition): boolean {
+  const w = item.weapon;
+  if (!w || w.rangeType !== 'melee') return false;
+  const propsLower = w.properties.map((p) => p.toLowerCase());
+  const itemNameLower = item.name.replace(/^\+\d+\s+/, '').trim().toLowerCase();
+
+  if (edition === '2024') {
+    // SRD 5.2.1: Simple Melee weapons and Martial Melee weapons that have the Light property
+    return w.category === 'simple' || (w.category === 'martial' && propsLower.includes('light'));
+  }
+  // SRD 5.1: Shortswords and any Simple Melee weapons that don't have the Two-Handed or Heavy property
+  if (itemNameLower === 'shortsword' || itemNameLower.includes('shortsword')) {
+    return true;
+  }
+  return (
+    w.category === 'simple' &&
+    !propsLower.includes('two-handed') &&
+    !propsLower.includes('heavy')
+  );
+}
+
+function getMonkUnarmoredMovementBonus(monkLevel: number): number {
+  if (monkLevel >= 18) return 30;
+  if (monkLevel >= 14) return 25;
+  if (monkLevel >= 10) return 20;
+  if (monkLevel >= 6) return 15;
+  if (monkLevel >= 2) return 10;
+  return 0;
 }
 
 function formatDamageFormula(baseDice: string, bonus: number): string {
@@ -512,6 +757,9 @@ export function computeCharacterSheet(
   ctx: CompendiumContext,
 ): ComputedCharacterSheet {
   const edition = character.edition;
+  const rulesMode: RulesMode = character.rulesConfig.rulesMode ?? 'strict';
+  const isStrict = rulesMode === 'strict';
+  const isDraft = character.isDraft === true;
   const unlockedClasses = getUnlockedClasses(character, ctx);
   const totalLevel = unlockedClasses.reduce((sum, cls) => sum + cls.level, 0);
   const proficiencyBonus = Math.ceil(Math.max(1, totalLevel) / 4) + 1;
@@ -521,14 +769,58 @@ export function computeCharacterSheet(
   const exhaustionLevel = parseExhaustionLevel(character.state.activeConditions);
   const exhaustionPenalty = edition === '2024' && exhaustionLevel > 0 ? -2 * exhaustionLevel : 0;
 
+  const lifeStatus: LifeStatus =
+    character.state.lifeStatus === 'dead' ||
+    character.state.deathSaves.failures >= 3 ||
+    exhaustionLevel >= 6
+      ? 'dead'
+      : character.state.currentHp <= 0
+        ? character.state.lifeStatus === 'stable' || character.state.deathSaves.successes >= 3
+          ? 'stable'
+          : 'dying'
+        : 'alive';
+
   const activeFeats = collectActiveFeats(character, ctx, unlockedClasses);
   const modifiers = collectStatModifiers(character, ctx, activeFeats);
   const fightingStyles = collectFightingStyles(character, unlockedClasses, activeFeats);
+  const effectiveProfs = collectEffectiveWeaponAndArmorProficiencies(
+    character,
+    ctx,
+    unlockedClasses,
+    modifiers,
+  );
+
+  const barbarianClass = unlockedClasses.find((c) => getClassNameLower(c) === 'barbarian');
+  const monkClass = unlockedClasses.find((c) => getClassNameLower(c) === 'monk');
+  const paladinClass = unlockedClasses.find((c) => getClassNameLower(c) === 'paladin');
+  const rogueClass = unlockedClasses.find((c) => getClassNameLower(c) === 'rogue');
+  const sorcererClass = unlockedClasses.find((c) => getClassNameLower(c) === 'sorcerer');
+  const hasDraconicResilience = Boolean(
+    sorcererClass &&
+      (sorcererClass.subclassDef?.name.toLowerCase().includes('draconic') ||
+        (sorcererClass.subclassId?.toLowerCase().includes('draconic') ?? false)) &&
+      ((edition === '2014' && sorcererClass.level >= 1) ||
+        (edition === '2024' && sorcererClass.level >= 3)),
+  );
+  const warMagicClass = unlockedClasses.find(
+    (c) =>
+      (c.subclassDef?.name.toLowerCase().includes('war magic') ||
+        (c.subclassId?.toLowerCase().includes('war-magic') ?? false)) &&
+      c.level >= 2,
+  );
+  const hasDurableMagicFeature = Boolean(warMagicClass && warMagicClass.level >= 10);
+  const durableMagicActive =
+    activeToggles.has('durable_magic') && (!isStrict || hasDurableMagicFeature);
 
   // -------------------------------------------------------------------------
-  // 1. Ability Scores
+  // 1. Ability Scores (with per-source caps & capstone features)
   // -------------------------------------------------------------------------
-  const abilityAddMap: Record<AbilityKey, BreakdownItem[]> = {
+  interface CappedAbilityAdd {
+    label: string;
+    value: number;
+    cap?: number;
+  }
+  const abilityAddMap: Record<AbilityKey, CappedAbilityAdd[]> = {
     str: [],
     dex: [],
     con: [],
@@ -555,23 +847,50 @@ export function computeCharacterSheet(
 
   if (edition === '2024') {
     const bgAbilitySel = character.choices.selections['background:ability'] ?? [];
-    for (const token of bgAbilitySel) {
-      const parsed = parseAbilityDelta(token);
-      if (parsed && parsed.amount !== 0) {
-        abilityAddMap[parsed.ability].push({
+    const bgAlloc = validateOriginAbilityAllocation(bgAbilitySel, {
+      mode: '2024-background',
+      allowedAbilities: ctx.background?.abilityBonusOptions,
+    });
+    if (!isStrict) {
+      for (const token of bgAbilitySel) {
+        const parsed = parseAbilityDelta(token);
+        if (parsed && parsed.amount !== 0) {
+          abilityAddMap[parsed.ability].push({
+            label: ctx.background?.name ?? 'Background (2024)',
+            value: parsed.amount,
+            cap: 20,
+          });
+        }
+      }
+    } else if (bgAlloc.valid) {
+      for (const delta of bgAlloc.deltas) {
+        abilityAddMap[delta.ability].push({
           label: ctx.background?.name ?? 'Background (2024)',
-          value: parsed.amount,
+          value: delta.amount,
+          cap: 20,
         });
       }
     }
   } else if (character.rulesConfig.useTashaAbilityRules) {
     const tashaSel = character.choices.selections['tasha:ability'] ?? [];
-    for (const token of tashaSel) {
-      const parsed = parseAbilityDelta(token);
-      if (parsed && parsed.amount !== 0) {
-        abilityAddMap[parsed.ability].push({
+    const tashaAlloc = validateOriginAbilityAllocation(tashaSel, { mode: 'tasha' });
+    if (!isStrict) {
+      for (const token of tashaSel) {
+        const parsed = parseAbilityDelta(token);
+        if (parsed && parsed.amount !== 0) {
+          abilityAddMap[parsed.ability].push({
+            label: 'Flexible Origin Bonuses',
+            value: parsed.amount,
+            cap: 20,
+          });
+        }
+      }
+    } else if (tashaAlloc.valid) {
+      for (const delta of tashaAlloc.deltas) {
+        abilityAddMap[delta.ability].push({
           label: 'Flexible Origin Bonuses',
-          value: parsed.amount,
+          value: delta.amount,
+          cap: 20,
         });
       }
     }
@@ -588,18 +907,48 @@ export function computeCharacterSheet(
       }
     }
     const speciesFlexSel = character.choices.selections['species:ability'] ?? [];
-    for (const token of speciesFlexSel) {
-      const parsed = parseAbilityDelta(token);
-      if (parsed && parsed.amount !== 0) {
-        abilityAddMap[parsed.ability].push({
-          label: ctx.species?.name ?? 'Species',
-          value: parsed.amount,
-        });
+    if (speciesFlexSel.length > 0) {
+      const flexSpec = ctx.species?.abilityBonusFlexible ?? [];
+      const flexRequired = flexSpec.reduce((s, f) => s + f.count * Math.abs(f.amount), 0);
+      const flexPickCount = flexSpec.reduce((s, f) => s + f.count, 0);
+      const flexMaxPer =
+        flexSpec.length > 0 ? Math.max(1, ...flexSpec.map((f) => Math.abs(f.amount))) : 2;
+      const disallowedAbilities = ctx.species?.abilityBonuses
+        ? ABILITY_KEYS.filter((ab) => (ctx.species?.abilityBonuses?.[ab] ?? 0) > 0)
+        : undefined;
+      const flexAlloc = validateOriginAbilityAllocation(speciesFlexSel, {
+        mode: 'flexible-2014',
+        ...(flexRequired > 0 ? { requiredPoints: flexRequired } : {}),
+        ...(flexPickCount > 0 ? { expectedPickCount: flexPickCount } : {}),
+        maxPerAbility: flexMaxPer,
+        ...(disallowedAbilities && disallowedAbilities.length > 0
+          ? { disallowedAbilities }
+          : {}),
+      });
+      if (!isStrict) {
+        for (const token of speciesFlexSel) {
+          const parsed = parseAbilityDelta(token);
+          if (parsed && parsed.amount !== 0) {
+            abilityAddMap[parsed.ability].push({
+              label: ctx.species?.name ?? 'Species',
+              value: parsed.amount,
+              cap: 20,
+            });
+          }
+        }
+      } else if (flexAlloc.valid) {
+        for (const delta of flexAlloc.deltas) {
+          abilityAddMap[delta.ability].push({
+            label: ctx.species?.name ?? 'Species',
+            value: delta.amount,
+            cap: 20,
+          });
+        }
       }
     }
   }
 
-  // ASIs from unlocked class levels
+  // ASIs from unlocked class levels (standard ASI cap: 20)
   for (const cls of unlockedClasses) {
     const asiLevels = cls.classDef?.asiLevels ?? [];
     for (const asiLvl of asiLevels) {
@@ -612,24 +961,40 @@ export function computeCharacterSheet(
           abilityAddMap[parsed.ability].push({
             label: `ASI (${cls.classDef?.name ?? cls.classId} ${asiLvl})`,
             value: parsed.amount,
+            cap: 20,
           });
         }
       }
     }
   }
 
-  // Feat ability choices (`feat_ability:<featId>`)
+  // Feat ability choices (`feat_ability:<featId>`) — Epic Boons cap at 30, General/Standard feats cap at 20
   for (const { feat } of activeFeats) {
     const featAbilitySel = character.choices.selections[`feat_ability:${feat.id}`] ?? [];
+    const featCap = feat.category === 'epicBoon' ? 30 : 20;
     for (const token of featAbilitySel) {
       const parsed = parseAbilityDelta(token);
       if (parsed && parsed.amount !== 0) {
         abilityAddMap[parsed.ability].push({
           label: feat.name,
           value: parsed.amount,
+          cap: featCap,
         });
       }
     }
+  }
+
+  // Barbarian Lv. 20 Primal Champion: +4 STR, +4 CON (max 24 in 2014, max 25 in 2024)
+  if (barbarianClass && barbarianClass.level >= 20) {
+    const primalCap = edition === '2024' ? 25 : 24;
+    abilityAddMap.str.push({ label: 'Primal Champion', value: 4, cap: primalCap });
+    abilityAddMap.con.push({ label: 'Primal Champion', value: 4, cap: primalCap });
+  }
+
+  // Monk 2024 Lv. 20 Body and Mind: +4 DEX, +4 WIS (max 25)
+  if (edition === '2024' && monkClass && monkClass.level >= 20) {
+    abilityAddMap.dex.push({ label: 'Body and Mind', value: 4, cap: 25 });
+    abilityAddMap.wis.push({ label: 'Body and Mind', value: 4, cap: 25 });
   }
 
   // StatModifiers targeting abilities
@@ -650,6 +1015,14 @@ export function computeCharacterSheet(
     }
   }
 
+  const isJackOfAllTrades = unlockedClasses.some(
+    (c) => (c.classDef?.name.toLowerCase() === 'bard' || c.classId.startsWith('bard_')) && c.level >= 2,
+  );
+  const rawAbilityCheckDisadvantage =
+    (edition === '2014' && exhaustionLevel >= 1) ||
+    conditionNames.has('poisoned') ||
+    conditionNames.has('frightened');
+
   const abilities = {} as Record<AbilityKey, ComputedAbility>;
   for (const ab of ABILITY_KEYS) {
     const base = character.choices.baseAbilities[ab];
@@ -657,9 +1030,15 @@ export function computeCharacterSheet(
     let score = base;
 
     for (const item of abilityAddMap[ab]) {
-      if (typeof item.value === 'number') {
+      if (item.cap !== undefined && item.value > 0) {
+        const applied = Math.max(0, Math.min(item.value, item.cap - score));
+        if (applied !== 0) {
+          score += applied;
+          sources.push({ label: item.label, value: applied });
+        }
+      } else {
         score += item.value;
-        sources.push(item);
+        sources.push({ label: item.label, value: item.value });
       }
     }
     for (const setOp of abilitySetMap[ab]) {
@@ -679,11 +1058,16 @@ export function computeCharacterSheet(
       sources.push({ label: 'Override', value: overrideVal });
     }
 
+    const modifier = Math.floor((score - 10) / 2);
+    const joatBonus = isJackOfAllTrades ? Math.floor(proficiencyBonus / 2) : 0;
+
     abilities[ab] = {
       key: ab,
       score,
-      modifier: Math.floor((score - 10) / 2),
+      modifier,
       base,
+      checkBonus: modifier + joatBonus + exhaustionPenalty,
+      checkDisadvantage: rawAbilityCheckDisadvantage,
       sources,
     };
   }
@@ -760,6 +1144,12 @@ export function computeCharacterSheet(
   ) {
     maxHpValue += totalLevel;
     hpSources.push({ label: 'Dwarven Toughness', value: totalLevel });
+  }
+
+  // Draconic Sorcerer: Draconic Resilience (+1 Max HP per Sorcerer level)
+  if (hasDraconicResilience && sorcererClass && sorcererClass.level > 0) {
+    maxHpValue += sorcererClass.level;
+    hpSources.push({ label: 'Draconic Resilience', value: sorcererClass.level });
   }
 
   // Flat maxHp modifiers
@@ -917,7 +1307,7 @@ export function computeCharacterSheet(
       });
     }
 
-    const isMonk = unlockedClasses.some((c) => c.classDef?.name.toLowerCase() === 'monk');
+    const isMonk = Boolean(monkClass);
     if (isMonk && !equippedShield) {
       const wisMod = abilities.wis.modifier;
       candidates.push({
@@ -928,6 +1318,29 @@ export function computeCharacterSheet(
           ...(wisMod !== 0 ? [{ label: 'Wisdom', value: wisMod }] : []),
         ],
       });
+    }
+
+    // Draconic Resilience unarmored AC: 2014 = 13 + DEX; 2024 = 10 + DEX + CHA
+    if (hasDraconicResilience) {
+      if (edition === '2024') {
+        const chaMod = abilities.cha.modifier;
+        candidates.push({
+          value: 10 + dexMod + chaMod,
+          sources: [
+            { label: 'Draconic Resilience', value: 10 },
+            ...(dexMod !== 0 ? [{ label: 'Dexterity', value: dexMod }] : []),
+            ...(chaMod !== 0 ? [{ label: 'Charisma', value: chaMod }] : []),
+          ],
+        });
+      } else {
+        candidates.push({
+          value: 13 + dexMod,
+          sources: [
+            { label: 'Draconic Resilience', value: 13 },
+            ...(dexMod !== 0 ? [{ label: 'Dexterity', value: dexMod }] : []),
+          ],
+        });
+      }
     }
 
     let best = candidates[0]!;
@@ -956,10 +1369,15 @@ export function computeCharacterSheet(
     acSources.push({ label: 'Haste', value: 2 });
   }
 
-  if (activeToggles.has('durable_magic')) {
+  if (durableMagicActive) {
     acValue += 2;
     acSources.push({ label: 'Durable Magic', value: 2 });
   }
+
+  const rageEligible =
+    !isStrict ||
+    (barbarianClass !== undefined && equippedArmor?.armor?.category !== 'heavy');
+  const rageActive = activeToggles.has('rage') && rageEligible;
 
   for (const mod of modifiers) {
     if (mod.target.toLowerCase() !== 'ac') continue;
@@ -1014,6 +1432,26 @@ export function computeCharacterSheet(
     }
   }
 
+  // Monk Lv. 14+ Diamond Soul (2014) / Disciplined Survivor (2024): proficiency in all 6 saves (+ death saves)
+  if (monkClass && monkClass.level >= 14) {
+    for (const ab of ABILITY_KEYS) {
+      saveProficiencies.add(ab);
+    }
+  }
+
+  // Paladin Lv. 6+ Aura of Protection: +CHA mod (min +1) to all saves while conscious / not Incapacitated
+  const isIncapacitatedOrDown =
+    lifeStatus !== 'alive' ||
+    conditionNames.has('incapacitated') ||
+    conditionNames.has('unconscious') ||
+    conditionNames.has('paralyzed') ||
+    conditionNames.has('petrified') ||
+    conditionNames.has('stunned');
+  const auraOfProtectionBonus =
+    paladinClass && paladinClass.level >= 6 && !isIncapacitatedOrDown
+      ? Math.max(1, abilities.cha.modifier)
+      : 0;
+
   const saves = {} as Record<AbilityKey, ComputedSave>;
   for (const ab of ABILITY_KEYS) {
     const abMod = abilities[ab].modifier;
@@ -1026,6 +1464,11 @@ export function computeCharacterSheet(
     if (proficient) {
       bonus += proficiencyBonus;
       sources.push({ label: 'Proficiency', value: proficiencyBonus });
+    }
+
+    if (auraOfProtectionBonus > 0) {
+      bonus += auraOfProtectionBonus;
+      sources.push({ label: 'Aura of Protection', value: auraOfProtectionBonus });
     }
 
     let advantage = false;
@@ -1054,7 +1497,7 @@ export function computeCharacterSheet(
       }
     }
 
-    if (ab === 'str' && activeToggles.has('rage')) {
+    if (ab === 'str' && rageActive) {
       advantage = true;
       notes.push('Rage');
     }
@@ -1066,7 +1509,7 @@ export function computeCharacterSheet(
       notes.push('+1d4 (Bless)');
       sources.push({ label: 'Bless', value: '+1d4' });
     }
-    if (activeToggles.has('durable_magic')) {
+    if (durableMagicActive) {
       bonus += 2;
       sources.push({ label: 'Durable Magic', value: 2 });
     }
@@ -1173,6 +1616,16 @@ export function computeCharacterSheet(
     }
   }
 
+  // Species fixed skill proficiencies (e.g. 2014 Elf Keen Senses -> Perception, Half-Orc Menacing -> Intimidation)
+  if (ctx.species?.skillProficiencies) {
+    for (const sk of ctx.species.skillProficiencies) {
+      promoteSkill(sk, 'proficient');
+    }
+  }
+  for (const sk of character.choices.selections['species:skills'] ?? []) {
+    if (isSkillKey(sk)) promoteSkill(sk, 'proficient');
+  }
+
   // Unlocked ChoiceSpecs for skills & expertise
   for (const cls of unlockedClasses) {
     for (const feature of cls.features) {
@@ -1260,9 +1713,6 @@ export function computeCharacterSheet(
   }
 
   // Bard Jack of All Trades (half proficiency at Bard lvl 2+)
-  const isJackOfAllTrades = unlockedClasses.some(
-    (c) => (c.classDef?.name.toLowerCase() === 'bard' || c.classId.startsWith('bard_')) && c.level >= 2,
-  );
   const jackOfAllTradesSkills = new Set<SkillKey>();
   if (isJackOfAllTrades) {
     for (const sk of SKILL_KEYS) {
@@ -1272,6 +1722,30 @@ export function computeCharacterSheet(
       promoteSkill(sk, 'half');
     }
   }
+
+  // 2024 Cleric Divine Order: Thaumaturge (+WIS mod min +1 to Arcana & Religion)
+  const hasThaumaturgeBonus =
+    edition === '2024' &&
+    unlockedClasses.some(
+      (c) =>
+        getClassNameLower(c) === 'cleric' &&
+        getSelectedFeatureOptions(character, c, 'divine order', [
+          `${c.classId}_divine_order_l1`,
+          'divine_order',
+        ]).includes('thaumaturge'),
+    );
+
+  // 2024 Druid Primal Order: Magician (+WIS mod min +1 to Arcana & Nature)
+  const hasMagicianBonus =
+    edition === '2024' &&
+    unlockedClasses.some(
+      (c) =>
+        getClassNameLower(c) === 'druid' &&
+        getSelectedFeatureOptions(character, c, 'primal order', [
+          `${c.classId}_primal_order_l1`,
+          'primal_order',
+        ]).includes('magician'),
+    );
 
   // College of Eloquence Lv 3+: Silver Tongue (min 10 on Persuasion & Deception)
   const hasSilverTongue = unlockedClasses.some(
@@ -1351,11 +1825,22 @@ export function computeCharacterSheet(
       }
     }
 
+    if (hasThaumaturgeBonus && (sk === 'arcana' || sk === 'religion')) {
+      const wisBonus = Math.max(1, abilities.wis.modifier);
+      bonus += wisBonus;
+      sources.push({ label: 'Divine Order: Thaumaturge', value: wisBonus });
+    }
+    if (hasMagicianBonus && (sk === 'arcana' || sk === 'nature')) {
+      const wisBonus = Math.max(1, abilities.wis.modifier);
+      bonus += wisBonus;
+      sources.push({ label: 'Primal Order: Magician', value: wisBonus });
+    }
+
     if (sk === 'stealth' && stealthDisadvantage) {
       disadvantage = true;
       sources.push({ label: 'Armor Stealth Penalty', value: 'Disadv.' });
     }
-    if (sk === 'athletics' && activeToggles.has('rage')) {
+    if (sk === 'athletics' && rageActive) {
       advantage = true;
       sources.push({ label: 'Rage', value: 'Adv.' });
     }
@@ -1410,6 +1895,7 @@ export function computeCharacterSheet(
   const initSources: BreakdownItem[] = [{ label: 'Dexterity', value: dexMod }];
   let initBonus = dexMod;
   let initAdvantage = false;
+  let initDisadvantage = false;
   let hasAlertModifier = false;
   let hasInitiativeProficiency = false;
 
@@ -1441,16 +1927,25 @@ export function computeCharacterSheet(
   }
 
   // War Magic Wizard Lv 2+: Tactical Wit (+INT mod to Initiative)
-  const warMagicClass = unlockedClasses.find(
-    (c) =>
-      (c.subclassDef?.name.toLowerCase().includes('war magic') ||
-        (c.subclassId?.toLowerCase().includes('war-magic') ?? false)) &&
-      c.level >= 2,
-  );
   if (warMagicClass) {
     const intMod = abilities.int.modifier;
     initBonus += intMod;
     initSources.push({ label: 'Tactical Wit', value: intMod });
+  }
+
+  // Barbarian Lv. 7+ Feral Instinct: Advantage on Initiative rolls
+  if (barbarianClass && barbarianClass.level >= 7) {
+    initAdvantage = true;
+    initSources.push({ label: 'Feral Instinct', value: 'Adv.' });
+  }
+
+  // 2024 Incapacitated (including Paralyzed/Petrified/Stunned/Unconscious) or Surprised imposes Disadvantage on Initiative
+  if (
+    edition === '2024' &&
+    (isIncapacitatedOrDown || conditionNames.has('surprised'))
+  ) {
+    initDisadvantage = true;
+    initSources.push({ label: 'Condition (Disadv.)', value: 'Disadv.' });
   }
 
   // 2014 Bard Lv 2+ Jack of All Trades applies half proficiency to Initiative if not proficient
@@ -1503,6 +1998,41 @@ export function computeCharacterSheet(
     }
   }
 
+  // Monk Unarmored Movement (+10..+30 ft from Lv. 2 when not wearing armor or wielding a shield)
+  if (monkClass && monkClass.level >= 2 && !equippedArmor && !equippedShield) {
+    const unarmoredBonus = getMonkUnarmoredMovementBonus(monkClass.level);
+    if (unarmoredBonus > 0) {
+      walkSpeed += unarmoredBonus;
+      speedSources.push({ label: 'Unarmored Movement', value: unarmoredBonus });
+    }
+  }
+
+  // Barbarian Fast Movement (+10 ft from Lv. 5 when not wearing Heavy armor)
+  if (
+    barbarianClass &&
+    barbarianClass.level >= 5 &&
+    equippedArmor?.armor?.category !== 'heavy'
+  ) {
+    walkSpeed += 10;
+    speedSources.push({ label: 'Fast Movement', value: 10 });
+  }
+
+  // Heavy Armor STR requirement penalty (-10 ft if STR < strRequirement; 2014 Dwarf is exempt)
+  const isDwarf2014 =
+    edition === '2014' && (ctx.species?.name.trim().toLowerCase().includes('dwarf') ?? false);
+  if (
+    equippedArmor?.armor?.category === 'heavy' &&
+    equippedArmor.armor.strRequirement !== undefined &&
+    abilities.str.score < equippedArmor.armor.strRequirement &&
+    !isDwarf2014
+  ) {
+    walkSpeed = Math.max(0, walkSpeed - 10);
+    speedSources.push({
+      label: `Heavy Armor STR ${equippedArmor.armor.strRequirement} Req.`,
+      value: -10,
+    });
+  }
+
   if (activeToggles.has('haste')) {
     walkSpeed *= 2;
     speedSources.push({ label: 'Haste', value: '×2' });
@@ -1524,11 +2054,13 @@ export function computeCharacterSheet(
     }
   }
 
+  // Note: In 2024 (SRD 5.2.1 p. 189), Stunned does NOT reduce Speed to 0 (2014 SRD 5.1 does).
+  const isStunnedImmobilized = edition === '2014' && conditionNames.has('stunned');
   if (
     conditionNames.has('grappled') ||
     conditionNames.has('restrained') ||
     conditionNames.has('paralyzed') ||
-    conditionNames.has('stunned') ||
+    isStunnedImmobilized ||
     conditionNames.has('unconscious') ||
     conditionNames.has('petrified')
   ) {
@@ -1573,7 +2105,18 @@ export function computeCharacterSheet(
       ability = ability ?? 'int';
     }
 
-    if (progression !== 'none' && ability) {
+    if (
+      progression !== 'none' &&
+      ability &&
+      hasClassSpellcastingAtLevel(
+        classDef,
+        cls.subclassDef,
+        cls.level,
+        edition,
+        cls.classId,
+        cls.subclassId,
+      )
+    ) {
       castingEntries.push({
         classId: cls.classId,
         className: classDef.name,
@@ -1671,7 +2214,8 @@ export function computeCharacterSheet(
       className: entry.className,
       ability: entry.ability,
       spellSaveDc: 8 + proficiencyBonus + mod + spellSaveDcBonus,
-      spellAttackBonus: proficiencyBonus + mod + spellAttackBonusMod,
+      // 2024 Exhaustion penalty applies to all D20 Tests (including Spell Attacks), NEVER to Spell Save DC.
+      spellAttackBonus: proficiencyBonus + mod + spellAttackBonusMod + exhaustionPenalty,
     };
   });
 
@@ -1697,6 +2241,25 @@ export function computeCharacterSheet(
     ({ feat }) => feat.name.toLowerCase() === 'sharpshooter',
   );
 
+  // Monk Martial Arts is active ONLY when Monk has no armor and no shield equipped.
+  const martialArtsActive = Boolean(monkClass && !equippedArmor && !equippedShield);
+  const martialArtsDie = martialArtsActive && monkClass
+    ? getMartialArtsDie(monkClass.level, edition)
+    : null;
+
+  // Count total equipped weapon entries for Dueling single-weapon validation (shield does not count as a weapon).
+  const equippedWeaponEntries = character.choices.inventory.filter((inv) => {
+    if (!inv.equipped || inv.quantity <= 0 || !inv.itemId) return false;
+    const item = ctx.items[inv.itemId];
+    return Boolean(item && item.type === 'weapon' && item.weapon);
+  });
+  const equippedWeaponCount = equippedWeaponEntries.length;
+
+  const sneakAttackEligible =
+    activeToggles.has('sneak_attack') && (!isStrict || rogueClass !== undefined);
+  const sneakAttackDice =
+    rogueClass && rogueClass.level >= 1 ? Math.ceil(rogueClass.level / 2) : isStrict ? 0 : 1;
+
   const attacks: ComputedAttack[] = [];
   for (const inv of character.choices.inventory) {
     if (!inv.equipped || inv.quantity <= 0 || !inv.itemId) continue;
@@ -1710,17 +2273,22 @@ export function computeCharacterSheet(
     const isVersatile = propsLower.includes('versatile') && Boolean(w.versatileDamage);
     const isTwoHandedProp = propsLower.includes('two-handed');
     const isHeavy = propsLower.includes('heavy');
+    const eligibleMonkWeapon = martialArtsActive && isMonkWeapon(item, edition);
+    const canChooseAbility = !isRanged && (isFinesse || eligibleMonkWeapon);
 
+    const abilityOverride = character.state.weaponAbilityOverrides?.[inv.id];
     const ability: AbilityKey = isRanged
       ? 'dex'
-      : isFinesse
-        ? abilities.dex.modifier >= abilities.str.modifier
-          ? 'dex'
-          : 'str'
+      : canChooseAbility
+        ? abilityOverride === 'str' || abilityOverride === 'dex'
+          ? abilityOverride
+          : abilities.dex.modifier >= abilities.str.modifier
+            ? 'dex'
+            : 'str'
         : 'str';
 
     const abilityMod = abilities[ability].modifier;
-    const proficient = isProficientWithWeapon(item, unlockedClasses);
+    const proficient = isProficientWithWeapon(item, effectiveProfs.weapons);
     const magicBonus = item.magicBonus ?? 0;
 
     let attackBonus = abilityMod + (proficient ? proficiencyBonus : 0) + magicBonus;
@@ -1731,27 +2299,39 @@ export function computeCharacterSheet(
     }
 
     const usingTwoHanded = isVersatile && activeToggles.has('two_handed');
-    const baseDice = usingTwoHanded && w.versatileDamage ? w.versatileDamage : w.damage;
+    let baseDice = usingTwoHanded && w.versatileDamage ? w.versatileDamage : w.damage;
+    if (
+      eligibleMonkWeapon &&
+      martialArtsDie &&
+      getDieMaxFaces(martialArtsDie) > getDieMaxFaces(baseDice)
+    ) {
+      baseDice = martialArtsDie;
+    }
 
+    // Dueling: +2 damage when wielding a single melee weapon in one hand and no other weapons (shield is allowed).
     if (
       !isRanged &&
       !isTwoHandedProp &&
       !usingTwoHanded &&
-      fightingStyles.has('dueling')
+      fightingStyles.has('dueling') &&
+      (!isStrict || equippedWeaponCount === 1)
     ) {
       damageBonus += 2;
     }
 
-    if (!isRanged && ability === 'str' && activeToggles.has('rage')) {
-      const barbLevel =
-        unlockedClasses.find((c) => c.classDef?.name.toLowerCase() === 'barbarian')?.level ??
-        totalLevel;
+    if (!isRanged && ability === 'str' && rageActive) {
+      const barbLevel = barbarianClass?.level ?? totalLevel;
       damageBonus += getRageDamageBonus(Math.max(1, barbLevel));
     }
 
     if (activeToggles.has('sharpshooter_gwm')) {
       if (edition === '2014') {
-        if ((isRanged && hasSharpshooterFeat) || (!isRanged && isHeavy && hasGwmFeat) || (!hasSharpshooterFeat && !hasGwmFeat && (isRanged || isHeavy))) {
+        const eligible2014 = isStrict
+          ? (isRanged && hasSharpshooterFeat) || (!isRanged && isHeavy && hasGwmFeat)
+          : (isRanged && hasSharpshooterFeat) ||
+            (!isRanged && isHeavy && hasGwmFeat) ||
+            (!hasSharpshooterFeat && !hasGwmFeat && (isRanged || isHeavy));
+        if (eligible2014) {
           attackBonus -= 5;
           damageBonus += 10;
         }
@@ -1766,20 +2346,18 @@ export function computeCharacterSheet(
       attackBonus += exhaustionPenalty;
     }
 
-    const hasWeaponMasteryFeature = unlockedClasses.some((cls) =>
-      cls.features.some((f) => f.name.trim().toLowerCase() === 'weapon mastery'),
-    );
-
+    // Weapon Mastery (2024): ONLY granted for explicitly selected, proficient weapons (no empty-selection fallback!).
     let mastery: string | undefined;
-    if (edition === '2024' && w.mastery) {
-      if (masteredWeapons.size > 0) {
-        const normalizedWeaponName = item.name.replace(/^\+\d+\s+/, '').trim().toLowerCase();
-        if (masteredWeapons.has(normalizedWeaponName)) {
-          mastery = w.mastery;
-        }
-      } else if (hasWeaponMasteryFeature) {
+    if (edition === '2024' && w.mastery && proficient && masteredWeapons.size > 0) {
+      const normalizedWeaponName = item.name.replace(/^\+\d+\s+/, '').trim().toLowerCase();
+      if (masteredWeapons.has(normalizedWeaponName)) {
         mastery = w.mastery;
       }
+    }
+
+    let damageFormula = formatDamageFormula(baseDice, damageBonus);
+    if (sneakAttackEligible && sneakAttackDice > 0 && (isRanged || isFinesse)) {
+      damageFormula = `${damageFormula} + ${sneakAttackDice}d6`;
     }
 
     attacks.push({
@@ -1787,9 +2365,10 @@ export function computeCharacterSheet(
       name: inv.name || item.name,
       itemId: item.id,
       ability,
+      ...(canChooseAbility ? { canChooseAbility: true } : {}),
       proficient,
       attackBonus,
-      damageFormula: formatDamageFormula(baseDice, damageBonus),
+      damageFormula,
       damageType: w.damageType,
       range: w.range ?? (isRanged ? '80/320' : '5 ft.'),
       properties: w.properties,
@@ -1799,33 +2378,32 @@ export function computeCharacterSheet(
   }
 
   // Always include Unarmed Strike
-  const isMonk = unlockedClasses.some((c) => c.classDef?.name.toLowerCase() === 'monk');
-  const unarmedAbility: AbilityKey =
-    isMonk && abilities.dex.modifier > abilities.str.modifier ? 'dex' : 'str';
+  const unarmedOverride = character.state.weaponAbilityOverrides?.['unarmed_strike'];
+  const unarmedAbility: AbilityKey = martialArtsActive
+    ? unarmedOverride === 'str' || unarmedOverride === 'dex'
+      ? unarmedOverride
+      : abilities.dex.modifier > abilities.str.modifier
+        ? 'dex'
+        : 'str'
+    : 'str';
   const unarmedMod = abilities[unarmedAbility].modifier;
   let unarmedAttackBonus = unarmedMod + proficiencyBonus + exhaustionPenalty;
-  const unarmedDamage = Math.max(1, 1 + unarmedMod);
+  // RAW: standard Unarmed Strike base damage is 1 + STR mod (minimum 0, NOT forced to 1; STR 8 -> 0).
+  const unarmedDamage = Math.max(0, 1 + unarmedMod);
   let unarmedDamageFormula = String(unarmedDamage);
 
-  if (isMonk) {
-    const monkLevel =
-      unlockedClasses.find((c) => c.classDef?.name.toLowerCase() === 'monk')?.level ?? 1;
-    const martialDie =
-      monkLevel >= 17
-        ? '1d12'
-        : monkLevel >= 11
-          ? '1d10'
-          : monkLevel >= 5
-            ? '1d8'
-            : edition === '2024'
-              ? '1d6'
-              : '1d4';
-    unarmedDamageFormula = formatDamageFormula(martialDie, unarmedMod);
-  } else if (unarmedAbility === 'str' && activeToggles.has('rage')) {
-    const barbLevel =
-      unlockedClasses.find((c) => c.classDef?.name.toLowerCase() === 'barbarian')?.level ??
-      totalLevel;
-    unarmedDamageFormula = String(Math.max(1, 1 + unarmedMod + getRageDamageBonus(Math.max(1, barbLevel))));
+  if (martialArtsActive && martialArtsDie) {
+    let bonus = unarmedMod;
+    if (unarmedAbility === 'str' && rageActive) {
+      const barbLevel = barbarianClass?.level ?? totalLevel;
+      bonus += getRageDamageBonus(Math.max(1, barbLevel));
+    }
+    unarmedDamageFormula = formatDamageFormula(martialArtsDie, bonus);
+  } else if (unarmedAbility === 'str' && rageActive) {
+    const barbLevel = barbarianClass?.level ?? totalLevel;
+    unarmedDamageFormula = String(
+      Math.max(0, 1 + unarmedMod + getRageDamageBonus(Math.max(1, barbLevel))),
+    );
   }
 
   if (Object.is(unarmedAttackBonus, -0)) unarmedAttackBonus = 0;
@@ -1835,6 +2413,7 @@ export function computeCharacterSheet(
     name: 'Unarmed Strike',
     itemId: null,
     ability: unarmedAbility,
+    ...(martialArtsActive ? { canChooseAbility: true } : {}),
     proficient: true,
     attackBonus: unarmedAttackBonus,
     damageFormula: unarmedDamageFormula,
@@ -1868,7 +2447,7 @@ export function computeCharacterSheet(
     }
   }
 
-  if (activeToggles.has('rage')) {
+  if (rageActive) {
     addResistance('bludgeoning');
     addResistance('piercing');
     addResistance('slashing');
@@ -1951,9 +2530,24 @@ export function computeCharacterSheet(
     sourceLabel: string,
     die?: string,
     shortRestRecover?: number,
+    unlimited?: boolean,
   ): void => {
-    if (seenResourceIds.has(id) || max <= 0) return;
+    if (seenResourceIds.has(id) || (!unlimited && max <= 0)) return;
     seenResourceIds.add(id);
+    if (unlimited) {
+      resources.push({
+        id,
+        name,
+        max: Number.POSITIVE_INFINITY,
+        used: 0,
+        remaining: Number.POSITIVE_INFINITY,
+        recharge,
+        unlimited: true,
+        ...(die !== undefined ? { die } : {}),
+        sourceLabel,
+      });
+      return;
+    }
     const rawUsed = character.state.resourceUses?.[id] ?? 0;
     const used = Math.min(max, Math.max(0, Math.floor(rawUsed)));
     const remaining = Math.max(0, max - used);
@@ -2058,18 +2652,17 @@ export function computeCharacterSheet(
     }
 
     if (classNameLower === 'barbarian' || cls.classId.startsWith('barbarian_')) {
+      const unlimitedRage2014 = edition === '2014' && cls.level >= 20;
       const rageMax =
-        cls.level >= 20
+        cls.level >= 17
           ? 6
-          : cls.level >= 17
-            ? 6
-            : cls.level >= 12
-              ? 5
-              : cls.level >= 6
-                ? 4
-                : cls.level >= 3
-                  ? 3
-                  : 2;
+          : cls.level >= 12
+            ? 5
+            : cls.level >= 6
+              ? 4
+              : cls.level >= 3
+                ? 3
+                : 2;
       pushResource(
         'rage',
         'Rage',
@@ -2078,6 +2671,7 @@ export function computeCharacterSheet(
         'Barbarian',
         undefined,
         edition === '2024' ? 1 : undefined,
+        unlimitedRage2014,
       );
     }
 
@@ -2096,6 +2690,7 @@ export function computeCharacterSheet(
     }
 
     if ((classNameLower === 'druid' || cls.classId.startsWith('druid_')) && cls.level >= 2) {
+      const unlimitedWildShape2014 = edition === '2014' && cls.level >= 20;
       const wsMax =
         edition === '2024'
           ? cls.level >= 17
@@ -2112,6 +2707,7 @@ export function computeCharacterSheet(
         'Druid',
         undefined,
         edition === '2024' ? 1 : undefined,
+        unlimitedWildShape2014,
       );
     }
 
@@ -2177,20 +2773,22 @@ export function computeCharacterSheet(
     }
   };
 
-  for (const cls of unlockedClasses) {
-    pushProfUnique(armorProfs, armorSeen, cls.classDef?.armorProficiencies);
-    pushProfUnique(weaponProfs, weaponSeen, cls.classDef?.weaponProficiencies);
-  }
+  pushProfUnique(armorProfs, armorSeen, effectiveProfs.armor);
+  pushProfUnique(weaponProfs, weaponSeen, effectiveProfs.weapons);
 
   const explicitTools = character.choices.toolProficiencies ?? [];
   pushProfUnique(toolProfs, toolSeen, explicitTools);
   pushProfUnique(toolProfs, toolSeen, ctx.background?.toolProficiencies);
-  for (const cls of unlockedClasses) {
-    const classTools = cls.classDef?.toolProficiencies.filter((t) => {
-      if (explicitTools.length === 0) return true;
-      return !t.toLowerCase().includes('of your choice');
-    });
-    pushProfUnique(toolProfs, toolSeen, classTools);
+  pushProfUnique(toolProfs, toolSeen, effectiveProfs.tools);
+  for (let idx = 0; idx < unlockedClasses.length; idx += 1) {
+    const cls = unlockedClasses[idx]!;
+    if (idx === 0) {
+      const classTools = cls.classDef?.toolProficiencies.filter((t) => {
+        if (explicitTools.length === 0) return true;
+        return !t.toLowerCase().includes('of your choice');
+      });
+      pushProfUnique(toolProfs, toolSeen, classTools);
+    }
     for (const feature of cls.features) {
       if (feature.choiceSpec?.kind === 'tool') {
         pushProfUnique(toolProfs, toolSeen, character.choices.selections[feature.choiceSpec.id]);
@@ -2218,8 +2816,24 @@ export function computeCharacterSheet(
     }
   }
 
+  const hasPowerfulBuild = Boolean(
+    ctx.species?.traits.some((t) => /powerful build/i.test(t.name)),
+  );
+  const carryCapacity = abilities.str.score * (hasPowerfulBuild ? 30 : 15);
+
+  const hasResourceful =
+    edition === '2024' &&
+    Boolean(
+      ctx.species?.traits.some((t) => /resourceful/i.test(t.name)) ||
+        ctx.species?.name.trim().toLowerCase() === 'human',
+    );
+
   return {
     edition,
+    rulesMode,
+    isDraft,
+    lifeStatus,
+    ...(hasResourceful ? { hasResourceful: true } : {}),
     totalLevel,
     proficiencyBonus,
     abilities,
@@ -2241,6 +2855,7 @@ export function computeCharacterSheet(
     initiative: {
       bonus: initBonus,
       advantage: initAdvantage,
+      ...(initDisadvantage ? { disadvantage: true } : {}),
       sources: initSources,
     },
     speed: {
@@ -2270,7 +2885,7 @@ export function computeCharacterSheet(
     exhaustionPenalty,
     encumbrance: {
       totalWeight: Math.round(totalWeight * 100) / 100,
-      carryCapacity: abilities.str.score * 15,
+      carryCapacity,
     },
     attunement: {
       used: attunedUsed,

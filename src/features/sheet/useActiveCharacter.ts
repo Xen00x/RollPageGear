@@ -1,8 +1,18 @@
 import * as React from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { compendiumDb } from '@/db/compendiumDb';
-import type { CharacterRecord, CompendiumItem, InventoryEntry } from '@/db/schemas';
+import type {
+  CharacterRecord,
+  CompendiumItem,
+  InventoryEntry,
+  RulesMode,
+  TurnState,
+} from '@/db/schemas';
 import { userDb } from '@/db/userDb';
+import {
+  validateCharacter,
+  type CharacterValidationResult,
+} from '@/engine/characterValidator';
 import { resolvePendingChoices, type PendingChoice } from '@/engine/choiceResolver';
 import {
   EMPTY_COMPENDIUM_CONTEXT,
@@ -15,7 +25,10 @@ import {
   applyHealingToState,
   applyLongRestToState,
   applyShortRestToState,
+  setDeathSavesOnState,
   setTempHpOnState,
+  type ApplyDamageOptions,
+  type LongRestOptions,
   type LongRestResult,
   type ShortRestResult,
 } from '@/features/sheet/restAndHp';
@@ -27,6 +40,7 @@ export interface ActiveCharacterApi {
   ctx: CompendiumContext;
   sheet: ComputedCharacterSheet | null;
   pendingChoices: PendingChoice[];
+  validation?: CharacterValidationResult | null;
   isLoading: boolean;
   selectCharacter: (id: string) => Promise<void>;
   updateState: (
@@ -35,9 +49,13 @@ export interface ActiveCharacterApi {
   updateChoices: (
     updater: (prev: CharacterRecord['choices']) => CharacterRecord['choices'],
   ) => Promise<void>;
-  applyDamage: (amount: number) => Promise<void>;
-  applyHeal: (amount: number) => Promise<void>;
+  applyDamage: (amount: number, options?: Omit<ApplyDamageOptions, 'maxHp'>) => Promise<void>;
+  applyHeal: (amount: number, options?: { revive?: boolean }) => Promise<void>;
   setTempHp: (amount: number) => Promise<void>;
+  setWeaponAbilityOverride?: (attackId: string, ability: 'str' | 'dex') => Promise<void>;
+  updateTurnState?: (patch: Partial<TurnState>) => Promise<void>;
+  resetTurnState?: () => Promise<void>;
+  setRulesMode?: (mode: RulesMode) => Promise<void>;
   toggleSpellSlot: (
     levelKey: string,
     slotIndex: number,
@@ -54,7 +72,7 @@ export interface ActiveCharacterApi {
   performShortRest: (
     spendByDie: Partial<Record<6 | 8 | 10 | 12, number>>,
   ) => Promise<ShortRestResult | null>;
-  performLongRest: () => Promise<LongRestResult | null>;
+  performLongRest: (options?: LongRestOptions) => Promise<LongRestResult | null>;
   toggleEquipItem: (inventoryEntryId: string) => Promise<void>;
   toggleAttuneItem: (inventoryEntryId: string) => Promise<void>;
   setItemQuantity: (inventoryEntryId: string, quantity: number) => Promise<void>;
@@ -183,6 +201,11 @@ export function useActiveCharacter(): ActiveCharacterApi {
     return resolvePendingChoices(character, ctx);
   }, [character, ctx]);
 
+  const validation = React.useMemo(() => {
+    if (!character) return null;
+    return validateCharacter(character, ctx);
+  }, [character, ctx]);
+
   const characterId = character?.id ?? null;
 
   const selectCharacter = React.useCallback(
@@ -237,16 +260,22 @@ export function useActiveCharacter(): ActiveCharacterApi {
   );
 
   const applyDamage = React.useCallback(
-    async (amount: number) => {
-      await updateState((prev) => applyDamageToState(prev, amount));
+    async (amount: number, options?: Omit<ApplyDamageOptions, 'maxHp'>) => {
+      const maxHp = sheet?.maxHp.value;
+      await updateState((prev) =>
+        applyDamageToState(prev, amount, {
+          ...(maxHp !== undefined ? { maxHp } : {}),
+          ...(options?.isCriticalHit ? { isCriticalHit: true } : {}),
+        }),
+      );
     },
-    [updateState],
+    [sheet?.maxHp.value, updateState],
   );
 
   const applyHeal = React.useCallback(
-    async (amount: number) => {
+    async (amount: number, options?: { revive?: boolean }) => {
       const maxHp = sheet?.maxHp.value ?? 0;
-      await updateState((prev) => applyHealingToState(prev, amount, maxHp));
+      await updateState((prev) => applyHealingToState(prev, amount, maxHp, options));
     },
     [sheet?.maxHp.value, updateState],
   );
@@ -256,6 +285,63 @@ export function useActiveCharacter(): ActiveCharacterApi {
       await updateState((prev) => setTempHpOnState(prev, amount));
     },
     [updateState],
+  );
+
+  const setWeaponAbilityOverride = React.useCallback(
+    async (attackId: string, ability: 'str' | 'dex') => {
+      await updateState((prev) => ({
+        ...prev,
+        weaponAbilityOverrides: {
+          ...(prev.weaponAbilityOverrides ?? {}),
+          [attackId]: ability,
+        },
+      }));
+    },
+    [updateState],
+  );
+
+  const updateTurnState = React.useCallback(
+    async (patch: Partial<TurnState>) => {
+      await updateState((prev) => ({
+        ...prev,
+        turnState: {
+          ...(prev.turnState ?? {}),
+          ...patch,
+        },
+      }));
+    },
+    [updateState],
+  );
+
+  const resetTurnState = React.useCallback(async () => {
+    await updateState((prev) => ({
+      ...prev,
+      turnState: {
+        actionUsed: false,
+        bonusActionUsed: false,
+        reactionUsed: false,
+        movementUsed: 0,
+        extraAttacksUsed: 0,
+        concentratingSpell: prev.turnState?.concentratingSpell ?? null,
+        sneakAttackUsed: false,
+        nickUsed: false,
+        cleaveUsed: false,
+        spellSlotSpentThisTurn: false,
+      },
+    }));
+  }, [updateState]);
+
+  const setRulesMode = React.useCallback(
+    async (mode: RulesMode) => {
+      await mutateCharacter((prev) => ({
+        ...prev,
+        rulesConfig: {
+          ...prev.rulesConfig,
+          rulesMode: mode,
+        },
+      }));
+    },
+    [mutateCharacter],
   );
 
   const toggleSpellSlot = React.useCallback(
@@ -446,13 +532,9 @@ export function useActiveCharacter(): ActiveCharacterApi {
 
   const setDeathSaves = React.useCallback(
     async (successes: number, failures: number) => {
-      await updateState((prev) => ({
-        ...prev,
-        deathSaves: {
-          successes: clampInt(successes, 0, 3),
-          failures: clampInt(failures, 0, 3),
-        },
-      }));
+      await updateState((prev) =>
+        setDeathSavesOnState(prev, clampInt(successes, 0, 3), clampInt(failures, 0, 3)),
+      );
     },
     [updateState],
   );
@@ -509,26 +591,32 @@ export function useActiveCharacter(): ActiveCharacterApi {
     [characterId, sheet],
   );
 
-  const performLongRest = React.useCallback(async (): Promise<LongRestResult | null> => {
-    if (!characterId || !sheet) return null;
+  const performLongRest = React.useCallback(
+    async (options?: LongRestOptions): Promise<LongRestResult | null> => {
+      if (!characterId || !sheet) return null;
 
-    return userDb.transaction(
-      'rw',
-      userDb.characters,
-      async (): Promise<LongRestResult | null> => {
-        const latest = await userDb.characters.get(characterId);
-        if (!latest) return null;
-        const computed = applyLongRestToState(latest.state, sheet);
-        await userDb.characters.put({
-          ...latest,
-          updatedAt: Date.now(),
-          revision: latest.revision + 1,
-          state: computed.nextState,
-        });
-        return computed;
-      },
-    );
-  }, [characterId, sheet]);
+      return userDb.transaction(
+        'rw',
+        userDb.characters,
+        async (): Promise<LongRestResult | null> => {
+          const latest = await userDb.characters.get(characterId);
+          if (!latest) return null;
+          const computed = applyLongRestToState(latest.state, sheet, options);
+          if (computed.blockedReason) {
+            return computed;
+          }
+          await userDb.characters.put({
+            ...latest,
+            updatedAt: Date.now(),
+            revision: latest.revision + 1,
+            state: computed.nextState,
+          });
+          return computed;
+        },
+      );
+    },
+    [characterId, sheet],
+  );
 
   const toggleEquipItem = React.useCallback(
     async (inventoryEntryId: string) => {
@@ -718,6 +806,7 @@ export function useActiveCharacter(): ActiveCharacterApi {
     ctx,
     sheet,
     pendingChoices,
+    validation,
     isLoading,
     selectCharacter,
     updateState,
@@ -725,6 +814,10 @@ export function useActiveCharacter(): ActiveCharacterApi {
     applyDamage,
     applyHeal,
     setTempHp,
+    setWeaponAbilityOverride,
+    updateTurnState,
+    resetTurnState,
+    setRulesMode,
     toggleSpellSlot,
     expendSpellSlot,
     togglePreparedSpell,

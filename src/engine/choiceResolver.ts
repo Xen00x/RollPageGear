@@ -6,6 +6,7 @@ import {
   type FeatureEntry,
 } from '@/db/schemas';
 import type { CompendiumContext } from '@/engine/compendiumContext';
+import { validateOriginAbilityAllocation } from '@/engine/abilityValidation';
 
 export type PendingChoiceCategory =
   | 'species'
@@ -29,6 +30,7 @@ export interface PendingChoice {
   remainingCount: number;
   options?: string[];
   requiredLevel?: number;
+  error?: string;
 }
 
 const ABILITY_KEY_SET = new Set<string>(ABILITY_KEYS);
@@ -167,9 +169,13 @@ export function resolvePendingChoices(
     if (character.choices.backgroundId) {
       const key = 'background:ability';
       const requiredCount = 3;
-      const selectedCount = Math.min(requiredCount, sumAbilityPoints(selections[key]));
-      const remainingCount = Math.max(0, requiredCount - selectedCount);
-      if (remainingCount > 0) {
+      const alloc = validateOriginAbilityAllocation(selections[key], {
+        mode: '2024-background',
+        allowedAbilities: ctx.background?.abilityBonusOptions,
+      });
+      if (!alloc.valid) {
+        const selectedCount = Math.min(requiredCount, alloc.validPoints);
+        const remainingCount = Math.max(1, requiredCount - selectedCount);
         pending.push({
           id: key,
           selectionKey: key,
@@ -180,6 +186,7 @@ export function resolvePendingChoices(
           selectedCount,
           remainingCount,
           options: ctx.background?.abilityBonusOptions ?? [...ABILITY_KEYS],
+          ...(alloc.error ? { error: alloc.error } : {}),
         });
       }
     }
@@ -223,9 +230,12 @@ export function resolvePendingChoices(
       if (character.choices.speciesId) {
         const key = 'tasha:ability';
         const requiredCount = 3;
-        const selectedCount = Math.min(requiredCount, sumAbilityPoints(selections[key]));
-        const remainingCount = Math.max(0, requiredCount - selectedCount);
-        if (remainingCount > 0) {
+        const alloc = validateOriginAbilityAllocation(selections[key], {
+          mode: 'tasha',
+        });
+        if (!alloc.valid) {
+          const selectedCount = Math.min(requiredCount, alloc.validPoints);
+          const remainingCount = Math.max(1, requiredCount - selectedCount);
           pending.push({
             id: key,
             selectionKey: key,
@@ -236,6 +246,7 @@ export function resolvePendingChoices(
             selectedCount,
             remainingCount,
             options: [...ABILITY_KEYS],
+            ...(alloc.error ? { error: alloc.error } : {}),
           });
         }
       }
@@ -245,9 +256,28 @@ export function resolvePendingChoices(
         (sum, entry) => sum + entry.count * Math.abs(entry.amount),
         0,
       );
-      const selectedCount = Math.min(requiredCount, sumAbilityPoints(selections[key]));
-      const remainingCount = Math.max(0, requiredCount - selectedCount);
-      if (remainingCount > 0) {
+      const expectedPickCount = ctx.species.abilityBonusFlexible.reduce(
+        (sum, entry) => sum + entry.count,
+        0,
+      );
+      const maxPerAbility = Math.max(
+        ...ctx.species.abilityBonusFlexible.map((e) => Math.abs(e.amount)),
+      );
+      const disallowedAbilities = ctx.species.abilityBonuses
+        ? (ABILITY_KEYS.filter(
+            (ab) => (ctx.species?.abilityBonuses?.[ab] ?? 0) > 0,
+          ) as AbilityKey[])
+        : undefined;
+      const alloc = validateOriginAbilityAllocation(selections[key], {
+        mode: 'flexible-2014',
+        requiredPoints: requiredCount,
+        expectedPickCount,
+        maxPerAbility,
+        disallowedAbilities,
+      });
+      if (!alloc.valid) {
+        const selectedCount = Math.min(requiredCount, alloc.validPoints);
+        const remainingCount = Math.max(1, requiredCount - selectedCount);
         pending.push({
           id: key,
           selectionKey: key,
@@ -257,9 +287,34 @@ export function resolvePendingChoices(
           requiredCount,
           selectedCount,
           remainingCount,
-          options: [...ABILITY_KEYS],
+          options: disallowedAbilities
+            ? ABILITY_KEYS.filter((ab) => !disallowedAbilities.includes(ab))
+            : [...ABILITY_KEYS],
+          ...(alloc.error ? { error: alloc.error } : {}),
         });
       }
+    }
+  }
+
+  // 2b. Species skill choices (e.g. 2014 Half-Elf Skill Versatility, 2024 Human Skillful, 2024 Elf Keen Senses)
+  if (ctx.species?.skillChoices && ctx.species.skillChoices.count > 0) {
+    const key = 'species:skills';
+    const selected = (selections[key] ?? []).filter((v) => v.trim().length > 0);
+    const requiredCount = ctx.species.skillChoices.count;
+    const selectedCount = Math.min(requiredCount, selected.length);
+    const remainingCount = Math.max(0, requiredCount - selectedCount);
+    if (remainingCount > 0) {
+      pending.push({
+        id: key,
+        selectionKey: key,
+        category: 'skill',
+        label: `Species Skills (${ctx.species.name})`,
+        sourceLabel: ctx.species.name,
+        requiredCount,
+        selectedCount,
+        remainingCount,
+        options: ctx.species.skillChoices.from,
+      });
     }
   }
 
@@ -390,20 +445,25 @@ export function resolvePendingChoices(
       }
 
       const requiredCount = 2;
-      const selectedCount = Math.min(requiredCount, sumAbilityPoints(sel));
-      const remainingCount = Math.max(0, requiredCount - selectedCount);
-      if (remainingCount > 0) {
+      const alloc = validateOriginAbilityAllocation(sel, { mode: 'asi' });
+      if (!alloc.valid) {
+        const selectedCount = Math.min(requiredCount, alloc.validPoints);
+        const remainingCount = Math.max(1, requiredCount - selectedCount);
         pending.push({
           id: key,
           selectionKey: key,
           category: 'asi',
-          label: 'Ability Score Improvement or Feat',
+          label:
+            character.edition === '2024' && asiLvl >= 19
+              ? 'Epic Boon or Ability Score Improvement'
+              : 'Ability Score Improvement or Feat',
           sourceLabel: `${classDef.name} (Lv. ${asiLvl})`,
           requiredCount,
           selectedCount,
           remainingCount,
           options: [...ABILITY_KEYS],
           requiredLevel: asiLvl,
+          ...(alloc.error ? { error: alloc.error } : {}),
         });
       }
     }

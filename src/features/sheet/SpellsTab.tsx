@@ -26,6 +26,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { compendiumDb } from '@/db/compendiumDb';
 import type { CompendiumSpell, CustomSpell, SpellSchool } from '@/db/schemas';
+import { getRulesMode } from '@/engine/characterValidator';
 import { ABILITY_LABELS } from '@/engine/constants';
 import { EntryRenderer } from '@/engine/entryRenderer';
 import {
@@ -251,6 +252,7 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
       }
     }
 
+    const allowCrossEdition = getRulesMode(character) !== 'strict';
     for (const clsChoice of character.choices.classes) {
       if (!clsChoice.subclassId) continue;
       const sub = ctx.subclasses[clsChoice.subclassId];
@@ -264,6 +266,7 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
               mergedCompendiumSpells,
               spellsByCanonicalName,
               character.edition,
+              { allowCrossEdition },
             );
             if (matched) {
               set.add(matched.id);
@@ -328,8 +331,18 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
 
   const spellQuota = React.useMemo(() => {
     if (!character) return null;
-    return computeCharacterSpellQuota(character, ctx, mergedCompendiumSpells);
-  }, [character, ctx, mergedCompendiumSpells]);
+    const mods = sheet
+      ? {
+          str: sheet.abilities.str.modifier,
+          dex: sheet.abilities.dex.modifier,
+          con: sheet.abilities.con.modifier,
+          int: sheet.abilities.int.modifier,
+          wis: sheet.abilities.wis.modifier,
+          cha: sheet.abilities.cha.modifier,
+        }
+      : undefined;
+    return computeCharacterSpellQuota(character, ctx, mergedCompendiumSpells, mods);
+  }, [character, ctx, mergedCompendiumSpells, sheet]);
 
   // Canonical spell name -> first known variant { id, source } for one-variant-per-spell policy
   const knownCanonicalVariantMap = React.useMemo(() => {
@@ -777,6 +790,49 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
             </button>
           </div>
         </div>
+      ) : null}
+
+      {/* Per-Class Spell Quotas & Item-Granted Spells (M-01 / M-02 / M-03) */}
+      {spellQuota && (spellQuota.perClass.length > 0 || spellQuota.itemGrantedSpells.length > 0 || spellQuota.unresolvedBonusRefs.length > 0) ? (
+        <section aria-label="Spell Quotas" className="fantasy-card space-y-2 rounded-[3px] p-3 text-xs">
+          {spellQuota.perClass.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {spellQuota.perClass.map((clsQ) => (
+                <Badge key={clsQ.classId} variant="outline" className="font-mono text-[11px]">
+                  {clsQ.className} {clsQ.level}:{' '}
+                  {clsQ.maxCantrips > 0 ? `${clsQ.maxCantrips} Cantrips · ` : ''}
+                  {clsQ.maxPreparedOrKnown !== null
+                    ? `${clsQ.maxPreparedOrKnown} ${clsQ.model === 'known' ? 'Known' : 'Prepared'}`
+                    : 'Prepared'}
+                  {clsQ.spellbookExpectedSize !== null
+                    ? ` (Book ${clsQ.spellbookExpectedSize}+)`
+                    : ''}
+                  {clsQ.maxSpellLevel > 0 ? ` · Max Lv.${clsQ.maxSpellLevel}` : ''}
+                </Badge>
+              ))}
+            </div>
+          ) : null}
+
+          {spellQuota.itemGrantedSpells.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--fantasy-muted)]">
+                Item Spells:
+              </span>
+              {spellQuota.itemGrantedSpells.map((gs, idx) => (
+                <Badge key={`${gs.itemId}-${gs.spellName}-${idx}`} variant="item" className="text-[11px]">
+                  {gs.spellName} ({gs.itemName}
+                  {gs.chargeCost ? ` · ${gs.chargeCost} chg` : gs.usesPerDay ? ` · ${gs.usesPerDay}/day` : gs.castMode === 'atWill' ? ' · At Will' : ''})
+                </Badge>
+              ))}
+            </div>
+          ) : null}
+
+          {spellQuota.unresolvedBonusRefs.length > 0 ? (
+            <div className="rounded-[2px] border border-amber-500/40 bg-amber-950/30 px-2.5 py-1.5 text-[11px] text-amber-200">
+              Edition/Reference Warning: {spellQuota.unresolvedBonusRefs.map((u) => u.error ?? u.rawRef).join('; ')}
+            </div>
+          ) : null}
+        </section>
       ) : null}
 
       {/* Spell List Controls (3-Tab Segmented Bar) */}

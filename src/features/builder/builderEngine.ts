@@ -4,14 +4,23 @@ import {
   AbilityScoresRecordSchema,
   CharacterRecordSchema,
   EditionSchema,
+  RulesModeSchema,
   type AbilityKey,
   type AbilityScoresRecord,
   type CharacterClassChoice,
   type CharacterRecord,
   type Edition,
   type InventoryEntry,
+  type RulesMode,
 } from '@/db/schemas';
 import type { CompendiumContext } from '@/engine/compendiumContext';
+import {
+  checkFeatEligibility,
+  checkMulticlassEligibility,
+  getRulesMode,
+  validateCharacter,
+  type FeatSlotKind,
+} from '@/engine/characterValidator';
 import { computeCharacterSheet } from '@/engine/modifierPipeline';
 
 export const POINT_BUY_BUDGET = 27;
@@ -55,6 +64,7 @@ export interface WizardDraft {
   hpMode: 'fixed' | 'rolled';
   abilityGenMethod: 'standardArray' | 'pointBuy' | 'rolled' | 'manual';
   useTashaAbilityRules: boolean;
+  rulesMode?: RulesMode;
   speciesId: string | null;
   backgroundId: string | null;
   classId: string | null;
@@ -75,6 +85,7 @@ export const WizardDraftSchema: z.ZodType<WizardDraft> = z.object({
   hpMode: z.enum(['fixed', 'rolled']),
   abilityGenMethod: z.enum(['standardArray', 'pointBuy', 'rolled', 'manual']),
   useTashaAbilityRules: z.boolean(),
+  rulesMode: RulesModeSchema.optional(),
   speciesId: z.string().nullable(),
   backgroundId: z.string().nullable(),
   classId: z.string().nullable(),
@@ -176,6 +187,7 @@ export function validateAbilityBonusAllocation(
   tokens: string[],
   allowedOptions?: AbilityKey[],
   requiredPoints = 3,
+  maxPerAbility = 2,
 ): { valid: boolean; totalPoints: number; error?: string } {
   const allowedSet = allowedOptions ? new Set<AbilityKey>(allowedOptions) : null;
   const seen = new Set<AbilityKey>();
@@ -211,8 +223,8 @@ export function validateAbilityBonusAllocation(
 
     totalPoints += amount;
 
-    if (amount > 2) {
-      firstError ??= 'Maximum +2 to a single ability score';
+    if (amount > maxPerAbility) {
+      firstError ??= `Maximum +${maxPerAbility} to a single ability score`;
       continue;
     }
 
@@ -255,6 +267,7 @@ export function createEmptyWizardDraft(edition: Edition = '2024'): WizardDraft {
     hpMode: 'fixed',
     abilityGenMethod: 'pointBuy',
     useTashaAbilityRules: false,
+    rulesMode: 'strict',
     speciesId: null,
     backgroundId: null,
     classId: null,
@@ -349,6 +362,7 @@ export function draftToPreviewCharacter(
       hpMode: draft.hpMode,
       abilityGenMethod: draft.abilityGenMethod,
       useTashaAbilityRules: draft.edition === '2014' ? draft.useTashaAbilityRules : false,
+      rulesMode: draft.rulesMode ?? 'strict',
     },
     choices: {
       baseAbilities: { ...draft.baseAbilities },
@@ -382,6 +396,11 @@ export function draftToPreviewCharacter(
   };
 }
 
+export interface FinalizeWizardOptions {
+  isDraft?: boolean;
+  enforceStrictValidation?: boolean;
+}
+
 /**
  * Builds and validates the final CharacterRecord from a completed WizardDraft,
  * setting initial `currentHp` equal to computed `maxHp`.
@@ -390,17 +409,28 @@ export function finalizeWizardDraft(
   draft: WizardDraft,
   ctx: CompendiumContext,
   id?: string,
+  options?: FinalizeWizardOptions,
 ): CharacterRecord {
   const preview = draftToPreviewCharacter(draft, ctx);
   const record: CharacterRecord = {
     ...preview,
     id: id && id.trim().length > 0 ? id : generateId('char'),
     updatedAt: Date.now(),
+    ...(options?.isDraft ? { isDraft: true } : {}),
     choices: {
       ...preview.choices,
       inventory: buildStarterInventory(draft.starterItemIds, ctx, true),
     },
   };
+
+  if (options?.enforceStrictValidation && !options?.isDraft) {
+    const validation = validateCharacter(record, ctx);
+    if (!validation.valid) {
+      throw new Error(
+        `Cannot create RAW-valid character: ${validation.errors.map((e) => e.message).join('; ')}`,
+      );
+    }
+  }
 
   const sheet = computeCharacterSheet(record, ctx);
   record.state.currentHp = sheet.maxHp.value;
@@ -419,6 +449,15 @@ export function applyLevelUp(
 ): CharacterRecord {
   const oldSheet = computeCharacterSheet(character, ctx);
   const oldMaxHp = oldSheet.maxHp.value;
+  const rulesMode = getRulesMode(character);
+  const currentAbilityScores: Record<AbilityKey, number> = {
+    str: oldSheet.abilities.str.score,
+    dex: oldSheet.abilities.dex.score,
+    con: oldSheet.abilities.con.score,
+    int: oldSheet.abilities.int.score,
+    wis: oldSheet.abilities.wis.score,
+    cha: oldSheet.abilities.cha.score,
+  };
 
   const safeHpGain = Math.max(1, Math.floor(plan.hpGainRaw));
   const nextClasses: CharacterClassChoice[] = character.choices.classes.map((cls) => ({
@@ -430,6 +469,20 @@ export function applyLevelUp(
   const existingIdx = nextClasses.findIndex((c) => c.classId === plan.classId);
 
   if (plan.isNewClass || existingIdx === -1) {
+    if (rulesMode === 'strict' && character.choices.classes.length > 0) {
+      const targetDef = ctx.classes[plan.classId] ?? plan.classId;
+      const mcCheck = checkMulticlassEligibility(
+        character,
+        targetDef,
+        currentAbilityScores,
+        ctx,
+      );
+      if (!mcCheck.eligible) {
+        throw new Error(
+          `Multiclass prerequisites not met: ${mcCheck.unmetRequirements.join('; ')}`,
+        );
+      }
+    }
     newLevel = 1;
     nextClasses.push({
       classId: plan.classId,
@@ -444,6 +497,41 @@ export function applyLevelUp(
     targetClass.hpPerLevel.push(safeHpGain);
     if (plan.subclassId) {
       targetClass.subclassId = plan.subclassId;
+    }
+  }
+
+  // Strict RAW validation of Feat prerequisites / category / repeatability on level-up
+  if (rulesMode === 'strict' && plan.asiChoice?.mode === 'feat') {
+    const featDef = ctx.feats[plan.asiChoice.featId];
+    if (featDef) {
+      const existingFeatIds = new Set<string>();
+      if (ctx.background?.originFeatId) existingFeatIds.add(ctx.background.originFeatId);
+      for (const [selKey, selVals] of Object.entries(character.choices.selections)) {
+        if (selKey === 'species:originFeat' || selKey.startsWith('asi:')) {
+          for (const v of selVals) {
+            existingFeatIds.add(v.startsWith('feat:') ? v.slice(5) : v);
+          }
+        }
+      }
+      const nextTotalLevel = oldSheet.totalLevel + 1;
+      const slotKind: FeatSlotKind =
+        character.edition === '2024' && newLevel >= 19 ? 'epicBoon' : 'asi';
+      const featCheck = checkFeatEligibility(featDef, {
+        character: {
+          ...character,
+          choices: { ...character.choices, classes: nextClasses },
+        },
+        ctx,
+        totalLevel: nextTotalLevel,
+        slotKind,
+        abilityScores: currentAbilityScores,
+        existingFeatIds,
+      });
+      if (!featCheck.eligible) {
+        throw new Error(
+          `Feat "${featDef.name}" prerequisites not met: ${featCheck.reasons.join('; ')}`,
+        );
+      }
     }
   }
 

@@ -184,8 +184,12 @@ export async function loadCompendiumContext(
     for (const sp of Object.values(resolvedSpellsRecord)) byId.set(sp.id, sp);
     for (const sp of editionSpellList) byId.set(sp.id, sp);
     const byName = buildSpellNameIndex(byId.values());
+    const allowCrossEdition =
+      (character.rulesConfig.rulesMode ?? 'strict') !== 'strict';
     for (const ref of unresolvedBonusRefs) {
-      const matched = resolveBonusSpellRef(ref, byId, byName, character.edition);
+      const matched = resolveBonusSpellRef(ref, byId, byName, character.edition, {
+        allowCrossEdition,
+      });
       if (matched) {
         resolvedSpellsRecord[matched.id] = matched;
       }

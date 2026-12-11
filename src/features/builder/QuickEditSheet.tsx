@@ -34,10 +34,17 @@ import {
   type CompendiumSpecies,
   type CompendiumSubclass,
   type CustomFeature,
+  type RulesMode,
   type SkillKey,
   type StatModifier,
 } from '@/db/schemas';
 import { userDb } from '@/db/userDb';
+import {
+  checkFeatEligibility,
+  checkMulticlassEligibility,
+  getRulesMode,
+  type FeatSlotKind,
+} from '@/engine/characterValidator';
 import type { PendingChoice } from '@/engine/choiceResolver';
 import { ABILITY_LABELS, SKILL_LABELS } from '@/engine/constants';
 import { computeCharacterSheet, type ComputedCharacterSheet } from '@/engine/modifierPipeline';
@@ -195,9 +202,10 @@ function extractClassIdForSubclassChoice(choice: PendingChoice): string {
 interface BasicTabProps {
   character: CharacterRecord;
   sheet: ComputedCharacterSheet;
+  api: ActiveCharacterApi;
 }
 
-function QuickEditBasicTab({ character, sheet }: BasicTabProps): React.JSX.Element {
+function QuickEditBasicTab({ character, sheet, api }: BasicTabProps): React.JSX.Element {
   const [nameDraft, setNameDraft] = React.useState(character.name);
   const [nameSavedHint, setNameSavedHint] = React.useState(false);
   const [availableClasses, setAvailableClasses] = React.useState<CompendiumClass[]>([]);
@@ -346,8 +354,35 @@ function QuickEditBasicTab({ character, sheet }: BasicTabProps): React.JSX.Eleme
     });
   };
 
+  const rulesMode = getRulesMode(character);
+  const selectedMulticlassDef = addMulticlassId ? classMap.get(addMulticlassId) : undefined;
+  const multiclassElig = React.useMemo(() => {
+    if (!addMulticlassId) return { eligible: true, unmetRequirements: [] as string[] };
+    const abilityScores: Record<AbilityKey, number> = {
+      str: sheet.abilities.str.score,
+      dex: sheet.abilities.dex.score,
+      con: sheet.abilities.con.score,
+      int: sheet.abilities.int.score,
+      wis: sheet.abilities.wis.score,
+      cha: sheet.abilities.cha.score,
+    };
+    return checkMulticlassEligibility(
+      character,
+      selectedMulticlassDef ?? addMulticlassId,
+      abilityScores,
+      {
+        ...api.ctx,
+        classes: {
+          ...api.ctx.classes,
+          ...(selectedMulticlassDef ? { [selectedMulticlassDef.id]: selectedMulticlassDef } : {}),
+        },
+      },
+    );
+  }, [addMulticlassId, character, sheet.abilities, api.ctx, selectedMulticlassDef]);
+
   const handleAddMulticlass = async (): Promise<void> => {
     if (!addMulticlassId || totalClassLevel >= 20) return;
+    if (rulesMode === 'strict' && !multiclassElig.eligible) return;
     await mutateCharacterInDb(character.id, (prev) => {
       const currentTotal = prev.choices.classes.reduce((sum, c) => sum + c.level, 0);
       if (currentTotal >= 20) return prev;
@@ -412,6 +447,19 @@ function QuickEditBasicTab({ character, sheet }: BasicTabProps): React.JSX.Eleme
         ...prev.rulesConfig,
         hpMode,
       },
+    }));
+  };
+
+  const handleRulesModeChange = async (nextMode: RulesMode): Promise<void> => {
+    if (getRulesMode(character) === nextMode) return;
+    await api.setRulesMode?.(nextMode);
+  };
+
+  const handleClearDraft = async (): Promise<void> => {
+    if (!character.isDraft) return;
+    await mutateCharacterInDb(character.id, (prev) => ({
+      ...prev,
+      isDraft: false,
     }));
   };
 
@@ -609,27 +657,35 @@ function QuickEditBasicTab({ character, sheet }: BasicTabProps): React.JSX.Eleme
 
         {/* Add Multiclass */}
         {totalClassLevel < 20 && untakenClasses.length > 0 ? (
-          <div className="flex items-center gap-2 border-t border-[var(--fantasy-border-outer)]/60 pt-2.5">
-            <select
-              aria-label="Choose class to multiclass into"
-              value={addMulticlassId}
-              onChange={(e) => setAddMulticlassId(e.target.value)}
-              className="min-h-[44px] min-w-0 flex-1 rounded-[2px] border border-[var(--fantasy-border-outer)] bg-[var(--fantasy-surface)] px-2.5 text-base text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fantasy-accent)]"
-            >
-              {untakenClasses.map((opt) => (
-                <option key={opt.id} value={opt.id}>
-                  {opt.name}
-                </option>
-              ))}
-            </select>
-            <Button
-              type="button"
-              onClick={() => void handleAddMulticlass()}
-              className="fantasy-btn-primary min-h-[44px] shrink-0 gap-1 rounded-[2px] px-3 text-xs font-bold"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Multiclass</span>
-            </Button>
+          <div className="space-y-1.5 border-t border-[var(--fantasy-border-outer)]/60 pt-2.5">
+            <div className="flex items-center gap-2">
+              <select
+                aria-label="Choose class to multiclass into"
+                value={addMulticlassId}
+                onChange={(e) => setAddMulticlassId(e.target.value)}
+                className="min-h-[44px] min-w-0 flex-1 rounded-[2px] border border-[var(--fantasy-border-outer)] bg-[var(--fantasy-surface)] px-2.5 text-base text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fantasy-accent)]"
+              >
+                {untakenClasses.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.name}
+                  </option>
+                ))}
+              </select>
+              <Button
+                type="button"
+                disabled={rulesMode === 'strict' && !multiclassElig.eligible}
+                onClick={() => void handleAddMulticlass()}
+                className="fantasy-btn-primary min-h-[44px] shrink-0 gap-1 rounded-[2px] px-3 text-xs font-bold disabled:opacity-45"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Multiclass</span>
+              </Button>
+            </div>
+            {!multiclassElig.eligible ? (
+              <p className="text-[11px] text-amber-300">
+                {multiclassElig.unmetRequirements[0]}
+              </p>
+            ) : null}
           </div>
         ) : null}
       </div>
@@ -637,6 +693,44 @@ function QuickEditBasicTab({ character, sheet }: BasicTabProps): React.JSX.Eleme
       {/* Rules Config */}
       <div className="fantasy-card space-y-3 rounded-[3px] p-3">
         <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              Rules Mode
+            </div>
+            {character.isDraft ? (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={rulesMode === 'strict' && Boolean(api.validation && !api.validation.valid)}
+                onClick={() => void handleClearDraft()}
+                className="min-h-[32px] px-2.5 text-[11px]"
+              >
+                Mark Ready
+              </Button>
+            ) : null}
+          </div>
+          <div className="grid grid-cols-3 gap-1.5">
+            {(
+              [
+                { id: 'strict', label: 'Strict RAW' },
+                { id: 'campaign', label: 'Campaign' },
+                { id: 'homebrew', label: 'Homebrew' },
+              ] as const
+            ).map((mode) => (
+              <button
+                key={mode.id}
+                type="button"
+                aria-pressed={rulesMode === mode.id}
+                onClick={() => void handleRulesModeChange(mode.id)}
+                className="fantasy-chip min-h-[44px] px-2 text-xs touch-manipulation"
+              >
+                {mode.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="space-y-1.5 border-t border-[var(--fantasy-border-outer)]/60 pt-3">
           <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
             Level-Up HP Mode
           </div>
@@ -825,12 +919,21 @@ function PendingChoiceCard({
     const allowedOptions = choice.options?.filter((opt): opt is AbilityKey =>
       ABILITY_KEY_SET.has(opt),
     );
+    const isSpeciesFlexible = choice.selectionKey === 'species:ability';
+    const speciesFlexMaxPer =
+      isSpeciesFlexible && api.ctx.species?.abilityBonusFlexible?.length
+        ? Math.max(
+            1,
+            ...api.ctx.species.abilityBonusFlexible.map((f) => Math.abs(f.amount)),
+          )
+        : undefined;
     return (
       <AbilityAllocationControl
         tokens={currentTokens}
         onChange={(nextTokens) => void updateSelectionTokens(nextTokens)}
         allowedOptions={allowedOptions}
         requiredPoints={choice.requiredCount}
+        maxPerAbility={speciesFlexMaxPer}
         title={choice.label}
         subtitle={choice.sourceLabel}
       />
@@ -974,6 +1077,31 @@ function PendingChoiceCard({
       if (!queryLower) return true;
       return f.name.toLowerCase().includes(queryLower);
     });
+    const isStrict = getRulesMode(character) === 'strict';
+    const totalLvl =
+      api.sheet?.totalLevel ??
+      character.choices.classes.reduce((sum, c) => sum + c.level, 0);
+    const slotKind: FeatSlotKind =
+      character.edition === '2024' && totalLvl >= 19 ? 'epicBoon' : 'asi';
+    const abilityScores: Record<AbilityKey, number> = {
+      str: api.sheet?.abilities.str.score ?? character.choices.baseAbilities.str,
+      dex: api.sheet?.abilities.dex.score ?? character.choices.baseAbilities.dex,
+      con: api.sheet?.abilities.con.score ?? character.choices.baseAbilities.con,
+      int: api.sheet?.abilities.int.score ?? character.choices.baseAbilities.int,
+      wis: api.sheet?.abilities.wis.score ?? character.choices.baseAbilities.wis,
+      cha: api.sheet?.abilities.cha.score ?? character.choices.baseAbilities.cha,
+    };
+    const existingFeatIds = new Set<string>();
+    if (api.ctx.background?.originFeatId) existingFeatIds.add(api.ctx.background.originFeatId);
+    for (const [k, vals] of Object.entries(character.choices.selections)) {
+      if (k === choice.selectionKey) continue;
+      if (k === 'species:originFeat' || k.startsWith('asi:')) {
+        for (const v of vals) {
+          if (v.startsWith('feat:')) existingFeatIds.add(v.slice(5));
+          else if (k === 'species:originFeat') existingFeatIds.add(v);
+        }
+      }
+    }
 
     return (
       <div className="fantasy-card space-y-3 rounded-[3px] p-3">
@@ -1033,19 +1161,34 @@ function PendingChoiceCard({
                 filteredFeats.map((feat) => {
                   const token = `feat:${feat.id}`;
                   const selected = currentTokens.includes(token);
+                  const elig = checkFeatEligibility(feat, {
+                    character,
+                    ctx: api.ctx,
+                    totalLevel: totalLvl,
+                    slotKind,
+                    abilityScores,
+                    existingFeatIds,
+                  });
+                  const blocked = isStrict && !elig.eligible;
                   return (
                     <button
                       key={feat.id}
                       type="button"
+                      disabled={blocked}
                       onClick={() => void updateSelectionTokens([token])}
                       className={cn(
-                        'flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[2px] border px-3 py-2 text-left transition-colors touch-manipulation',
+                        'flex min-h-[44px] w-full items-start justify-between gap-2 rounded-[2px] border px-3 py-2 text-left transition-colors touch-manipulation disabled:cursor-not-allowed disabled:opacity-45',
                         selected
                           ? 'border-[var(--fantasy-accent)] bg-[var(--fantasy-accent)]/15 text-[var(--fantasy-gold)]'
                           : 'border-[var(--fantasy-border-outer)] bg-background/60 text-foreground hover:border-foreground/40',
                       )}
                     >
-                      <span className="truncate text-sm font-medium">{feat.name}</span>
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-medium">{feat.name}</div>
+                        {!elig.eligible ? (
+                          <div className="text-[11px] text-amber-300">{elig.reasons[0]}</div>
+                        ) : null}
+                      </div>
                       <Badge variant="outline" className="shrink-0">
                         {feat.category}
                       </Badge>
@@ -1944,7 +2087,7 @@ export function QuickEditSheet({
               <p className="text-sm text-muted-foreground">No active character to edit.</p>
             </div>
           ) : activeTab === 'basic' ? (
-            <QuickEditBasicTab character={character} sheet={sheet} />
+            <QuickEditBasicTab character={character} sheet={sheet} api={api} />
           ) : activeTab === 'choices' ? (
             <QuickEditChoicesTab
               character={character}

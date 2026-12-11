@@ -12,6 +12,8 @@ import {
   DrawerTitle,
 } from '@/components/ui/drawer';
 
+declare const __APP_BUILD_SHA__: string | undefined;
+
 export interface LicensesSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -56,6 +58,9 @@ export function LicensesSheet({
               </DrawerTitle>
               <DrawerDescription>
                 RollPageGear (RPG) · 5E Compatible · Offline Legal Notices
+                {typeof __APP_BUILD_SHA__ === 'string' && __APP_BUILD_SHA__
+                  ? ` · Build ${__APP_BUILD_SHA__}`
+                  : ''}
               </DrawerDescription>
             </div>
             <DrawerClose asChild>
@@ -133,8 +138,8 @@ export function LicensesSheet({
             </blockquote>
 
             <blockquote className="rounded-[2px] border border-[var(--fantasy-border-outer)] bg-black/35 p-2.5 text-[11px] text-foreground/90">
-              This work includes material from the System Reference Document 5.2
-              (&ldquo;SRD 5.2&rdquo;) by Wizards of the Coast LLC, available at{' '}
+              This work includes material from the System Reference Document 5.2.1
+              (&ldquo;SRD 5.2.1&rdquo;) by Wizards of the Coast LLC, available at{' '}
               <a
                 href="https://www.dndbeyond.com/srd"
                 target="_blank"
@@ -143,7 +148,7 @@ export function LicensesSheet({
               >
                 www.dndbeyond.com/srd
               </a>
-              . The SRD 5.2 is licensed under the Creative Commons Attribution
+              . The SRD 5.2.1 is licensed under the Creative Commons Attribution
               4.0 International License, available at{' '}
               <a
                 href="https://creativecommons.org/licenses/by/4.0/legalcode"
@@ -162,7 +167,7 @@ export function LicensesSheet({
               </p>
               <ul className="list-disc space-y-0.5 pl-4">
                 <li>
-                  Converted SRD 5.1 and SRD 5.2 text into normalized JSON shards
+                  Converted SRD 5.1 and SRD 5.2.1 text into normalized JSON shards
                   for local offline IndexedDB storage and full-text search.
                 </li>
                 <li>
