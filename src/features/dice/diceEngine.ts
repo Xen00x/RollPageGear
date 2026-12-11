@@ -333,6 +333,7 @@ export function rollD20Check(options: {
   bonus: number;
   advantageMode?: AdvantageMode;
   minRoll?: number;
+  critThreshold?: number;
   rng?: DieRng;
 }): DiceRollResult {
   const {
@@ -340,6 +341,7 @@ export function rollD20Check(options: {
     bonus,
     advantageMode = 'normal',
     minRoll,
+    critThreshold = 20,
     rng = secureRandomDie,
   } = options;
 
@@ -349,6 +351,9 @@ export function rollD20Check(options: {
   if (minRoll !== undefined && (!Number.isInteger(minRoll) || minRoll < 1 || minRoll > 20)) {
     throw new Error(`Invalid minRoll: ${String(minRoll)}. Expected integer in [1, 20].`);
   }
+  const effectiveCritThreshold = Number.isInteger(critThreshold)
+    ? Math.max(2, Math.min(20, critThreshold))
+    : 20;
 
   const count = advantageMode === 'normal' ? 1 : 2;
   const rolls: number[] = [];
@@ -405,7 +410,7 @@ export function rollD20Check(options: {
     rolls,
     modifier: bonus,
     terms: [term],
-    isCrit: keptValue === 20,
+    isCrit: keptValue >= effectiveCritThreshold,
     isFumble: effectiveD20 === 1,
     advantageMode,
     minRollApplied,

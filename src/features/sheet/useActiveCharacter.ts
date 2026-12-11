@@ -2,14 +2,18 @@ import * as React from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { compendiumDb } from '@/db/compendiumDb';
 import type {
+  CharacterNotes,
   CharacterRecord,
   CompendiumItem,
+  CustomItem,
+  CustomSpell,
   InventoryEntry,
   RulesMode,
   TurnState,
 } from '@/db/schemas';
 import { userDb } from '@/db/userDb';
 import {
+  getRulesMode,
   validateCharacter,
   type CharacterValidationResult,
 } from '@/engine/characterValidator';
@@ -33,6 +37,11 @@ import {
   type ShortRestResult,
 } from '@/features/sheet/restAndHp';
 import { useAppStore } from '@/store/appStore';
+
+export interface InventoryActionFeedback {
+  ok: boolean;
+  message?: string;
+}
 
 export interface ActiveCharacterApi {
   character: CharacterRecord | null;
@@ -73,15 +82,23 @@ export interface ActiveCharacterApi {
     spendByDie: Partial<Record<6 | 8 | 10 | 12, number>>,
   ) => Promise<ShortRestResult | null>;
   performLongRest: (options?: LongRestOptions) => Promise<LongRestResult | null>;
-  toggleEquipItem: (inventoryEntryId: string) => Promise<void>;
-  toggleAttuneItem: (inventoryEntryId: string) => Promise<void>;
+  toggleEquipItem: (inventoryEntryId: string) => Promise<InventoryActionFeedback | void>;
+  toggleAttuneItem: (inventoryEntryId: string) => Promise<InventoryActionFeedback | void>;
   setItemQuantity: (inventoryEntryId: string, quantity: number) => Promise<void>;
   removeInventoryItem: (inventoryEntryId: string) => Promise<void>;
   addCompendiumItem: (item: CompendiumItem) => Promise<void>;
+  addCustomItem?: (item: Omit<CustomItem, 'id'>) => Promise<void>;
+  toggleEquipCustomItem?: (customItemId: string) => Promise<void>;
+  setCustomItemQuantity?: (customItemId: string, quantity: number) => Promise<void>;
+  removeCustomItem?: (customItemId: string) => Promise<void>;
+  addCustomSpell?: (spell: Omit<CustomSpell, 'id'>) => Promise<void>;
+  removeCustomSpell?: (customSpellId: string) => Promise<void>;
+  updateNotes?: (patch: Partial<CharacterNotes>) => Promise<void>;
   updateCurrency: (currency: CharacterRecord['state']['currency']) => Promise<void>;
   toggleHeroicInspiration?: () => Promise<void>;
   toggleResourceUse?: (resourceId: string, pipIndex: number, max: number) => Promise<void>;
   adjustResourceRemaining?: (resourceId: string, delta: number, max: number) => Promise<void>;
+  duplicateCharacter?: (id: string) => Promise<CharacterRecord | null>;
   deleteCharacter: (id: string) => Promise<void>;
 }
 
@@ -475,6 +492,57 @@ export function useActiveCharacter(): ActiveCharacterApi {
     [updateChoices],
   );
 
+const CONCENTRATION_BREAKING_CONDITIONS = new Set([
+  'incapacitated',
+  'unconscious',
+  'paralyzed',
+  'petrified',
+  'stunned',
+]);
+
+const KNOWN_ATTUNEMENT_CLASSES = [
+  'barbarian',
+  'bard',
+  'cleric',
+  'druid',
+  'fighter',
+  'monk',
+  'paladin',
+  'ranger',
+  'rogue',
+  'sorcerer',
+  'warlock',
+  'wizard',
+  'artificer',
+] as const;
+
+function meetsItemAttunementPrereq(
+  item: CompendiumItem,
+  character: CharacterRecord,
+  ctx: CompendiumContext,
+  sheet: ComputedCharacterSheet | null,
+): boolean {
+  if (typeof item.attunement !== 'string' || item.attunement.trim().length === 0) {
+    return true;
+  }
+  const req = item.attunement.trim().toLowerCase();
+  const requiredClasses = KNOWN_ATTUNEMENT_CLASSES.filter((cls) =>
+    new RegExp(`\\b${cls}\\b`, 'i').test(req),
+  );
+  if (requiredClasses.length > 0) {
+    const charClasses = new Set(
+      character.choices.classes.map(
+        (c) => (ctx.classes[c.classId]?.name ?? c.classId.split('_')[0] ?? '').trim().toLowerCase(),
+      ),
+    );
+    return requiredClasses.some((cls) => charClasses.has(cls));
+  }
+  if (/\bspellcaster\b/i.test(req)) {
+    return (sheet?.spellcasting.classes.length ?? 0) > 0;
+  }
+  return true;
+}
+
   const toggleCondition = React.useCallback(
     async (conditionKey: string) => {
       const normalized = conditionKey.trim().toLowerCase();
@@ -483,13 +551,26 @@ export function useActiveCharacter(): ActiveCharacterApi {
         const exists = prev.activeConditions.some(
           (entry) => entry.trim().toLowerCase() === normalized,
         );
+        const nextConditions = exists
+          ? prev.activeConditions.filter(
+              (entry) => entry.trim().toLowerCase() !== normalized,
+            )
+          : [...prev.activeConditions, normalized];
+        const dropsConcentration =
+          !exists &&
+          CONCENTRATION_BREAKING_CONDITIONS.has(normalized) &&
+          Boolean(prev.turnState?.concentratingSpell);
         return {
           ...prev,
-          activeConditions: exists
-            ? prev.activeConditions.filter(
-                (entry) => entry.trim().toLowerCase() !== normalized,
-              )
-            : [...prev.activeConditions, normalized],
+          activeConditions: nextConditions,
+          ...(dropsConcentration
+            ? {
+                turnState: {
+                  ...prev.turnState,
+                  concentratingSpell: null,
+                },
+              }
+            : {}),
         };
       });
     },
@@ -499,20 +580,43 @@ export function useActiveCharacter(): ActiveCharacterApi {
   const setExhaustionLevel = React.useCallback(
     async (level: number) => {
       const clamped = clampInt(level, 0, 6);
-      await updateState((prev) => {
-        const withoutExhaustion = prev.activeConditions.filter(
+      await mutateCharacter((prev) => {
+        const withoutExhaustion = prev.state.activeConditions.filter(
           (entry) => !entry.trim().toLowerCase().startsWith('exhaustion'),
         );
-        return {
+        const nextConditions =
+          clamped > 0
+            ? [...withoutExhaustion, `exhaustion:${clamped}`]
+            : withoutExhaustion;
+        const draftNext: CharacterRecord = {
           ...prev,
-          activeConditions:
-            clamped > 0
-              ? [...withoutExhaustion, `exhaustion:${clamped}`]
-              : withoutExhaustion,
+          state: {
+            ...prev.state,
+            activeConditions: nextConditions,
+            ...(clamped >= 6
+              ? {
+                  currentHp: 0,
+                  lifeStatus: 'dead' as const,
+                  ...(prev.state.turnState?.concentratingSpell
+                    ? {
+                        turnState: {
+                          ...prev.state.turnState,
+                          concentratingSpell: null,
+                        },
+                      }
+                    : {}),
+                }
+              : {}),
+          },
         };
+        if (prev.edition === '2014' && clamped >= 4 && clamped < 6) {
+          const nextMaxHp = computeCharacterSheet(draftNext, ctx).maxHp.value;
+          draftNext.state.currentHp = Math.min(draftNext.state.currentHp, nextMaxHp);
+        }
+        return draftNext;
       });
     },
-    [updateState],
+    [ctx, mutateCharacter],
   );
 
   const toggleActiveToggle = React.useCallback(
@@ -552,6 +656,9 @@ export function useActiveCharacter(): ActiveCharacterApi {
           const latest = await userDb.characters.get(characterId);
           if (!latest) return null;
           const computed = applyShortRestToState(latest.state, sheet, spendByDie);
+          if (computed.blockedReason) {
+            return computed;
+          }
           await userDb.characters.put({
             ...latest,
             updatedAt: Date.now(),
@@ -619,31 +726,141 @@ export function useActiveCharacter(): ActiveCharacterApi {
   );
 
   const toggleEquipItem = React.useCallback(
-    async (inventoryEntryId: string) => {
-      await updateChoices((prev) => ({
-        ...prev,
-        inventory: prev.inventory.map((entry) =>
-          entry.id === inventoryEntryId
-            ? { ...entry, equipped: !entry.equipped }
-            : entry,
-        ),
-      }));
+    async (inventoryEntryId: string): Promise<InventoryActionFeedback> => {
+      const unequippedNames: string[] = [];
+      let equippedItemName: string | null = null;
+      let didEquip = false;
+
+      await mutateCharacter((prev) => {
+        const targetEntry = prev.choices.inventory.find((e) => e.id === inventoryEntryId);
+        if (!targetEntry) return prev;
+        const willEquip = !targetEntry.equipped;
+        didEquip = willEquip;
+        equippedItemName = targetEntry.name;
+        const isStrict = getRulesMode(prev) === 'strict';
+        const targetItem = targetEntry.itemId ? ctx.items[targetEntry.itemId] : undefined;
+        const targetIsArmor = targetItem?.type === 'armor';
+        const targetIsShield =
+          targetItem?.type === 'shield' || targetItem?.armor?.category === 'shield';
+        const targetIsTwoHanded =
+          targetItem?.type === 'weapon' &&
+          Boolean(
+            targetItem.weapon?.properties.some((p) => p.toLowerCase() === 'two-handed'),
+          );
+
+        const nextInventory = prev.choices.inventory.map((entry) => {
+          if (entry.id === inventoryEntryId) {
+            return { ...entry, equipped: willEquip };
+          }
+          if (!willEquip || !isStrict || !entry.equipped) return entry;
+          const otherItem = entry.itemId ? ctx.items[entry.itemId] : undefined;
+          if (!otherItem) return entry;
+          // RAW: Cannot wear multiple suits of armor, multiple shields, or Shield + Two-Handed weapon
+          if (targetIsArmor && otherItem.type === 'armor') {
+            unequippedNames.push(entry.name);
+            return { ...entry, equipped: false };
+          }
+          if (
+            targetIsShield &&
+            (otherItem.type === 'shield' ||
+              otherItem.armor?.category === 'shield' ||
+              (otherItem.type === 'weapon' &&
+                otherItem.weapon?.properties.some((p) => p.toLowerCase() === 'two-handed')))
+          ) {
+            unequippedNames.push(entry.name);
+            return { ...entry, equipped: false };
+          }
+          if (
+            targetIsTwoHanded &&
+            (otherItem.type === 'shield' || otherItem.armor?.category === 'shield')
+          ) {
+            unequippedNames.push(entry.name);
+            return { ...entry, equipped: false };
+          }
+          return entry;
+        });
+
+        return {
+          ...prev,
+          choices: {
+            ...prev.choices,
+            inventory: nextInventory,
+          },
+        };
+      });
+
+      if (didEquip && unequippedNames.length > 0) {
+        return {
+          ok: true,
+          message: `Equipped ${equippedItemName} (Strict RAW: unequipped ${unequippedNames.join(', ')}).`,
+        };
+      }
+      return { ok: true };
     },
-    [updateChoices],
+    [ctx.items, mutateCharacter],
   );
 
   const toggleAttuneItem = React.useCallback(
-    async (inventoryEntryId: string) => {
-      await updateChoices((prev) => ({
-        ...prev,
-        inventory: prev.inventory.map((entry) =>
-          entry.id === inventoryEntryId
-            ? { ...entry, attuned: !entry.attuned }
-            : entry,
-        ),
-      }));
+    async (inventoryEntryId: string): Promise<InventoryActionFeedback> => {
+      let feedback: InventoryActionFeedback = { ok: true };
+
+      await mutateCharacter((prev) => {
+        const targetEntry = prev.choices.inventory.find((e) => e.id === inventoryEntryId);
+        if (!targetEntry) return prev;
+        const willAttune = !targetEntry.attuned;
+        if (willAttune && getRulesMode(prev) === 'strict') {
+          const maxAttune = sheet?.attunement.max ?? 3;
+          const currentAttuned = prev.choices.inventory.filter((e) => e.attuned === true);
+          if (currentAttuned.length >= maxAttune) {
+            feedback = {
+              ok: false,
+              message: `Attunement limit reached (${currentAttuned.length}/${maxAttune} slots). Unattune another item first.`,
+            };
+            return prev;
+          }
+          const targetNameKey = targetEntry.name.trim().toLowerCase();
+          const duplicateCopy = currentAttuned.some(
+            (e) =>
+              e.id !== targetEntry.id &&
+              ((targetEntry.itemId && e.itemId === targetEntry.itemId) ||
+                e.name.trim().toLowerCase() === targetNameKey),
+          );
+          if (duplicateCopy) {
+            feedback = {
+              ok: false,
+              message: `Strict RAW: You cannot attune to more than one copy of "${targetEntry.name}".`,
+            };
+            return prev;
+          }
+          const targetItem = targetEntry.itemId ? ctx.items[targetEntry.itemId] : undefined;
+          if (targetItem && !meetsItemAttunementPrereq(targetItem, prev, ctx, sheet)) {
+            const reqText =
+              typeof targetItem.attunement === 'string'
+                ? targetItem.attunement
+                : 'class/spellcaster prerequisite';
+            feedback = {
+              ok: false,
+              message: `Strict RAW: Cannot attune to "${targetEntry.name}" (requires ${reqText}).`,
+            };
+            return prev;
+          }
+        }
+        return {
+          ...prev,
+          choices: {
+            ...prev.choices,
+            inventory: prev.choices.inventory.map((entry) =>
+              entry.id === inventoryEntryId
+                ? { ...entry, attuned: willAttune }
+                : entry,
+            ),
+          },
+        };
+      });
+
+      return feedback;
     },
-    [updateChoices],
+    [ctx, mutateCharacter, sheet],
   );
 
   const setItemQuantity = React.useCallback(
@@ -777,6 +994,128 @@ export function useActiveCharacter(): ActiveCharacterApi {
     [updateState],
   );
 
+  const addCustomItem = React.useCallback(
+    async (item: Omit<CustomItem, 'id'>) => {
+      const nextItem: CustomItem = {
+        ...item,
+        id: `citem-${generateInventoryEntryId()}`,
+      };
+      await mutateCharacter((prev) => ({
+        ...prev,
+        custom: {
+          ...prev.custom,
+          items: [...prev.custom.items, nextItem],
+        },
+      }));
+    },
+    [mutateCharacter],
+  );
+
+  const toggleEquipCustomItem = React.useCallback(
+    async (customItemId: string) => {
+      await mutateCharacter((prev) => ({
+        ...prev,
+        custom: {
+          ...prev.custom,
+          items: prev.custom.items.map((item) =>
+            item.id === customItemId ? { ...item, equipped: !item.equipped } : item,
+          ),
+        },
+      }));
+    },
+    [mutateCharacter],
+  );
+
+  const setCustomItemQuantity = React.useCallback(
+    async (customItemId: string, quantity: number) => {
+      const safeQty = Math.max(0, Math.floor(quantity));
+      await mutateCharacter((prev) => ({
+        ...prev,
+        custom: {
+          ...prev.custom,
+          items: prev.custom.items.map((item) =>
+            item.id === customItemId ? { ...item, quantity: safeQty } : item,
+          ),
+        },
+      }));
+    },
+    [mutateCharacter],
+  );
+
+  const removeCustomItem = React.useCallback(
+    async (customItemId: string) => {
+      await mutateCharacter((prev) => ({
+        ...prev,
+        custom: {
+          ...prev.custom,
+          items: prev.custom.items.filter((item) => item.id !== customItemId),
+        },
+      }));
+    },
+    [mutateCharacter],
+  );
+
+  const addCustomSpell = React.useCallback(
+    async (spell: Omit<CustomSpell, 'id'>) => {
+      const nextSpell: CustomSpell = {
+        ...spell,
+        id: `cspell-${generateInventoryEntryId()}`,
+      };
+      await mutateCharacter((prev) => ({
+        ...prev,
+        custom: {
+          ...prev.custom,
+          spells: [...prev.custom.spells, nextSpell],
+        },
+      }));
+    },
+    [mutateCharacter],
+  );
+
+  const removeCustomSpell = React.useCallback(
+    async (customSpellId: string) => {
+      await mutateCharacter((prev) => ({
+        ...prev,
+        custom: {
+          ...prev.custom,
+          spells: prev.custom.spells.filter((sp) => sp.id !== customSpellId),
+        },
+      }));
+    },
+    [mutateCharacter],
+  );
+
+  const updateNotes = React.useCallback(
+    async (patch: Partial<CharacterNotes>) => {
+      await mutateCharacter((prev) => ({
+        ...prev,
+        notes: {
+          ...(prev.notes ?? {}),
+          ...patch,
+        },
+      }));
+    },
+    [mutateCharacter],
+  );
+
+  const duplicateCharacter = React.useCallback(
+    async (id: string): Promise<CharacterRecord | null> => {
+      const source = await userDb.characters.get(id);
+      if (!source) return null;
+      const cloned: CharacterRecord = {
+        ...(JSON.parse(JSON.stringify(source)) as CharacterRecord),
+        id: generateInventoryEntryId(),
+        name: `${source.name} (Copy)`,
+        updatedAt: Date.now(),
+        revision: 1,
+      };
+      await userDb.characters.put(cloned);
+      await selectCharacter(cloned.id);
+      return cloned;
+    },
+    [selectCharacter],
+  );
+
   const deleteCharacter = React.useCallback(
     async (id: string) => {
       await userDb.characters.delete(id);
@@ -834,10 +1173,18 @@ export function useActiveCharacter(): ActiveCharacterApi {
     setItemQuantity,
     removeInventoryItem,
     addCompendiumItem,
+    addCustomItem,
+    toggleEquipCustomItem,
+    setCustomItemQuantity,
+    removeCustomItem,
+    addCustomSpell,
+    removeCustomSpell,
+    updateNotes,
     updateCurrency,
     toggleHeroicInspiration,
     toggleResourceUse,
     adjustResourceRemaining,
+    duplicateCharacter,
     deleteCharacter,
   };
 }

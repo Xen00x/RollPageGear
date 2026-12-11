@@ -50,6 +50,9 @@ const KNOWN_BARD_2014 = [
 const PREPARED_FULL_2024 = [
   0, 4, 5, 6, 7, 9, 10, 11, 12, 14, 15, 16, 16, 17, 17, 18, 18, 19, 20, 21, 22,
 ] as const;
+const PREPARED_WIZARD_2024 = [
+  0, 4, 5, 6, 7, 9, 10, 11, 12, 14, 15, 16, 16, 17, 18, 19, 21, 22, 23, 24, 25,
+] as const;
 const KNOWN_SORCERER_2014 = [
   0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 12, 13, 13, 14, 14, 15, 15, 15, 15,
 ] as const;
@@ -568,8 +571,9 @@ export function getClassPreparedOrKnownLimit(
       case 'bard':
       case 'cleric':
       case 'druid':
-      case 'wizard':
         return PREPARED_FULL_2024[clamped] ?? 0;
+      case 'wizard':
+        return PREPARED_WIZARD_2024[clamped] ?? 0;
       case 'sorcerer':
         return PREPARED_SORCERER_2024[clamped] ?? 0;
       case 'warlock':
@@ -646,6 +650,153 @@ export function getWizardSpellbookExpectedSize(wizardLevel: number): number {
   const clamped = Math.max(0, Math.min(20, Math.floor(wizardLevel)));
   if (clamped <= 0) return 0;
   return 6 + (clamped - 1) * 2;
+}
+
+/**
+ * Resolves the active subclass always-prepared bonus spell map for a class choice.
+ * For option-based subclasses like Circle of the Land (`bonusSpellsByOption`),
+ * returns ONLY the spells for the character's selected terrain option.
+ */
+export function getEffectiveSubclassBonusSpells(
+  subDef: CompendiumSubclass | undefined,
+  character: Pick<CharacterRecord, 'choices'>,
+): Record<string, string[]> | undefined {
+  if (!subDef) return undefined;
+  if (subDef.bonusSpellsByOption && Object.keys(subDef.bonusSpellsByOption).length > 0) {
+    const selections = character.choices.selections;
+    // Look up selected terrain option from any feature choiceSpec on this subclass or land selection keys
+    let chosenOption: string | undefined;
+    for (const feats of Object.values(subDef.featuresByLevel)) {
+      for (const feat of feats) {
+        if (!feat.choiceSpec) continue;
+        const vals = selections[feat.choiceSpec.id];
+        if (vals && vals.length > 0 && vals[0]) {
+          if (subDef.bonusSpellsByOption[vals[0]]) {
+            chosenOption = vals[0];
+            break;
+          }
+          const lowerVal = vals[0].trim().toLowerCase();
+          const matchedKey = Object.keys(subDef.bonusSpellsByOption).find(
+            (k) => k.trim().toLowerCase() === lowerVal,
+          );
+          if (matchedKey) {
+            chosenOption = matchedKey;
+            break;
+          }
+        }
+      }
+      if (chosenOption) break;
+    }
+    if (!chosenOption) {
+      for (const fallbackKey of [`${subDef.id}_land_l2`, `${subDef.id}_land_l3`]) {
+        const val = selections[fallbackKey]?.[0];
+        if (val && subDef.bonusSpellsByOption[val]) {
+          chosenOption = val;
+          break;
+        }
+      }
+    }
+    return chosenOption ? subDef.bonusSpellsByOption[chosenOption] : undefined;
+  }
+  return subDef.bonusSpells;
+}
+
+/**
+ * Returns canonical lowercase spell names added to a class's selectable spell list
+ * via subclass `expandedSpells` (e.g. 2014 The Fiend Warlock) up to `maxSpellLevel`.
+ */
+export function getEffectiveSubclassExpandedSpellNames(
+  subDef: CompendiumSubclass | undefined,
+  maxSpellLevel = 9,
+): Set<string> {
+  const names = new Set<string>();
+  if (!subDef?.expandedSpells) return names;
+  for (const [lvlStr, refs] of Object.entries(subDef.expandedSpells)) {
+    const spellLvl = Number(lvlStr.replace(/^s/i, ''));
+    if (Number.isFinite(spellLvl) && spellLvl <= maxSpellLevel) {
+      for (const rawRef of refs) {
+        const parsed = parseBonusSpellRef(rawRef);
+        if (parsed.nameKey) {
+          names.add(parsed.nameKey);
+        }
+      }
+    }
+  }
+  return names;
+}
+
+/**
+ * Returns SRD 5.2.1 (2024) class feature always-prepared spells by class name & level.
+ */
+export function getAlwaysPreparedClassFeatureSpellNames(
+  classDef: CompendiumClass | undefined,
+  classLevel: number,
+  edition: Edition,
+  classId?: string,
+): string[] {
+  if (edition !== '2024' || classLevel <= 0) return [];
+  const clsName = normalizeClassBaseName(classDef, classId);
+  const out: string[] = [];
+  if (clsName === 'druid' && classLevel >= 1) {
+    out.push('speak with animals');
+  }
+  if (clsName === 'ranger' && classLevel >= 1) {
+    out.push("hunter's mark");
+  }
+  if (clsName === 'paladin') {
+    if (classLevel >= 2) out.push('divine smite');
+    if (classLevel >= 5) out.push('find steed');
+  }
+  if (clsName === 'warlock' && classLevel >= 9) {
+    out.push('contact other plane');
+  }
+  return out;
+}
+
+/**
+ * Checks RAW ritual casting eligibility for a character in 2014 (SRD 5.1) vs 2024 (SRD 5.2.1).
+ * - `prepared`: 2024 allows any caster to ritual-cast any prepared ritual spell;
+ *   2014 restricts ritual casting to Bard, Cleric, Druid, and Wizard.
+ * - `unpreparedFromBook`: Wizard ONLY (Ritual Casting / Ritual Adept) in both editions.
+ */
+export function getCharacterRitualCapabilities(
+  character: CharacterRecord,
+  ctx: CompendiumContext,
+): { canCastPreparedRitual: boolean; canCastUnpreparedRitual: boolean } {
+  let hasWizard = false;
+  let has2014RitualClass = false;
+  let hasAnyCaster = false;
+
+  for (const clsChoice of character.choices.classes) {
+    const clsDef = ctx.classes[clsChoice.classId];
+    const subDef = clsChoice.subclassId ? ctx.subclasses[clsChoice.subclassId] : undefined;
+    if (
+      !hasClassSpellcastingAtLevel(
+        clsDef,
+        subDef,
+        clsChoice.level,
+        character.edition,
+        clsChoice.classId,
+        clsChoice.subclassId,
+      )
+    ) {
+      continue;
+    }
+    hasAnyCaster = true;
+    const clsName = normalizeClassBaseName(clsDef, clsChoice.classId);
+    if (clsName === 'wizard') {
+      hasWizard = true;
+      has2014RitualClass = true;
+    } else if (clsName === 'bard' || clsName === 'cleric' || clsName === 'druid') {
+      has2014RitualClass = true;
+    }
+  }
+
+  return {
+    canCastPreparedRitual:
+      character.edition === '2024' ? hasAnyCaster : has2014RitualClass,
+    canCastUnpreparedRitual: hasWizard,
+  };
 }
 
 export interface LevelUpSpellDelta {
@@ -806,10 +957,15 @@ export interface CharacterSpellQuota {
   hasKnownLimit: boolean;
   maxCantrips: number | null;
   maxKnownLeveled: number | null;
+  /** Maximum leveled spells that may be prepared (for spellbook / prepared casters). */
+  maxPreparedLeveled: number | null;
   currentCantrips: number;
   currentKnownLeveled: number;
-  /** Number of non-bonus leveled spells counted against core class quotas. */
+  currentPreparedLeveled: number;
+  /** Number of non-bonus leveled spells counted against core class known/spellbook quotas. */
   currentNonBonusLeveled: number;
+  /** Number of non-bonus leveled spells currently prepared. */
+  currentPreparedNonBonusLeveled: number;
   bonusGrantedSpellNames: Set<string>;
   /** Independent per-class quotas (never collapsed across multiclasses). */
   perClass: ClassSpellQuota[];
@@ -835,8 +991,11 @@ export function computeCharacterSpellQuota(
 
   let totalMaxCantrips = 0;
   let totalMaxKnownLeveled = 0;
+  let totalMaxPreparedLeveled = 0;
   let anyCaster = false;
-  let anyUncappedLeveled = false;
+  let anyUncappedKnownLeveled = false;
+  let anyPreparedCap = false;
+  let anyUncappedPrepared = false;
 
   const bonusSpellIds = new Set<string>();
   const bonusGrantedSpellNames = new Set<string>();
@@ -931,26 +1090,20 @@ export function computeCharacterSpellQuota(
 
     const classAlwaysPrepared: string[] = [];
 
-    // 2024 Druid Lv 1 Druidic: Speak with Animals is always prepared
-    if (
-      character.edition === '2024' &&
-      normalizeClassBaseName(clsDef, clsChoice.classId) === 'druid'
-    ) {
-      bonusGrantedSpellNames.add('speak with animals');
-      classAlwaysPrepared.push('speak with animals');
+    // 2024 SRD 5.2.1 always-prepared class feature spells (Druid, Ranger, Paladin, Warlock)
+    for (const alwaysName of getAlwaysPreparedClassFeatureSpellNames(
+      clsDef,
+      clsChoice.level,
+      character.edition,
+      clsChoice.classId,
+    )) {
+      bonusGrantedSpellNames.add(alwaysName);
+      classAlwaysPrepared.push(alwaysName);
     }
 
-    // 2024 Ranger Lv 1 Favored Enemy: Hunter's Mark is always prepared
-    if (
-      character.edition === '2024' &&
-      normalizeClassBaseName(clsDef, clsChoice.classId) === 'ranger'
-    ) {
-      bonusGrantedSpellNames.add("hunter's mark");
-      classAlwaysPrepared.push("hunter's mark");
-    }
-
-    if (subDef?.bonusSpells) {
-      for (const [lvlStr, refs] of Object.entries(subDef.bonusSpells)) {
+    const effectiveSubBonus = getEffectiveSubclassBonusSpells(subDef, character);
+    if (effectiveSubBonus) {
+      for (const [lvlStr, refs] of Object.entries(effectiveSubBonus)) {
         const reqLvl = Number(lvlStr);
         if (Number.isFinite(reqLvl) && reqLvl <= clsChoice.level) {
           for (const rawRef of refs) {
@@ -982,10 +1135,20 @@ export function computeCharacterSpellQuota(
     }
 
     totalMaxCantrips += classMaxCantrips;
-    if (classMaxPreparedOrKnown !== null) {
+    if (model === 'spellbook' || model === 'prepared-all') {
+      // Wizard spellbook (can copy scrolls) and 2014 prepared-all casters have no upper "known" cap
+      anyUncappedKnownLeveled = true;
+    } else if (classMaxPreparedOrKnown !== null) {
       totalMaxKnownLeveled += classMaxPreparedOrKnown;
     } else {
-      anyUncappedLeveled = true;
+      anyUncappedKnownLeveled = true;
+    }
+
+    if (classMaxPreparedOrKnown !== null) {
+      anyPreparedCap = true;
+      totalMaxPreparedLeveled += classMaxPreparedOrKnown;
+    } else {
+      anyUncappedPrepared = true;
     }
 
     perClass.push({
@@ -1050,16 +1213,49 @@ export function computeCharacterSpellQuota(
     }
   }
 
+  const seenPreparedLeveledNames = new Set<string>();
+  let activePreparedBonusLeveled = 0;
+  for (const id of character.choices.preparedSpellIds) {
+    const sp = spellsById.get(id) ?? ctx.spells[id];
+    if (!sp) {
+      const fallbackKey = canonicalSpellKey(
+        id.replace(/_[a-z0-9]+$/i, '').replace(/-/g, ' '),
+      );
+      if (!seenPreparedLeveledNames.has(fallbackKey)) {
+        seenPreparedLeveledNames.add(fallbackKey);
+        if (bonusGrantedSpellNames.has(fallbackKey) || bonusSpellIds.has(id)) {
+          activePreparedBonusLeveled += 1;
+        }
+      }
+      continue;
+    }
+    if (sp.level === 0) continue;
+    const key = canonicalSpellKey(sp.name);
+    if (!seenPreparedLeveledNames.has(key)) {
+      seenPreparedLeveledNames.add(key);
+      if (bonusGrantedSpellNames.has(key) || bonusSpellIds.has(id)) {
+        activePreparedBonusLeveled += 1;
+      }
+    }
+  }
+
   const currentNonBonusLeveled = Math.max(0, seenLeveledNames.size - activeBonusLeveled);
+  const currentPreparedNonBonusLeveled = Math.max(
+    0,
+    seenPreparedLeveledNames.size - activePreparedBonusLeveled,
+  );
 
   if (!anyCaster) {
     return {
       hasKnownLimit: false,
       maxCantrips: null,
       maxKnownLeveled: null,
+      maxPreparedLeveled: null,
       currentCantrips: seenCantripNames.size,
       currentKnownLeveled: seenLeveledNames.size,
+      currentPreparedLeveled: seenPreparedLeveledNames.size,
       currentNonBonusLeveled,
+      currentPreparedNonBonusLeveled,
       bonusGrantedSpellNames,
       perClass,
       itemGrantedSpells,
@@ -1068,14 +1264,20 @@ export function computeCharacterSpellQuota(
   }
 
   return {
-    hasKnownLimit: !anyUncappedLeveled,
+    hasKnownLimit: !anyUncappedKnownLeveled,
     maxCantrips: totalMaxCantrips + activeBonusCantrips,
-    maxKnownLeveled: anyUncappedLeveled
+    maxKnownLeveled: anyUncappedKnownLeveled
       ? null
       : totalMaxKnownLeveled + activeBonusLeveled,
+    maxPreparedLeveled:
+      anyPreparedCap && !anyUncappedPrepared
+        ? totalMaxPreparedLeveled + activePreparedBonusLeveled
+        : null,
     currentCantrips: seenCantripNames.size,
     currentKnownLeveled: seenLeveledNames.size,
+    currentPreparedLeveled: seenPreparedLeveledNames.size,
     currentNonBonusLeveled,
+    currentPreparedNonBonusLeveled,
     bonusGrantedSpellNames,
     perClass,
     itemGrantedSpells,

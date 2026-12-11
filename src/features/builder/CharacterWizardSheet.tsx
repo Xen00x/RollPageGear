@@ -61,6 +61,11 @@ import { ABILITY_LABELS, SKILL_LABELS } from '@/engine/constants';
 import { computeCharacterSheet } from '@/engine/modifierPipeline';
 import {
   buildSpellNameIndex,
+  canonicalSpellKey,
+  getClassPreparedOrKnownLimit,
+  getEffectiveSubclassBonusSpells,
+  getEffectiveSubclassExpandedSpellNames,
+  getWizardSpellbookExpectedSize,
   hasClassSpellcastingAtLevel,
   resolveBonusSpellRef,
 } from '@/engine/spellLimits';
@@ -404,7 +409,11 @@ function firstEntrySnippet(entries: CompendiumClass['entries'] | undefined): str
   if (!entries || entries.length === 0) return '';
   for (const node of entries) {
     if (typeof node === 'string') {
-      return node.replace(/\{@[a-zA-Z]+\s+([^|}]+)(?:\|[^}]*)?\}/g, '$1');
+      return node.replace(
+        /\{@[a-zA-Z]+\s+([^|}]+)(?:\|([^|}]*))?(?:\|([^}]*))?\}/g,
+        (_m, first: string, _second?: string, third?: string) =>
+          third && third.trim().length > 0 ? third.trim() : first,
+      );
     }
   }
   return '';
@@ -713,6 +722,7 @@ export function CharacterWizardSheet({
         subclassId: undefined,
         selections: nextSelections,
         preparedSpellIds: [],
+        knownSpellIds: [],
       };
     });
   };
@@ -943,20 +953,79 @@ export function CharacterWizardSheet({
       return { cantrips: [] as CompendiumSpell[], level1: [] as CompendiumSpell[] };
     }
     const classNameLower = selectedClass.name.toLowerCase();
+    const expandedNames = getEffectiveSubclassExpandedSpellNames(
+      selectedSubclass ?? undefined,
+      1,
+    );
     const matching = spellsList.filter(
       (s) =>
         s.level <= 1 &&
-        s.classes.some((c) => c.trim().toLowerCase() === classNameLower),
+        (s.classes.some((c) => c.trim().toLowerCase() === classNameLower) ||
+          (s.level === 1 && expandedNames.has(canonicalSpellKey(s.name)))),
     );
     return {
       cantrips: matching.filter((s) => s.level === 0),
       level1: matching.filter((s) => s.level === 1),
     };
-  }, [selectedClass, hasLevelOneSpellcasting, spellsList]);
+  }, [selectedClass, selectedSubclass, hasLevelOneSpellcasting, spellsList]);
+
+  const isWizardSelected =
+    selectedClass?.name.trim().toLowerCase() === 'wizard';
+  const wizardExpectedSpellbook = isWizardSelected ? getWizardSpellbookExpectedSize(1) : 0;
+  const wizardMaxPrepared = React.useMemo(() => {
+    if (!isWizardSelected || !selectedClass) return 0;
+    return (
+      getClassPreparedOrKnownLimit(
+        selectedClass,
+        selectedSubclass ?? undefined,
+        1,
+        draft.edition,
+        previewSheet.abilities.int.modifier,
+        selectedClass.id,
+        selectedSubclass?.id,
+      ) ?? 4
+    );
+  }, [
+    isWizardSelected,
+    selectedClass,
+    selectedSubclass,
+    draft.edition,
+    previewSheet.abilities.int.modifier,
+  ]);
+
+  const wizardSpellbookIds = React.useMemo(() => {
+    const combined = new Set<string>([
+      ...(draft.knownSpellIds ?? []),
+      ...draft.preparedSpellIds,
+    ]);
+    return Array.from(combined);
+  }, [draft.knownSpellIds, draft.preparedSpellIds]);
+
+  const wizardSpellbookLeveledIds = React.useMemo(
+    () =>
+      wizardSpellbookIds.filter((id) => {
+        const sp = spellsById[id];
+        return sp ? sp.level >= 1 : false;
+      }),
+    [wizardSpellbookIds, spellsById],
+  );
+
+  const wizardPreparedLeveledIds = React.useMemo(
+    () =>
+      draft.preparedSpellIds.filter((id) => {
+        const sp = spellsById[id];
+        return sp ? sp.level >= 1 : false;
+      }),
+    [draft.preparedSpellIds, spellsById],
+  );
 
   const subclassBonusLevel1Spells = React.useMemo(() => {
-    if (!selectedSubclass?.bonusSpells) return [] as CompendiumSpell[];
-    const refs = selectedSubclass.bonusSpells['1'] ?? [];
+    const effectiveBonus = getEffectiveSubclassBonusSpells(
+      selectedSubclass ?? undefined,
+      previewCharacter,
+    );
+    if (!effectiveBonus) return [] as CompendiumSpell[];
+    const refs = effectiveBonus['1'] ?? [];
     const byId = new Map<string, CompendiumSpell>(Object.entries(spellsById));
     const byName = buildSpellNameIndex(byId.values());
     const allowCrossEdition = (draft.rulesMode ?? 'strict') !== 'strict';
@@ -968,7 +1037,7 @@ export function CharacterWizardSheet({
       if (match) resolved.push(match);
     }
     return resolved;
-  }, [draft.edition, draft.rulesMode, selectedSubclass, spellsById]);
+  }, [draft.edition, draft.rulesMode, previewCharacter, selectedSubclass, spellsById]);
 
   const wizardValidation = React.useMemo(
     () =>
@@ -1512,7 +1581,7 @@ export function CharacterWizardSheet({
                       <Input
                         value={speciesSearch}
                         onChange={(e) => setSpeciesSearch(e.target.value)}
-                        placeholder="Search species (e.g. Tortle, Elf)..."
+                        placeholder="Search species (e.g. Elf, Dwarf, Human)..."
                         aria-label="Search species"
                         className="pl-9 text-base"
                       />
@@ -2275,7 +2344,22 @@ export function CharacterWizardSheet({
                       ? (draft.selections[`class:skills:${selectedClass.id}`] ?? [])
                       : [];
                     const bgSkills = selectedBackground?.skillProficiencies ?? [];
-                    const knownSkills = Array.from(new Set([...bgSkills, ...classSkills]));
+                    const speciesFixedSkills = selectedSpecies?.skillProficiencies ?? [];
+                    const speciesChosenSkills = draft.selections['species:skills'] ?? [];
+                    const extraTools =
+                      draft.edition === '2014' &&
+                      selectedClass?.name.trim().toLowerCase() === 'rogue'
+                        ? ["Thieves' Tools"]
+                        : [];
+                    const knownSkills = Array.from(
+                      new Set([
+                        ...bgSkills,
+                        ...speciesFixedSkills,
+                        ...speciesChosenSkills,
+                        ...classSkills,
+                        ...extraTools,
+                      ]),
+                    );
                     options = knownSkills.length > 0 ? knownSkills : [...SKILL_KEYS];
                   } else if (spec.kind === 'skill') {
                     options = [...SKILL_KEYS];
@@ -2715,16 +2799,39 @@ export function CharacterWizardSheet({
             <div className="space-y-6">
               {/* Spells */}
               <section className="space-y-3">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <Sparkles className="h-4 w-4 text-violet-400" />
                     <h3 className="font-fantasy text-sm font-bold uppercase tracking-wider text-[var(--fantasy-gold)]">
                       Starting Spells
                     </h3>
                   </div>
-                  <Badge variant="spell">
-                    Selected: {draft.preparedSpellIds.length}
-                  </Badge>
+                  {isWizardSelected ? (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge
+                        variant={
+                          wizardSpellbookLeveledIds.length >= wizardExpectedSpellbook
+                            ? 'emerald'
+                            : 'spell'
+                        }
+                      >
+                        Spellbook: {wizardSpellbookLeveledIds.length} / {wizardExpectedSpellbook}
+                      </Badge>
+                      <Badge
+                        variant={
+                          wizardPreparedLeveledIds.length > wizardMaxPrepared
+                            ? 'destructive'
+                            : 'spell'
+                        }
+                      >
+                        Prepared: {wizardPreparedLeveledIds.length} / {wizardMaxPrepared}
+                      </Badge>
+                    </div>
+                  ) : (
+                    <Badge variant="spell">
+                      Selected: {draft.preparedSpellIds.length}
+                    </Badge>
+                  )}
                 </div>
 
                 {!selectedClass ? (
@@ -2793,32 +2900,81 @@ export function CharacterWizardSheet({
                     {classSpells.level1.length > 0 && (
                       <div className="space-y-2">
                         <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                          1st-Level Spells
+                          {isWizardSelected
+                            ? `1st-Level Spellbook Spells (Choose ${wizardExpectedSpellbook}; auto-prepares up to ${wizardMaxPrepared})`
+                            : '1st-Level Spells'}
                         </h4>
                         <div className="flex flex-wrap gap-2">
                           {classSpells.level1.map((spell) => {
-                            const isChecked = draft.preparedSpellIds.includes(spell.id);
+                            const isInBook = isWizardSelected
+                              ? wizardSpellbookIds.includes(spell.id)
+                              : draft.preparedSpellIds.includes(spell.id);
+                            const isPrepared = draft.preparedSpellIds.includes(spell.id);
                             return (
                               <button
                                 key={spell.id}
                                 type="button"
                                 onClick={() =>
-                                  updateDraft((prev) => ({
-                                    ...prev,
-                                    preparedSpellIds: isChecked
-                                      ? prev.preparedSpellIds.filter((id) => id !== spell.id)
-                                      : [...prev.preparedSpellIds, spell.id],
-                                  }))
+                                  updateDraft((prev) => {
+                                    if (!isWizardSelected) {
+                                      const has = prev.preparedSpellIds.includes(spell.id);
+                                      return {
+                                        ...prev,
+                                        preparedSpellIds: has
+                                          ? prev.preparedSpellIds.filter((id) => id !== spell.id)
+                                          : [...prev.preparedSpellIds, spell.id],
+                                      };
+                                    }
+                                    const prevBook = Array.from(
+                                      new Set([
+                                        ...(prev.knownSpellIds ?? []),
+                                        ...prev.preparedSpellIds,
+                                      ]),
+                                    );
+                                    if (prevBook.includes(spell.id)) {
+                                      return {
+                                        ...prev,
+                                        knownSpellIds: prevBook.filter((id) => id !== spell.id),
+                                        preparedSpellIds: prev.preparedSpellIds.filter(
+                                          (id) => id !== spell.id,
+                                        ),
+                                      };
+                                    }
+                                    const currentPrepLeveled = prev.preparedSpellIds.filter(
+                                      (id) => (spellsById[id]?.level ?? 0) >= 1,
+                                    ).length;
+                                    const shouldAutoPrepare =
+                                      currentPrepLeveled < wizardMaxPrepared;
+                                    return {
+                                      ...prev,
+                                      knownSpellIds: [...prevBook, spell.id],
+                                      preparedSpellIds: shouldAutoPrepare
+                                        ? [...prev.preparedSpellIds, spell.id]
+                                        : prev.preparedSpellIds,
+                                    };
+                                  })
                                 }
                                 className={cn(
                                   'inline-flex min-h-[44px] items-center gap-1.5 rounded-[2px] border px-3 py-1.5 text-xs font-semibold transition-colors touch-manipulation',
-                                  isChecked
+                                  isInBook
                                     ? 'border-violet-400/80 bg-violet-500/20 text-violet-100'
                                     : 'border-[var(--fantasy-border-outer)]/80 bg-background/60 text-foreground/85',
                                 )}
                               >
-                                {isChecked && <Check className="h-3.5 w-3.5" />}
+                                {isInBook && <Check className="h-3.5 w-3.5" />}
                                 <span>{spell.name}</span>
+                                {isWizardSelected && isInBook && (
+                                  <span
+                                    className={cn(
+                                      'rounded px-1 text-[10px] font-bold',
+                                      isPrepared
+                                        ? 'bg-emerald-500/25 text-emerald-200'
+                                        : 'bg-background/80 text-muted-foreground',
+                                    )}
+                                  >
+                                    {isPrepared ? 'Prep' : 'Book'}
+                                  </span>
+                                )}
                                 {spell.concentration && (
                                   <span className="rounded bg-background/80 px-1 text-[10px] text-muted-foreground">
                                     C
@@ -2833,6 +2989,53 @@ export function CharacterWizardSheet({
                             );
                           })}
                         </div>
+
+                        {isWizardSelected && wizardSpellbookLeveledIds.length > 0 && (
+                          <div className="rounded-[3px] border border-emerald-500/35 bg-emerald-950/20 p-3 space-y-2">
+                            <div className="flex items-center justify-between gap-2 text-xs">
+                              <span className="font-semibold text-emerald-200">
+                                Prepared Today (tap to prepare/unprepare from your Spellbook):
+                              </span>
+                              <span className="font-mono text-emerald-300">
+                                {wizardPreparedLeveledIds.length} / {wizardMaxPrepared}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {wizardSpellbookLeveledIds.map((spId) => {
+                                const sp = spellsById[spId];
+                                if (!sp) return null;
+                                const isPrep = draft.preparedSpellIds.includes(spId);
+                                const atLimit =
+                                  !isPrep &&
+                                  wizardPreparedLeveledIds.length >= wizardMaxPrepared;
+                                return (
+                                  <button
+                                    key={`prep-${spId}`}
+                                    type="button"
+                                    disabled={atLimit}
+                                    onClick={() =>
+                                      updateDraft((prev) => ({
+                                        ...prev,
+                                        preparedSpellIds: prev.preparedSpellIds.includes(spId)
+                                          ? prev.preparedSpellIds.filter((id) => id !== spId)
+                                          : [...prev.preparedSpellIds, spId],
+                                      }))
+                                    }
+                                    className={cn(
+                                      'inline-flex min-h-[36px] items-center gap-1 rounded-[2px] border px-2.5 py-1 text-xs font-semibold transition-colors touch-manipulation disabled:opacity-45',
+                                      isPrep
+                                        ? 'border-emerald-400/80 bg-emerald-500/20 text-emerald-100'
+                                        : 'border-[var(--fantasy-border-outer)]/80 bg-background/60 text-muted-foreground',
+                                    )}
+                                  >
+                                    {isPrep && <Check className="h-3 w-3" />}
+                                    <span>{sp.name}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>

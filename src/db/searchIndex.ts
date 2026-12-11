@@ -468,6 +468,14 @@ function matchesFilters(doc: IndexedDocument, filters?: SearchFilters): boolean 
   }
 
   if (
+    filters.source !== undefined &&
+    filters.source.trim() !== '' &&
+    doc.source.trim().toLowerCase() !== filters.source.trim().toLowerCase()
+  ) {
+    return false;
+  }
+
+  if (
     filters.school !== undefined &&
     (doc.entityType !== 'spell' || doc.school !== filters.school)
   ) {

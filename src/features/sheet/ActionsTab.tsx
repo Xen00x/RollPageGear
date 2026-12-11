@@ -6,16 +6,20 @@ import {
   Dices,
   Flame,
   RotateCcw,
+  Search,
   ShieldAlert,
   Sparkles,
   Swords,
+  X,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
 import { getRulesMode } from '@/engine/characterValidator';
 import { TOGGLE_DEFINITIONS } from '@/engine/constants';
 import { EntryRenderer, resolveCompendiumReference } from '@/engine/entryRenderer';
+import { QuickRollModeToggle } from '@/features/dice/QuickRollModeToggle';
 import { useRollStore } from '@/features/dice/rollStore';
 import { EmptyCharacterState } from '@/features/sheet/EmptyCharacterState';
 import { ClassResourceTracker } from '@/features/sheet/ClassResourceTracker';
@@ -195,7 +199,7 @@ const WEAPON_MASTERY_FALLBACK: Record<string, string> = {
     'Topple: On a hit, force the target to succeed on a Constitution saving throw (DC 8 + PB + ability mod) or fall Prone.',
   push: 'Push: On a hit, push a Large or smaller creature up to 10 feet straight away from you.',
   cleave:
-    'Cleave: On a hit, make a melee attack roll with this weapon against a second creature within 5 feet (no ability mod to damage).',
+    'Cleave (1/turn): On a hit, make a melee attack roll with this weapon against a second creature within 5 feet (do not add your ability modifier to the damage unless that modifier is negative).',
 };
 
 const FEATURE_CATEGORY_LABELS: Record<FeatureCategory, string> = {
@@ -217,6 +221,7 @@ export function ActionsTab({ api }: ActionsTabProps): React.JSX.Element {
 
   const [critMode, setCritMode] = React.useState(false);
   const [featureFilter, setFeatureFilter] = React.useState<FeatureCategory>('all');
+  const [featureQuery, setFeatureQuery] = React.useState('');
   const [expandedFeatureIds, setExpandedFeatureIds] = React.useState<Record<string, boolean>>({});
   const [activeMasteryInfo, setActiveMasteryInfo] = React.useState<{
     name: string;
@@ -349,16 +354,45 @@ export function ActionsTab({ api }: ActionsTabProps): React.JSX.Element {
   const hasRogueLevels = character.choices.classes.some((c) =>
     (ctx.classes[c.classId]?.name ?? c.classId).toLowerCase().includes('rogue'),
   );
+  const hasNickMastery = sheet.attacks.some(
+    (a) => a.mastery?.trim().toLowerCase() === 'nick',
+  );
+  const hasCleaveMastery = sheet.attacks.some(
+    (a) => a.mastery?.trim().toLowerCase() === 'cleave',
+  );
+  const hasSpellcasting = sheet.spellcasting.classes.length > 0;
+  const activeConditionSet = new Set(
+    character.state.activeConditions.map((c) => c.trim().toLowerCase()),
+  );
+  const hasConditionAttackDisadv =
+    activeConditionSet.has('poisoned') ||
+    activeConditionSet.has('blinded') ||
+    activeConditionSet.has('frightened') ||
+    activeConditionSet.has('prone') ||
+    activeConditionSet.has('restrained') ||
+    (character.edition === '2014' && sheet.exhaustionLevel >= 3);
+  const hasInvisibleAdv = activeConditionSet.has('invisible');
+  const hasBless = activeToggleSet.has('bless');
   const turnState = character.state.turnState ?? {};
   const standardActions =
     character.edition === '2024' ? STANDARD_ACTIONS_2024 : STANDARD_ACTIONS_2014;
   const movementUsed = turnState.movementUsed ?? 0;
   const movementRemaining = Math.max(0, sheet.speed.walk - movementUsed);
 
-  const filteredFeatures =
-    featureFilter === 'all'
-      ? features
-      : features.filter((item) => item.category === featureFilter);
+  const normalizedFeatureQuery = featureQuery.trim().toLowerCase();
+  const filteredFeatures = features.filter((item) => {
+    if (featureFilter !== 'all' && item.category !== featureFilter) {
+      return false;
+    }
+    if (!normalizedFeatureQuery) return true;
+    return (
+      item.name.toLowerCase().includes(normalizedFeatureQuery) ||
+      item.sourceBadge.toLowerCase().includes(normalizedFeatureQuery)
+    );
+  });
+  const allFilteredExpanded =
+    filteredFeatures.length > 0 &&
+    filteredFeatures.every((item) => Boolean(expandedFeatureIds[item.id]));
 
   const toggleFeatureExpanded = (featureId: string): void => {
     setExpandedFeatureIds((prev) => ({
@@ -443,9 +477,15 @@ export function ActionsTab({ api }: ActionsTabProps): React.JSX.Element {
                   : []),
                 ...(character.edition === '2024'
                   ? [
-                      { key: 'nickUsed' as const, label: 'Nick (1/turn)' },
-                      { key: 'cleaveUsed' as const, label: 'Cleave (1/turn)' },
-                      { key: 'spellSlotSpentThisTurn' as const, label: 'Spell Slot (1/turn)' },
+                      ...(hasNickMastery
+                        ? [{ key: 'nickUsed' as const, label: 'Nick (1/turn)' }]
+                        : []),
+                      ...(hasCleaveMastery
+                        ? [{ key: 'cleaveUsed' as const, label: 'Cleave (1/turn)' }]
+                        : []),
+                      ...(hasSpellcasting
+                        ? [{ key: 'spellSlotSpentThisTurn' as const, label: 'Spell Slot (1/turn)' }]
+                        : []),
                     ]
                   : []),
               ] as {
@@ -491,11 +531,42 @@ export function ActionsTab({ api }: ActionsTabProps): React.JSX.Element {
               -5 ft.
             </button>
           </div>
+          {turnState.concentratingSpell ? (
+            <div className="flex items-center justify-between gap-2 rounded-[2px] border border-violet-500/55 bg-violet-950/45 px-2.5 py-1.5 text-xs text-violet-100">
+              <button
+                type="button"
+                onClick={() =>
+                  void openEntityByReference(
+                    {
+                      kind: 'spell',
+                      name: turnState.concentratingSpell as string,
+                      displayText: turnState.concentratingSpell as string,
+                    },
+                    character.edition,
+                  )
+                }
+                className="inline-flex min-w-0 flex-1 items-center gap-1.5 text-left hover:underline"
+              >
+                <Sparkles className="h-3.5 w-3.5 shrink-0 text-violet-300" />
+                <span className="truncate">
+                  Concentrating: <strong>{turnState.concentratingSpell}</strong>
+                </span>
+              </button>
+              <button
+                type="button"
+                aria-label="Drop Concentration"
+                onClick={() => void api.updateTurnState?.({ concentratingSpell: null })}
+                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[2px] text-violet-200 hover:bg-white/10"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ) : null}
         </section>
 
         {/* Weapon Attacks & Crit Mode Header */}
       <section aria-label="Weapon Attacks" className="space-y-2.5">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Swords className="h-4 w-4 text-[var(--fantasy-gold)]" />
             <h2 className="font-fantasy text-xs font-semibold uppercase tracking-widest text-[var(--fantasy-gold)]">
@@ -503,19 +574,22 @@ export function ActionsTab({ api }: ActionsTabProps): React.JSX.Element {
             </h2>
           </div>
 
-          {/* Crit Toggle Button */}
-          <button
-            type="button"
-            aria-pressed={critMode}
-            onClick={() => setCritMode((prev) => !prev)}
-            className={cn(
-              'inline-flex min-h-[44px] items-center gap-1.5 px-3.5 text-xs transition-all touch-manipulation',
-              critMode ? 'fantasy-btn-danger' : 'fantasy-btn-iron',
-            )}
-          >
-            <Flame className={cn('h-3.5 w-3.5', critMode ? 'text-red-200' : 'text-[var(--fantasy-gold)]')} />
-            <span>{critMode ? 'Crit ×2' : 'Normal Damage'}</span>
-          </button>
+          <div className="flex items-center gap-1.5">
+            <QuickRollModeToggle />
+            {/* Crit Toggle Button */}
+            <button
+              type="button"
+              aria-pressed={critMode}
+              onClick={() => setCritMode((prev) => !prev)}
+              className={cn(
+                'inline-flex min-h-[38px] items-center gap-1.5 px-3 text-xs transition-all touch-manipulation',
+                critMode ? 'fantasy-btn-danger' : 'fantasy-btn-iron',
+              )}
+            >
+              <Flame className={cn('h-3.5 w-3.5', critMode ? 'text-red-200' : 'text-[var(--fantasy-gold)]')} />
+              <span>{critMode ? 'Crit ×2' : 'Normal'}</span>
+            </button>
+          </div>
         </div>
 
         {activeMasteryInfo ? (
@@ -626,14 +700,30 @@ export function ActionsTab({ api }: ActionsTabProps): React.JSX.Element {
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
-                      onClick={() =>
+                      onClick={() => {
+                        const hasAdv = useRecklessAdv || hasInvisibleAdv;
+                        const hasDisadv =
+                          hasConditionAttackDisadv || Boolean(attack.attackDisadvantage);
+                        const effectiveAdv =
+                          hasAdv && !hasDisadv
+                            ? 'advantage'
+                            : hasDisadv && !hasAdv
+                              ? 'disadvantage'
+                              : undefined;
+                        const blessRoll = hasBless
+                          ? Math.floor(Math.random() * 4) + 1
+                          : 0;
                         useRollStore.getState().rollCheckAction({
-                          label: `${attack.name}: Attack`,
-                          bonus: attack.attackBonus,
-                          advantageMode: useRecklessAdv ? 'advantage' : undefined,
+                          label:
+                            blessRoll > 0
+                              ? `${attack.name}: Attack (+${blessRoll} Bless)`
+                              : `${attack.name}: Attack`,
+                          bonus: attack.attackBonus + blessRoll,
+                          advantageMode: effectiveAdv,
+                          critThreshold: attack.critThreshold,
                           characterId: character.id,
-                        })
-                      }
+                        });
+                      }}
                       className="fantasy-btn-primary flex min-h-[44px] items-center justify-between rounded-[2px] px-3 transition-all active:scale-[0.98] touch-manipulation"
                     >
                       <span className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide">
@@ -711,6 +801,50 @@ export function ActionsTab({ api }: ActionsTabProps): React.JSX.Element {
           <h3 className="font-fantasy text-xs font-semibold uppercase tracking-widest text-[var(--fantasy-gold)]">
             Features &amp; Traits ({filteredFeatures.length})
           </h3>
+          {filteredFeatures.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => {
+                if (allFilteredExpanded) {
+                  setExpandedFeatureIds({});
+                } else {
+                  const next: Record<string, boolean> = {};
+                  for (const item of filteredFeatures) {
+                    next[item.id] = true;
+                  }
+                  setExpandedFeatureIds(next);
+                }
+              }}
+              className="min-h-[32px] px-2 text-xs font-semibold text-[var(--fantasy-gold)] hover:underline touch-manipulation"
+            >
+              {allFilteredExpanded ? 'Collapse All' : 'Expand All'}
+            </button>
+          ) : null}
+        </div>
+
+        <div className="relative">
+          <Search
+            aria-hidden="true"
+            className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--fantasy-muted)]"
+          />
+          <Input
+            type="search"
+            value={featureQuery}
+            onChange={(e) => setFeatureQuery(e.target.value)}
+            placeholder="Filter features & traits..."
+            aria-label="Filter features and traits"
+            className="min-h-[40px] pl-8 pr-10 text-sm"
+          />
+          {featureQuery.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => setFeatureQuery('')}
+              aria-label="Clear features filter"
+              className="absolute right-0 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center text-[var(--fantasy-muted)] hover:text-foreground"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          ) : null}
         </div>
 
         <div className="flex flex-wrap gap-1.5">

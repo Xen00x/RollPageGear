@@ -34,6 +34,8 @@ import {
   type StatModifier,
 } from '@/db/schemas';
 
+import { resolveSrdOptionalFeature } from '@/etl/srdOptionalFeatures';
+
 export type RawRecord = Record<string, unknown>;
 
 export const OFFICIAL_WOTC_SOURCES: ReadonlySet<string> = new Set([
@@ -779,12 +781,16 @@ function extractSkillChoices(rawSkills: unknown): { count: number; from: SkillKe
 }
 
 const EQUIPMENT_TYPE_LABELS: Readonly<Record<string, string>> = {
-  focusSpellcastingArcane: 'Arcane Focus',
-  focusSpellcastingHoly: 'Holy Symbol',
-  focusSpellcastingDruidic: 'Druidic Focus',
+  focusSpellcastingArcane: 'Orb',
+  focusSpellcastingHoly: 'Amulet',
+  focusSpellcastingDruidic: 'Sprig of Mistletoe',
   instrumentMusical: 'Lute',
   setGaming: 'Dice Set',
   toolArtisan: "Carpenter's Tools",
+  weaponMartial: 'Longsword',
+  weaponMartialMelee: 'Longsword',
+  weaponSimple: 'Quarterstaff',
+  weaponSimpleMelee: 'Mace',
 };
 
 function formatEquipmentEntry(entry: unknown): string | null {
@@ -936,7 +942,7 @@ function extractStartingEquipment(raw: RawRecord): string[] {
   return [];
 }
 
-const SRD_2024_SIMPLE_WEAPONS = [
+const SRD_2024_SIMPLE_MELEE_WEAPONS = [
   'Club',
   'Dagger',
   'Greatclub',
@@ -947,13 +953,17 @@ const SRD_2024_SIMPLE_WEAPONS = [
   'Quarterstaff',
   'Sickle',
   'Spear',
+];
+
+const SRD_2024_SIMPLE_WEAPONS = [
+  ...SRD_2024_SIMPLE_MELEE_WEAPONS,
   'Dart',
   'Light Crossbow',
   'Shortbow',
   'Sling',
 ];
 
-const SRD_2024_MARTIAL_WEAPONS = [
+const SRD_2024_MARTIAL_MELEE_WEAPONS = [
   'Battleaxe',
   'Flail',
   'Glaive',
@@ -972,12 +982,21 @@ const SRD_2024_MARTIAL_WEAPONS = [
   'Warhammer',
   'War Pick',
   'Whip',
+];
+
+const SRD_2024_MARTIAL_WEAPONS = [
+  ...SRD_2024_MARTIAL_MELEE_WEAPONS,
   'Blowgun',
   'Hand Crossbow',
   'Heavy Crossbow',
   'Longbow',
   'Musket',
   'Pistol',
+];
+
+const SRD_2024_MELEE_WEAPONS = [
+  ...SRD_2024_SIMPLE_MELEE_WEAPONS,
+  ...SRD_2024_MARTIAL_MELEE_WEAPONS,
 ];
 
 const SRD_2024_ROGUE_MASTERY_WEAPONS = [
@@ -989,37 +1008,115 @@ const SRD_2024_ROGUE_MASTERY_WEAPONS = [
   'Hand Crossbow',
 ];
 
+const SRD_2024_FIGHTING_STYLES = [
+  'Archery',
+  'Defense',
+  'Great Weapon Fighting',
+  'Two-Weapon Fighting',
+];
+
+interface FeatureNormalizeOptions {
+  rawFeatsByKey?: ReadonlyMap<string, RawRecord>;
+  rawOptionalFeaturesByKey?: ReadonlyMap<string, RawRecord>;
+  srdOnly?: boolean;
+  filterOfficialOnly?: boolean;
+}
+
+function collectDynamicFightingStyles(
+  className: string,
+  edition: Edition,
+  options?: FeatureNormalizeOptions,
+): string[] | null {
+  if (options?.srdOnly) return null;
+  const clsLower = className.trim().toLowerCase();
+
+  if (edition === '2024' && options?.rawFeatsByKey && options.rawFeatsByKey.size > 0) {
+    const allowedCats = new Set<string>(['FS']);
+    if (clsLower === 'paladin') allowedCats.add('FS:P');
+    if (clsLower === 'ranger') allowedCats.add('FS:R');
+    const names = new Set<string>();
+    for (const feat of options.rawFeatsByKey.values()) {
+      const src = asString(feat.source);
+      if (resolveRecordEdition(feat, src) !== '2024') continue;
+      const cat = typeof feat.category === 'string' ? feat.category.trim().toUpperCase() : '';
+      if (allowedCats.has(cat)) {
+        const name = asString(feat.name).trim();
+        if (name) names.add(name);
+      }
+    }
+    if (names.size > 0) {
+      return Array.from(names).sort((a, b) => a.localeCompare(b));
+    }
+  }
+
+  if (
+    edition === '2014' &&
+    options?.rawOptionalFeaturesByKey &&
+    options.rawOptionalFeaturesByKey.size > 0
+  ) {
+    const targetTag =
+      clsLower === 'paladin'
+        ? 'FS:P'
+        : clsLower === 'ranger'
+          ? 'FS:R'
+          : clsLower === 'bard'
+            ? 'FS:B'
+            : 'FS:F';
+    const names = new Set<string>();
+    for (const opt of options.rawOptionalFeaturesByKey.values()) {
+      const fTypes = Array.isArray(opt.featureType)
+        ? opt.featureType.filter((t): t is string => typeof t === 'string')
+        : [];
+      if (fTypes.some((t) => t.trim().toUpperCase() === targetTag)) {
+        const name = asString(opt.name).trim();
+        if (name) names.add(name);
+      }
+    }
+    if (names.size > 0) {
+      return Array.from(names).sort((a, b) => a.localeCompare(b));
+    }
+  }
+
+  return null;
+}
+
 function synthesizeClassFeatureChoiceSpec(
   classId: string,
   className: string,
   edition: Edition,
   featureName: string,
   level: number,
+  options?: FeatureNormalizeOptions,
 ): FeatureEntry['choiceSpec'] | undefined {
   const clsLower = className.trim().toLowerCase();
   const featLower = featureName.trim().toLowerCase();
 
   if (featLower === 'fighting style') {
+    const dynamicStyles = collectDynamicFightingStyles(className, edition, options);
     let from: string[];
-    if (clsLower === 'paladin') {
-      from =
-        edition === '2024'
-          ? ['Defense', 'Dueling', 'Great Weapon Fighting', 'Two-Weapon Fighting']
-          : ['Defense', 'Dueling', 'Great Weapon Fighting', 'Protection'];
+    if (dynamicStyles) {
+      from = dynamicStyles;
+    } else if (edition === '2024') {
+      if (clsLower === 'paladin') {
+        from = [...SRD_2024_FIGHTING_STYLES, 'Blessed Warrior'];
+      } else if (clsLower === 'ranger') {
+        from = [...SRD_2024_FIGHTING_STYLES, 'Druidic Warrior'];
+      } else {
+        from = [...SRD_2024_FIGHTING_STYLES];
+      }
+    } else if (clsLower === 'paladin') {
+      from = ['Defense', 'Dueling', 'Great Weapon Fighting', 'Protection'];
     } else if (clsLower === 'ranger') {
       from = ['Archery', 'Defense', 'Dueling', 'Two-Weapon Fighting'];
     } else {
-      from =
-        edition === '2024'
-          ? ['Archery', 'Defense', 'Dueling', 'Great Weapon Fighting', 'Two-Weapon Fighting']
-          : [
-              'Archery',
-              'Defense',
-              'Dueling',
-              'Great Weapon Fighting',
-              'Protection',
-              'Two-Weapon Fighting',
-            ];
+      from = [
+        'Archery',
+        'Defense',
+        'Dueling',
+        'Great Weapon Fighting',
+        'Protection',
+        'Two-Weapon Fighting',
+      ];
     }
     return {
       id: `${classId}_fighting_style_l${level}`,
@@ -1041,13 +1138,13 @@ function synthesizeClassFeatureChoiceSpec(
     };
   }
 
-  if (edition === '2024' && clsLower === 'ranger' && featLower === 'deft explorer' && level === 1) {
+  if (edition === '2024' && clsLower === 'ranger' && featLower === 'deft explorer' && level === 2) {
     return {
-      id: `${classId}_deft_explorer_expertise_l1`,
+      id: `${classId}_deft_explorer_expertise_l2`,
       label: 'Deft Explorer (Expertise)',
       kind: 'expertise',
       count: 1,
-      requiredLevel: 1,
+      requiredLevel: 2,
     };
   }
 
@@ -1065,9 +1162,11 @@ function synthesizeClassFeatureChoiceSpec(
   if (edition === '2024' && featLower === 'weapon mastery' && level === 1) {
     const count = clsLower === 'fighter' ? 3 : 2;
     const from =
-      clsLower === 'rogue'
-        ? SRD_2024_ROGUE_MASTERY_WEAPONS
-        : [...SRD_2024_SIMPLE_WEAPONS, ...SRD_2024_MARTIAL_WEAPONS];
+      clsLower === 'barbarian'
+        ? SRD_2024_MELEE_WEAPONS
+        : clsLower === 'rogue'
+          ? SRD_2024_ROGUE_MASTERY_WEAPONS
+          : [...SRD_2024_SIMPLE_WEAPONS, ...SRD_2024_MARTIAL_WEAPONS];
     return {
       id: `${classId}_weapon_mastery_l1`,
       label: 'Weapon Mastery',
@@ -1136,11 +1235,126 @@ function synthesizeClassFeatureChoiceSpec(
   return undefined;
 }
 
+function synthesizeSubclassFeatureChoiceSpec(
+  subclassId: string,
+  shortName: string,
+  edition: Edition,
+  featureName: string,
+  level: number,
+  options?: FeatureNormalizeOptions,
+): FeatureEntry['choiceSpec'] | undefined {
+  const subLower = shortName.trim().toLowerCase();
+  const featLower = featureName.trim().toLowerCase();
+
+  if (subLower === 'land' && edition === '2014' && featLower === 'circle spells' && level === 2) {
+    return {
+      id: `${subclassId}_land_l2`,
+      label: 'Circle of the Land Terrain',
+      kind: 'featureOption',
+      count: 1,
+      from: ['Arctic', 'Coast', 'Desert', 'Forest', 'Grassland', 'Mountain', 'Swamp', 'Underdark'],
+      requiredLevel: 2,
+    };
+  }
+
+  if (
+    subLower === 'land' &&
+    edition === '2024' &&
+    featLower === 'circle of the land spells' &&
+    level === 3
+  ) {
+    return {
+      id: `${subclassId}_land_l3`,
+      label: 'Circle of the Land Terrain',
+      kind: 'featureOption',
+      count: 1,
+      from: ['Arid Land', 'Polar Land', 'Temperate Land', 'Tropical Land'],
+      requiredLevel: 3,
+    };
+  }
+
+  if (subLower === 'champion' && featLower === 'additional fighting style') {
+    const dynamicStyles = collectDynamicFightingStyles('Fighter', edition, options);
+    return {
+      id: `${subclassId}_additional_fighting_style_l${level}`,
+      label: 'Additional Fighting Style',
+      kind: 'fightingStyle',
+      count: 1,
+      from:
+        dynamicStyles ??
+        (edition === '2024'
+          ? [...SRD_2024_FIGHTING_STYLES]
+          : [
+              'Archery',
+              'Defense',
+              'Dueling',
+              'Great Weapon Fighting',
+              'Protection',
+              'Two-Weapon Fighting',
+            ]),
+      requiredLevel: level,
+    };
+  }
+
+  if (subLower === 'hunter') {
+    if (featLower === "hunter's prey" && level === 3) {
+      return {
+        id: `${subclassId}_hunters_prey_l3`,
+        label: "Hunter's Prey",
+        kind: 'featureOption',
+        count: 1,
+        from:
+          edition === '2024'
+            ? ['Colossus Slayer', 'Horde Breaker']
+            : ['Colossus Slayer', 'Giant Killer', 'Horde Breaker'],
+        requiredLevel: 3,
+      };
+    }
+    if (featLower === 'defensive tactics' && level === 7) {
+      return {
+        id: `${subclassId}_defensive_tactics_l7`,
+        label: 'Defensive Tactics',
+        kind: 'featureOption',
+        count: 1,
+        from:
+          edition === '2024'
+            ? ['Escape the Horde', 'Multiattack Defense']
+            : ['Escape the Horde', 'Multiattack Defense', 'Steel Will'],
+        requiredLevel: 7,
+      };
+    }
+    if (edition === '2014' && featLower === 'multiattack' && level === 11) {
+      return {
+        id: `${subclassId}_multiattack_l11`,
+        label: 'Multiattack',
+        kind: 'featureOption',
+        count: 1,
+        from: ['Volley', 'Whirlwind Attack'],
+        requiredLevel: 11,
+      };
+    }
+    if (edition === '2014' && featLower === "superior hunter's defense" && level === 15) {
+      return {
+        id: `${subclassId}_superior_hunters_defense_l15`,
+        label: "Superior Hunter's Defense",
+        kind: 'featureOption',
+        count: 1,
+        from: ['Evasion', 'Stand Against the Tide', 'Uncanny Dodge'],
+        requiredLevel: 15,
+      };
+    }
+  }
+
+  return undefined;
+}
+
 function normalizeFeaturesByLevel(
   rawFeaturesByLevel: unknown,
   rawFeatureArray: RawRecord[],
   classOrSubPrefix: string,
   classContext?: { className: string; edition: Edition },
+  subclassContext?: { shortName: string; edition: Edition },
+  options?: FeatureNormalizeOptions,
 ): Record<string, FeatureEntry[]> {
   if (isRecord(rawFeaturesByLevel)) {
     const out: Record<string, FeatureEntry[]> = {};
@@ -1168,8 +1382,18 @@ function normalizeFeaturesByLevel(
                       classContext.edition,
                       name,
                       level,
+                      options,
                     )
-                  : undefined),
+                  : subclassContext
+                    ? synthesizeSubclassFeatureChoiceSpec(
+                        classOrSubPrefix,
+                        subclassContext.shortName,
+                        subclassContext.edition,
+                        name,
+                        level,
+                        options,
+                      )
+                    : undefined),
             };
           });
       }
@@ -1201,8 +1425,18 @@ function normalizeFeaturesByLevel(
               classContext.edition,
               name,
               level,
+              options,
             )
-          : undefined),
+          : subclassContext
+            ? synthesizeSubclassFeatureChoiceSpec(
+                classOrSubPrefix,
+                subclassContext.shortName,
+                subclassContext.edition,
+                name,
+                level,
+                options,
+              )
+            : undefined),
     });
     out[key] = list;
   }
@@ -1223,12 +1457,110 @@ function inferDefaultSubclassLevel(className: string, edition: Edition): number 
   return 3;
 }
 
+function expandSharedRefNodes(
+  node: unknown,
+  edition: Edition,
+  options?: FeatureNormalizeOptions,
+  visitedOptional = new Set<string>(),
+): unknown {
+  const rawFeatsByKey = options?.rawFeatsByKey;
+  const rawOptionalFeaturesByKey = options?.srdOnly ? undefined : options?.rawOptionalFeaturesByKey;
+  const srdOnly = options?.srdOnly ?? false;
+
+  if (Array.isArray(node)) {
+    return node
+      .map((child) => expandSharedRefNodes(child, edition, options, visitedOptional))
+      .filter((child) => child !== null && child !== undefined);
+  }
+  if (!isRecord(node)) {
+    return node;
+  }
+  if (node.type === 'refOptionalfeature' && typeof node.optionalfeature === 'string') {
+    const parts = node.optionalfeature.split('|');
+    const optName = (parts[0] ?? '').trim().toLowerCase();
+    const explicitSrc = parts[1]?.trim();
+    if (options?.filterOfficialOnly && explicitSrc && !isOfficialWotcSource(explicitSrc)) {
+      return null;
+    }
+    if (!srdOnly && rawOptionalFeaturesByKey) {
+      const optSrc = (explicitSrc && explicitSrc.length > 0
+        ? explicitSrc
+        : edition === '2024'
+          ? 'XPHB'
+          : 'PHB'
+      )
+        .trim()
+        .toLowerCase();
+      const lookupKey = `${optName}|${optSrc}`;
+      if (optName && !visitedOptional.has(lookupKey)) {
+        const rawOpt =
+          rawOptionalFeaturesByKey.get(lookupKey) ??
+          rawOptionalFeaturesByKey.get(`${optName}|${edition}`) ??
+          rawOptionalFeaturesByKey.get(`${optName}|*`);
+        if (rawOpt) {
+          const nextVisited = new Set(visitedOptional);
+          nextVisited.add(lookupKey);
+          return {
+            type: 'entries',
+            name: asString(rawOpt.name, parts[0] ?? 'Optional Feature'),
+            entries: expandSharedRefNodes(rawOpt.entries ?? [], edition, options, nextVisited),
+          };
+        }
+      }
+    }
+    const resolved = resolveSrdOptionalFeature(node.optionalfeature, edition);
+    if (resolved) {
+      return {
+        type: 'entries',
+        name: resolved.name,
+        entries: resolved.entries,
+      };
+    }
+    return srdOnly || options?.filterOfficialOnly ? null : node;
+  }
+  if (node.type === 'refFeat' && typeof node.feat === 'string') {
+    const parts = node.feat.split('|');
+    const explicitSrc = parts[1]?.trim();
+    if (options?.filterOfficialOnly && explicitSrc && !isOfficialWotcSource(explicitSrc)) {
+      return null;
+    }
+    const featName = (parts[0] ?? '').trim().toLowerCase();
+    const featSource = (explicitSrc && explicitSrc.length > 0
+      ? explicitSrc
+      : edition === '2024'
+        ? 'XPHB'
+        : 'PHB'
+    )
+      .trim()
+      .toLowerCase();
+    const resolved =
+      rawFeatsByKey?.get(`${featName}|${featSource}`) ??
+      rawFeatsByKey?.get(`${featName}|*`);
+    if (resolved) {
+      return {
+        type: 'entries',
+        name: asString(resolved.name, parts[0] ?? 'Feat'),
+        entries: expandSharedRefNodes(resolved.entries ?? [], edition, options, visitedOptional),
+      };
+    }
+    return srdOnly || options?.filterOfficialOnly ? null : node;
+  }
+  const copy: RawRecord = {};
+  for (const [k, v] of Object.entries(node)) {
+    copy[k] = expandSharedRefNodes(v, edition, options, visitedOptional);
+  }
+  return copy;
+}
+
 function matchClassFeaturesForClass(
   raw: RawRecord,
   className: string,
   classSource: string,
+  edition: Edition,
   classFeatures: RawRecord[],
+  options?: FeatureNormalizeOptions,
 ): RawRecord[] {
+  const srdOnly = options?.srdOnly ?? false;
   const byFullKey = new Map<string, RawRecord>();
   const bySimpleKey = new Map<string, RawRecord>();
 
@@ -1248,7 +1580,9 @@ function matchClassFeaturesForClass(
 
   const expandRefNodes = (node: unknown, visited: Set<string>): unknown => {
     if (Array.isArray(node)) {
-      return node.map((child) => expandRefNodes(child, visited));
+      return node
+        .map((child) => expandRefNodes(child, visited))
+        .filter((child) => child !== null && child !== undefined);
     }
     if (!isRecord(node)) {
       return node;
@@ -1283,7 +1617,10 @@ function matchClassFeaturesForClass(
           }
         }
       }
-      return node;
+      return srdOnly ? null : node;
+    }
+    if (node.type === 'refOptionalfeature' || node.type === 'refFeat') {
+      return expandSharedRefNodes(node, edition, options);
     }
     const copy: RawRecord = {};
     for (const [k, v] of Object.entries(node)) {
@@ -1359,6 +1696,7 @@ function matchClassFeaturesForClass(
 export function normalizeClass(
   raw: RawRecord,
   classFeatures: RawRecord[] = [],
+  options?: FeatureNormalizeOptions,
 ): CompendiumClass {
   const name = asString(raw.name, 'Unnamed Class');
   const source = asString(raw.source, 'PHB');
@@ -1434,7 +1772,9 @@ export function normalizeClass(
     raw,
     name,
     source,
+    edition,
     classFeatures,
+    options,
   );
 
   const featuresByLevel = normalizeFeaturesByLevel(
@@ -1442,6 +1782,8 @@ export function normalizeClass(
     matchingFeatures,
     id,
     { className: name, edition },
+    undefined,
+    options,
   );
 
   const spellcastingAbility = toAbilityKey(raw.spellcastingAbility) ?? undefined;
@@ -1510,9 +1852,13 @@ function matchSubclassFeaturesForSubclass(
   classSource: string,
   shortName: string,
   subclassSource: string,
+  edition: Edition,
   subclassFeatures: RawRecord[],
+  options?: FeatureNormalizeOptions,
 ): RawRecord[] {
+  const srdOnly = options?.srdOnly ?? false;
   const byKey = new Map<string, RawRecord>();
+  const bySimpleKey = new Map<string, RawRecord>();
   for (const feat of subclassFeatures) {
     const fName = asString(feat.name).trim().toLowerCase();
     const fClass = asString(feat.className).trim().toLowerCase();
@@ -1525,7 +1871,65 @@ function matchSubclassFeaturesForSubclass(
     if (!byKey.has(key)) {
       byKey.set(key, feat);
     }
+    const simpleKey = `${fName}|${fClass}|${fSub}|${fLevel}`;
+    if (!bySimpleKey.has(simpleKey)) {
+      bySimpleKey.set(simpleKey, feat);
+    }
   }
+
+  const expandRefNodes = (node: unknown, visited: Set<string>): unknown => {
+    if (Array.isArray(node)) {
+      return node
+        .map((child) => expandRefNodes(child, visited))
+        .filter((child) => child !== null && child !== undefined);
+    }
+    if (!isRecord(node)) {
+      return node;
+    }
+    if (node.type === 'refSubclassFeature' && typeof node.subclassFeature === 'string') {
+      const parts = node.subclassFeature.split('|');
+      const refName = (parts[0] ?? '').trim().toLowerCase();
+      const refClass = (parts[1] && parts[1].trim().length > 0 ? parts[1] : className)
+        .trim()
+        .toLowerCase();
+      const refClassSrc = (parts[2] && parts[2].trim().length > 0 ? parts[2] : classSource)
+        .trim()
+        .toLowerCase();
+      const refSub = (parts[3] && parts[3].trim().length > 0 ? parts[3] : shortName)
+        .trim()
+        .toLowerCase();
+      const refSubSrc = (parts[4] && parts[4].trim().length > 0 ? parts[4] : subclassSource)
+        .trim()
+        .toLowerCase();
+      const refLevel = Number(parts[5]);
+      if (refName && Number.isFinite(refLevel)) {
+        const fullKey = `${refName}|${refClass}|${refClassSrc}|${refSub}|${refSubSrc}|${refLevel}`;
+        if (!visited.has(fullKey)) {
+          const resolved =
+            byKey.get(fullKey) ??
+            bySimpleKey.get(`${refName}|${refClass}|${refSub}|${refLevel}`);
+          if (resolved) {
+            const nextVisited = new Set(visited);
+            nextVisited.add(fullKey);
+            return {
+              type: 'entries',
+              name: asString(resolved.name, parts[0] ?? 'Feature'),
+              entries: expandRefNodes(resolved.entries ?? [], nextVisited),
+            };
+          }
+        }
+      }
+      return srdOnly ? null : node;
+    }
+    if (node.type === 'refOptionalfeature' || node.type === 'refFeat') {
+      return expandSharedRefNodes(node, edition, options);
+    }
+    const copy: RawRecord = {};
+    for (const [k, v] of Object.entries(node)) {
+      copy[k] = expandRefNodes(v, visited);
+    }
+    return copy;
+  };
 
   const matched: RawRecord[] = [];
   const seen = new Set<string>();
@@ -1537,7 +1941,11 @@ function matchSubclassFeaturesForSubclass(
       return;
     }
     seen.add(dedupeKey);
-    matched.push(feat);
+    const expandedEntries = expandRefNodes(feat.entries ?? [], new Set([dedupeKey]));
+    matched.push({
+      ...feat,
+      entries: expandedEntries,
+    });
   };
 
   if (Array.isArray(raw.subclassFeatures)) {
@@ -1592,7 +2000,33 @@ function matchSubclassFeaturesForSubclass(
   return matched;
 }
 
-function extractBonusSpells(raw: RawRecord): Record<string, string[]> | undefined {
+function extractSpellMapLevels(
+  spellMap: RawRecord,
+  stripSlotPrefix = false,
+): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const [rawLvl, entries] of Object.entries(spellMap)) {
+    if (!Array.isArray(entries)) continue;
+    const normalizedLvl = stripSlotPrefix ? rawLvl.replace(/^s/i, '') : rawLvl;
+    const set = new Set<string>(out[normalizedLvl] ?? []);
+    for (const spellEntry of entries) {
+      if (typeof spellEntry === 'string') {
+        const clean = spellEntry.split('|')[0]?.trim();
+        if (clean) set.add(clean);
+      }
+    }
+    if (set.size > 0) {
+      out[normalizedLvl] = Array.from(set);
+    }
+  }
+  return out;
+}
+
+function extractSubclassSpells(raw: RawRecord): {
+  bonusSpells?: Record<string, string[]>;
+  bonusSpellsByOption?: Record<string, Record<string, string[]>>;
+  expandedSpells?: Record<string, string[]>;
+} {
   if (isRecord(raw.bonusSpells)) {
     const out: Record<string, string[]> = {};
     for (const [lvl, list] of Object.entries(raw.bonusSpells)) {
@@ -1600,40 +2034,82 @@ function extractBonusSpells(raw: RawRecord): Record<string, string[]> | undefine
         out[lvl] = asStringArray(list);
       }
     }
-    return out;
+    return {
+      bonusSpells: Object.keys(out).length > 0 ? out : undefined,
+      bonusSpellsByOption: isRecord(raw.bonusSpellsByOption)
+        ? (raw.bonusSpellsByOption as Record<string, Record<string, string[]>>)
+        : undefined,
+      expandedSpells: isRecord(raw.expandedSpells)
+        ? (raw.expandedSpells as Record<string, string[]>)
+        : undefined,
+    };
   }
 
-  if (!Array.isArray(raw.additionalSpells)) {
-    return undefined;
+  if (!Array.isArray(raw.additionalSpells) || raw.additionalSpells.length === 0) {
+    return {};
   }
 
-  const out: Record<string, Set<string>> = {};
-  for (const group of raw.additionalSpells) {
-    if (!isRecord(group)) continue;
-    for (const mapKey of ['prepared', 'known', 'innate', 'expanded'] as const) {
+  const validGroups = raw.additionalSpells.filter(isRecord);
+  const namedGroups = validGroups.filter(
+    (g) => typeof g.name === 'string' && g.name.trim().length > 0,
+  );
+  const isMultiOption = namedGroups.length > 1;
+
+  const bonusSpellsByOption: Record<string, Record<string, string[]>> = {};
+  const mergedBonus: Record<string, Set<string>> = {};
+  const mergedExpanded: Record<string, Set<string>> = {};
+
+  for (const group of validGroups) {
+    const groupName = typeof group.name === 'string' ? group.name.trim() : '';
+    const optionMap: Record<string, Set<string>> = {};
+
+    for (const mapKey of ['prepared', 'known', 'innate'] as const) {
       const spellMap = group[mapKey];
       if (!isRecord(spellMap)) continue;
-      for (const [lvl, entries] of Object.entries(spellMap)) {
-        if (!Array.isArray(entries)) continue;
-        const set = out[lvl] ?? new Set<string>();
-        for (const spellEntry of entries) {
-          if (typeof spellEntry === 'string') {
-            const clean = spellEntry.split('|')[0]?.trim();
-            if (clean) set.add(clean);
-          }
-        }
-        if (set.size > 0) {
-          out[lvl] = set;
-        }
+      const extracted = extractSpellMapLevels(spellMap, false);
+      for (const [lvl, names] of Object.entries(extracted)) {
+        const target = isMultiOption && groupName ? optionMap : mergedBonus;
+        const set = target[lvl] ?? new Set<string>();
+        for (const n of names) set.add(n);
+        if (set.size > 0) target[lvl] = set;
+      }
+    }
+
+    if (isMultiOption && groupName) {
+      const finalized: Record<string, string[]> = {};
+      for (const [lvl, set] of Object.entries(optionMap)) {
+        finalized[lvl] = Array.from(set);
+      }
+      if (Object.keys(finalized).length > 0) {
+        bonusSpellsByOption[groupName] = finalized;
+      }
+    }
+
+    if (isRecord(group.expanded)) {
+      const extracted = extractSpellMapLevels(group.expanded, true);
+      for (const [lvl, names] of Object.entries(extracted)) {
+        const set = mergedExpanded[lvl] ?? new Set<string>();
+        for (const n of names) set.add(n);
+        if (set.size > 0) mergedExpanded[lvl] = set;
       }
     }
   }
 
-  const result: Record<string, string[]> = {};
-  for (const [lvl, set] of Object.entries(out)) {
-    result[lvl] = Array.from(set);
+  const bonusSpells: Record<string, string[]> = {};
+  for (const [lvl, set] of Object.entries(mergedBonus)) {
+    bonusSpells[lvl] = Array.from(set);
   }
-  return Object.keys(result).length > 0 ? result : undefined;
+  const expandedSpells: Record<string, string[]> = {};
+  for (const [lvl, set] of Object.entries(mergedExpanded)) {
+    expandedSpells[lvl] = Array.from(set);
+  }
+
+  return {
+    bonusSpells: Object.keys(bonusSpells).length > 0 ? bonusSpells : undefined,
+    bonusSpellsByOption:
+      Object.keys(bonusSpellsByOption).length > 0 ? bonusSpellsByOption : undefined,
+    expandedSpells: Object.keys(expandedSpells).length > 0 ? expandedSpells : undefined,
+  };
 }
 
 /**
@@ -1642,6 +2118,7 @@ function extractBonusSpells(raw: RawRecord): Record<string, string[]> | undefine
 export function normalizeSubclass(
   raw: RawRecord,
   subclassFeatures: RawRecord[] = [],
+  options?: FeatureNormalizeOptions,
 ): CompendiumSubclass {
   const name = asString(raw.name, 'Unnamed Subclass');
   const source = asString(raw.source, 'PHB');
@@ -1658,14 +2135,21 @@ export function normalizeSubclass(
     classSource,
     shortName,
     source,
+    edition,
     subclassFeatures,
+    options,
   );
 
   const featuresByLevel = normalizeFeaturesByLevel(
     raw.featuresByLevel,
     matchingFeatures,
     id,
+    undefined,
+    { shortName, edition },
+    options,
   );
+
+  const { bonusSpells, bonusSpellsByOption, expandedSpells } = extractSubclassSpells(raw);
 
   return CompendiumSubclassSchema.parse({
     id,
@@ -1677,7 +2161,9 @@ export function normalizeSubclass(
     className,
     shortName,
     featuresByLevel,
-    bonusSpells: extractBonusSpells(raw),
+    bonusSpells,
+    bonusSpellsByOption,
+    expandedSpells,
   });
 }
 
@@ -1924,6 +2410,20 @@ export function normalizeBackground(
         for (const [k, v] of Object.entries(item)) {
           if (v === true) {
             toolProficiencies.push(titleCase(strip5eTags(k)));
+          } else if (typeof v === 'number' && v >= 1) {
+            const lowerKey = k.toLowerCase();
+            if (lowerKey === 'anygamingset') {
+              toolProficiencies.push('Gaming Set (Choice)');
+            } else if (lowerKey === 'anyartisanstool' || lowerKey === 'anyartisantool') {
+              toolProficiencies.push("Artisan's Tools (Choice)");
+            } else if (lowerKey === 'anymusicalinstrument') {
+              toolProficiencies.push('Musical Instrument (Choice)');
+            }
+          } else if (k === 'choose' && isRecord(v) && Array.isArray(v.from)) {
+            const opts = asStringArray(v.from).map((s) => titleCase(strip5eTags(s)));
+            if (opts.length > 0) {
+              toolProficiencies.push(`Choose: ${opts.join(' / ')}`);
+            }
           }
         }
       }
@@ -2030,6 +2530,92 @@ function normalizeFeatCategory(rawCategory: unknown, edition: Edition): FeatCate
   return edition === '2024' ? 'general' : 'standard';
 }
 
+function formatSinglePrerequisiteEntry(entry: RawRecord): {
+  level?: string;
+  abilities: string[];
+  others: string[];
+} {
+  let level: string | undefined;
+  const abilities: string[] = [];
+  const others: string[] = [];
+
+  if (typeof entry.level === 'number') {
+    level = `Level ${entry.level}+`;
+  } else if (isRecord(entry.level) && typeof entry.level.level === 'number') {
+    const clsName = isRecord(entry.level.class) ? asString(entry.level.class.name) : '';
+    level = clsName
+      ? `Level ${entry.level.level}+ ${clsName}`
+      : `Level ${entry.level.level}+`;
+  }
+  if (entry.spellcasting === true || entry.spellcasting2020 === true) {
+    others.push('Spellcasting or Pact Magic feature');
+  } else if (entry.pact === 'Chain' || entry.pact === 'Tome' || entry.pact === 'Blade') {
+    others.push(`Pact of the ${entry.pact}`);
+  }
+  if (Array.isArray(entry.feature)) {
+    const featNames = asStringArray(entry.feature)
+      .map((f) => strip5eTags(f).trim())
+      .filter((f) => f.length > 0);
+    if (featNames.length > 0) {
+      others.push(
+        featNames
+          .map((n) => (/\bfeature\b/i.test(n) ? n : `${n} feature`))
+          .join(' or '),
+      );
+    }
+  }
+  if (isRecord(entry.ability)) {
+    for (const [k, v] of Object.entries(entry.ability)) {
+      if (typeof v === 'number') {
+        abilities.push(`${k.toUpperCase()} ${v}+`);
+      }
+    }
+  } else if (Array.isArray(entry.ability)) {
+    const orTerms: string[] = [];
+    for (const abil of entry.ability) {
+      if (!isRecord(abil)) continue;
+      const andTerms: string[] = [];
+      for (const [k, v] of Object.entries(abil)) {
+        if (typeof v === 'number') {
+          andTerms.push(`${k.toUpperCase()} ${v}+`);
+        }
+      }
+      if (andTerms.length > 0) {
+        orTerms.push(andTerms.join(' and '));
+      }
+    }
+    if (orTerms.length > 0) {
+      abilities.push(orTerms.join(' or '));
+    }
+  }
+  if (Array.isArray(entry.race)) {
+    const raceNames = entry.race
+      .filter(isRecord)
+      .map((r) => asString(r.name))
+      .filter((n) => n.length > 0);
+    if (raceNames.length > 0) {
+      others.push(raceNames.join(' or '));
+    }
+  }
+  if (Array.isArray(entry.feat)) {
+    const featNames = asStringArray(entry.feat).map((f) => titleCase(f.split('|')[0] ?? f));
+    if (featNames.length > 0) {
+      others.push(featNames.join(' or '));
+    }
+  }
+  if (typeof entry.other === 'string' && entry.other.trim().length > 0) {
+    others.push(strip5eTags(entry.other.trim()));
+  } else if (
+    isRecord(entry.otherSummary) &&
+    typeof entry.otherSummary.entry === 'string' &&
+    entry.otherSummary.entry.trim().length > 0
+  ) {
+    others.push(strip5eTags(entry.otherSummary.entry.trim()));
+  }
+
+  return { level, abilities, others };
+}
+
 function formatPrerequisite(rawPrereq: unknown): string | undefined {
   if (typeof rawPrereq === 'string') {
     return rawPrereq;
@@ -2037,61 +2623,40 @@ function formatPrerequisite(rawPrereq: unknown): string | undefined {
   if (!Array.isArray(rawPrereq) || rawPrereq.length === 0) {
     return undefined;
   }
-  const first = rawPrereq[0];
-  if (!isRecord(first)) {
+  const records = rawPrereq.filter(isRecord);
+  if (records.length === 0) {
     return undefined;
   }
-  const parts: string[] = [];
-  if (typeof first.level === 'number') {
-    parts.push(`Level ${first.level}+`);
-  } else if (isRecord(first.level) && typeof first.level.level === 'number') {
-    const clsName = isRecord(first.level.class) ? asString(first.level.class.name) : '';
-    parts.push(
-      clsName
-        ? `Level ${first.level.level}+ ${clsName}`
-        : `Level ${first.level.level}+`,
-    );
+
+  const parsed = records.map(formatSinglePrerequisiteEntry);
+  if (parsed.length === 1) {
+    const only = parsed[0]!;
+    const parts = [
+      ...(only.level ? [only.level] : []),
+      ...only.abilities,
+      ...only.others,
+    ];
+    return parts.length > 0 ? parts.join(', ') : undefined;
   }
-  if (first.spellcasting === true || first.spellcasting2020 === true) {
-    parts.push('Spellcasting or Pact Magic feature');
-  } else if (first.pact === 'Chain' || first.pact === 'Tome' || first.pact === 'Blade') {
-    parts.push(`Pact of the ${first.pact}`);
+
+  // Merge shared level prefix across OR-alternatives (e.g. Grappler: Level 4+, STR 13+ or DEX 13+)
+  const firstLevel = parsed[0]!.level;
+  const allSameLevel =
+    firstLevel !== undefined && parsed.every((p) => p.level === firstLevel);
+  const allOnlyAbilities = parsed.every(
+    (p) => p.abilities.length > 0 && p.others.length === 0,
+  );
+  if (allSameLevel && allOnlyAbilities) {
+    const abOr = parsed.map((p) => p.abilities.join(', ')).join(' or ');
+    return `${firstLevel}, ${abOr}`;
   }
-  if (isRecord(first.ability) || (Array.isArray(first.ability) && isRecord(first.ability[0]))) {
-    const abil = Array.isArray(first.ability) ? first.ability[0] : first.ability;
-    if (isRecord(abil)) {
-      for (const [k, v] of Object.entries(abil)) {
-        if (typeof v === 'number') {
-          parts.push(`${k.toUpperCase()} ${v}+`);
-        }
-      }
-    }
-  }
-  if (Array.isArray(first.race)) {
-    const raceNames = first.race
-      .filter(isRecord)
-      .map((r) => asString(r.name))
-      .filter((n) => n.length > 0);
-    if (raceNames.length > 0) {
-      parts.push(raceNames.join(' or '));
-    }
-  }
-  if (Array.isArray(first.feat)) {
-    const featNames = asStringArray(first.feat).map((f) => titleCase(f.split('|')[0] ?? f));
-    if (featNames.length > 0) {
-      parts.push(featNames.join(' or '));
-    }
-  }
-  if (typeof first.other === 'string' && first.other.trim().length > 0) {
-    parts.push(strip5eTags(first.other.trim()));
-  } else if (
-    isRecord(first.otherSummary) &&
-    typeof first.otherSummary.entry === 'string' &&
-    first.otherSummary.entry.trim().length > 0
-  ) {
-    parts.push(strip5eTags(first.otherSummary.entry.trim()));
-  }
-  return parts.length > 0 ? parts.join(', ') : undefined;
+
+  const branchStrings = parsed
+    .map((p) =>
+      [...(p.level ? [p.level] : []), ...p.abilities, ...p.others].join(', '),
+    )
+    .filter((s) => s.length > 0);
+  return branchStrings.length > 0 ? branchStrings.join(' or ') : undefined;
 }
 
 function normalizeFeatAbilityChoices(
@@ -2461,36 +3026,62 @@ export function normalizeItem(raw: RawRecord): CompendiumItem {
   const bonusWeapon = parseBonusInt(raw.bonusWeapon);
   const bonusAc = parseBonusInt(raw.bonusAc);
   const bonusSavingThrow = parseBonusInt(raw.bonusSavingThrow);
+  const bonusAbilityCheck = parseBonusInt(raw.bonusAbilityCheck);
   const bonusSpellAttack = parseBonusInt(raw.bonusSpellAttack);
   const bonusSpellSaveDc = parseBonusInt(raw.bonusSpellSaveDc);
+
+  const lowerItemName = name.trim().toLowerCase();
+  // Items whose AC/save bonus is conditional/activated rather than passive while equipped:
+  // - Quarterstaff of the Acrobat: +5 AC is a Reaction against one attack
+  // - Rod of Alertness: +1 AC & +1 saves only as a 10-minute planted aura
+  const isActivatedAcItem =
+    lowerItemName === 'quarterstaff of the acrobat' ||
+    lowerItemName === 'rod of alertness';
+  const isActivatedSaveItem = lowerItemName === 'rod of alertness';
+  const isUnarmoredBracers = lowerItemName === 'bracers of defense';
 
   const magicBonus =
     parseBonusInt(raw.magicBonus) ??
     bonusWeapon ??
-    bonusAc ??
+    (!isActivatedAcItem ? bonusAc : undefined) ??
     bonusSpellAttack ??
     bonusSpellSaveDc ??
-    bonusSavingThrow;
+    (!isActivatedSaveItem ? bonusSavingThrow : undefined);
 
   let modifiers = sanitizeModifiers(raw.modifiers);
   if (!modifiers) {
     const derived: StatModifier[] = [];
     // Armor/shield magicBonus is already added via armor.baseAc + magicBonus in modifierPipeline.
-    if (bonusAc !== undefined && itemType !== 'armor' && itemType !== 'shield') {
+    if (
+      bonusAc !== undefined &&
+      itemType !== 'armor' &&
+      itemType !== 'shield' &&
+      !isActivatedAcItem
+    ) {
       derived.push({
         id: `${id}_bonus_ac`,
         target: 'ac',
         operation: 'add',
         value: bonusAc,
+        ...(isUnarmoredBracers ? { condition: 'unarmored_no_shield' } : {}),
         sourceLabel: name,
       });
     }
-    if (bonusSavingThrow !== undefined) {
+    if (bonusSavingThrow !== undefined && !isActivatedSaveItem) {
       derived.push({
         id: `${id}_bonus_save`,
         target: 'save.all',
         operation: 'add',
         value: bonusSavingThrow,
+        sourceLabel: name,
+      });
+    }
+    if (bonusAbilityCheck !== undefined) {
+      derived.push({
+        id: `${id}_bonus_check`,
+        target: 'check.all',
+        operation: 'add',
+        value: bonusAbilityCheck,
         sourceLabel: name,
       });
     }
@@ -2512,7 +3103,8 @@ export function normalizeItem(raw: RawRecord): CompendiumItem {
         sourceLabel: name,
       });
     }
-    if (isRecord(raw.ability) && isRecord(raw.ability.static)) {
+    // Consumable potions (e.g. Potions of Giant Strength) do NOT permanently set ability scores merely by being equipped.
+    if (itemType !== 'potion' && isRecord(raw.ability) && isRecord(raw.ability.static)) {
       for (const [abKey, val] of Object.entries(raw.ability.static)) {
         const parsedAb = toAbilityKey(abKey);
         if (parsedAb && typeof val === 'number' && Number.isFinite(val)) {

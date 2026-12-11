@@ -38,7 +38,6 @@ import {
   type CompendiumFeat,
   type CompendiumSpell,
   type CompendiumSubclass,
-  type Edition,
   type FeatureEntry,
   type SkillKey,
 } from '@/db/schemas';
@@ -52,13 +51,13 @@ import {
 } from '@/engine/characterValidator';
 import {
   ABILITY_LABELS,
-  PACT_MAGIC_TABLE,
   SKILL_LABELS,
 } from '@/engine/constants';
 import { EntryRenderer } from '@/engine/entryRenderer';
 import {
   canonicalSpellKey,
   computeLevelUpSpellDelta,
+  getMaxSpellLevelForClass,
 } from '@/engine/spellLimits';
 import { applyLevelUp, type LevelUpPlan } from '@/features/builder/builderEngine';
 import { useRollStore } from '@/features/dice/rollStore';
@@ -171,39 +170,6 @@ function isThirdCasterSubclass(
   return false;
 }
 
-function getMaxSpellLevelForClass(
-  classDef: CompendiumClass | undefined,
-  subclassDef: CompendiumSubclass | undefined,
-  level: number,
-  edition: Edition,
-): number {
-  if (!classDef || level <= 0) return 0;
-
-  let progression = classDef.casterProgression ?? 'none';
-  if (
-    progression === 'none' &&
-    isThirdCasterSubclass(subclassDef, level, classDef.subclassLevel)
-  ) {
-    progression = 'third';
-  }
-
-  switch (progression) {
-    case 'full':
-      return Math.min(9, Math.ceil(level / 2));
-    case 'half':
-      if (edition === '2014' && level < 2) return 0;
-      return Math.min(5, Math.ceil(Math.ceil(level / 2) / 2));
-    case 'third':
-      if (level < 3) return 0;
-      return Math.min(4, Math.ceil(Math.ceil(level / 3) / 2));
-    case 'pact':
-      return PACT_MAGIC_TABLE[Math.min(20, Math.max(0, level))]?.slotLevel ?? 0;
-    case 'none':
-    default:
-      return 0;
-  }
-}
-
 function getFeatAbilityOptions(feat: CompendiumFeat): AbilityKey[] {
   if (!feat.abilityChoices || feat.abilityChoices.length === 0) return [];
   const unique = new Set<AbilityKey>();
@@ -232,31 +198,26 @@ function collectUnlockedSubclassFeatures(
 function resolveChoiceOptions(
   spec: ChoiceSpec,
   proficientSkills: SkillKey[],
+  expertiseSkills: SkillKey[],
   feats: CompendiumFeat[],
   spells: CompendiumSpell[],
 ): { value: string; label: string; hint?: string }[] {
   if (spec.kind === 'expertise') {
     const profSet = new Set<SkillKey>(proficientSkills);
+    const expSet = new Set<SkillKey>(expertiseSkills);
+    // RAW: Expertise requires proficiency AND cannot duplicate existing Expertise
     const candidateKeys: SkillKey[] =
       spec.from && spec.from.length > 0
-        ? spec.from.filter((v): v is SkillKey => SKILL_KEY_SET.has(v))
-        : proficientSkills.length > 0
-          ? proficientSkills
-          : [...SKILL_KEYS];
+        ? spec.from.filter(
+            (v): v is SkillKey =>
+              SKILL_KEY_SET.has(v) && profSet.has(v as SkillKey) && !expSet.has(v as SkillKey),
+          )
+        : proficientSkills.filter((sk) => !expSet.has(sk));
 
-    const proficientMatches = candidateKeys.filter((sk) => profSet.has(sk));
-    const ordered =
-      proficientMatches.length >= spec.count
-        ? proficientMatches
-        : [
-            ...proficientMatches,
-            ...candidateKeys.filter((sk) => !profSet.has(sk)),
-          ];
-
-    return ordered.map((sk) => ({
+    return candidateKeys.map((sk) => ({
       value: sk,
       label: SKILL_LABELS[sk],
-      hint: profSet.has(sk) ? 'proficient' : undefined,
+      hint: 'proficient',
     }));
   }
 
@@ -319,6 +280,7 @@ interface FeatureChoiceControlProps {
   selectedValues: string[];
   onChange: (nextValues: string[]) => void;
   proficientSkills: SkillKey[];
+  expertiseSkills: SkillKey[];
   feats: CompendiumFeat[];
   spells: CompendiumSpell[];
 }
@@ -328,12 +290,13 @@ function FeatureChoiceControl({
   selectedValues,
   onChange,
   proficientSkills,
+  expertiseSkills,
   feats,
   spells,
 }: FeatureChoiceControlProps): React.JSX.Element {
   const options = React.useMemo(
-    () => resolveChoiceOptions(spec, proficientSkills, feats, spells),
-    [spec, proficientSkills, feats, spells],
+    () => resolveChoiceOptions(spec, proficientSkills, expertiseSkills, feats, spells),
+    [spec, proficientSkills, expertiseSkills, feats, spells],
   );
 
   const toggleOption = (value: string): void => {
@@ -499,6 +462,9 @@ export function LevelUpSheet({
   const [selectedFeatAbility, setSelectedFeatAbility] = React.useState<
     AbilityKey | undefined
   >(undefined);
+  const [featAbilityDeltas, setFeatAbilityDeltas] = React.useState<AsiDeltas>({
+    ...EMPTY_ASI_DELTAS,
+  });
   const [featSearch, setFeatSearch] = React.useState<string>('');
   const [featureSelections, setFeatureSelections] = React.useState<
     Record<string, string[]>
@@ -525,6 +491,7 @@ export function LevelUpSheet({
       setAsiDeltas({ ...EMPTY_ASI_DELTAS });
       setSelectedFeatId('');
       setSelectedFeatAbility(undefined);
+      setFeatAbilityDeltas({ ...EMPTY_ASI_DELTAS });
       setFeatSearch('');
       setFeatureSelections({});
       setNewlyPreparedSpellIds([]);
@@ -628,22 +595,64 @@ export function LevelUpSheet({
     [selectedFeatDef],
   );
 
-  // Preview CON modifier accounting for ASI / Feat +CON on this level-up
+  const requiredFeatAbilityPoints = React.useMemo(() => {
+    if (!selectedFeatDef?.abilityChoices || selectedFeatDef.abilityChoices.length === 0) {
+      return 0;
+    }
+    return selectedFeatDef.abilityChoices.reduce((sum, ch) => sum + Math.max(0, ch.amount), 0);
+  }, [selectedFeatDef]);
+
+  const featAbilityTotalSpent = React.useMemo(
+    () => ABILITY_KEYS.reduce((sum, key) => sum + featAbilityDeltas[key], 0),
+    [featAbilityDeltas],
+  );
+
+  // Preview CON modifier accounting for ASI / Feat +CON on this level-up, retroactive CON HP, and flat per-level HP traits
   const previewConDelta = React.useMemo(() => {
     if (!hasAsi) return 0;
     if (asiMode === 'asi') return asiDeltas.con;
-    if (asiMode === 'feat' && selectedFeatAbility === 'con') {
-      const conChoice = selectedFeatDef?.abilityChoices?.find((ch) =>
-        ch.from.includes('con'),
-      );
-      return conChoice?.amount ?? 1;
+    if (asiMode === 'feat') {
+      if (requiredFeatAbilityPoints > 1) return featAbilityDeltas.con;
+      if (selectedFeatAbility === 'con') {
+        const conChoice = selectedFeatDef?.abilityChoices?.find((ch) =>
+          ch.from.includes('con'),
+        );
+        return conChoice?.amount ?? 1;
+      }
     }
     return 0;
-  }, [hasAsi, asiMode, asiDeltas.con, selectedFeatAbility, selectedFeatDef]);
+  }, [
+    hasAsi,
+    asiMode,
+    asiDeltas.con,
+    requiredFeatAbilityPoints,
+    featAbilityDeltas.con,
+    selectedFeatAbility,
+    selectedFeatDef,
+  ]);
 
   const baseConScore = sheet?.abilities.con.score ?? 10;
+  const oldConMod = Math.floor((baseConScore - 10) / 2);
   const previewConMod = Math.floor((baseConScore + previewConDelta - 10) / 2);
-  const previewTotalHpGain = Math.max(1, hpGainRaw + previewConMod);
+  const retroactiveConHp = (previewConMod - oldConMod) * (sheet?.totalLevel ?? 0);
+  const hasDwarvenToughness = Boolean(
+    ctx.species &&
+      (ctx.species.name.toLowerCase().includes('hill dwarf') ||
+        (character?.edition === '2024' && ctx.species.name.toLowerCase() === 'dwarf') ||
+        ctx.species.traits.some((t) => t.name.toLowerCase().includes('dwarven toughness'))),
+  );
+  const hasDraconicResilience = Boolean(
+    selectedClassDef?.name.trim().toLowerCase() === 'sorcerer' &&
+      activeSubclassDef?.name.toLowerCase().includes('draconic'),
+  );
+  const bonusHpPerLevel =
+    (hasDwarvenToughness ? 1 : 0) + (hasDraconicResilience ? 1 : 0);
+  const effectiveHpDieGain =
+    character?.rulesConfig.hpMode === 'fixed' ? fixedHpGain : hpGainRaw;
+  const previewTotalHpGain =
+    Math.max(1, effectiveHpDieGain + previewConMod) +
+    retroactiveConHp +
+    bonusHpPerLevel;
 
   const unlockedFeaturesAtLevel = React.useMemo(() => {
     const classFeatures =
@@ -657,6 +666,22 @@ export function LevelUpSheet({
     return [...classFeatures, ...subFeatures];
   }, [selectedClassDef, activeSubclassDef, newLevel]);
 
+  const multiclassSkillSpec = React.useMemo<ChoiceSpec | null>(() => {
+    if (!isNewClass || !selectedClassDef) return null;
+    const clsLower = selectedClassDef.name.trim().toLowerCase();
+    if (clsLower !== 'bard' && clsLower !== 'ranger' && clsLower !== 'rogue') {
+      return null;
+    }
+    return {
+      id: `class:mc_skills:${selectedClassDef.id}`,
+      label: `Multiclass Skill Proficiency (${selectedClassDef.name})`,
+      kind: 'skill',
+      count: 1,
+      from: clsLower === 'bard' ? [...SKILL_KEYS] : selectedClassDef.skillChoices.from,
+      requiredLevel: 1,
+    };
+  }, [isNewClass, selectedClassDef]);
+
   const proficientSkills = React.useMemo(() => {
     if (!sheet) return [] as SkillKey[];
     return SKILL_KEYS.filter(
@@ -664,6 +689,11 @@ export function LevelUpSheet({
         sheet.skills[sk].proficiencyLevel === 'proficient' ||
         sheet.skills[sk].proficiencyLevel === 'expertise',
     );
+  }, [sheet]);
+
+  const expertiseSkills = React.useMemo(() => {
+    if (!sheet) return [] as SkillKey[];
+    return SKILL_KEYS.filter((sk) => sheet.skills[sk].proficiencyLevel === 'expertise');
   }, [sheet]);
 
   const asiTotalSpent = React.useMemo(
@@ -737,6 +767,8 @@ export function LevelUpSheet({
               : undefined,
             prevLevel,
             character.edition,
+            selectedClassDef.id,
+            existingClassChoice?.subclassId,
           )
         : 0;
     const currentMax = getMaxSpellLevelForClass(
@@ -744,6 +776,8 @@ export function LevelUpSheet({
       activeSubclassDef,
       newLevel,
       character.edition,
+      selectedClassDef.id,
+      activeSubclassDef?.id,
     );
     return { prevMax, currentMax };
   }, [
@@ -1000,6 +1034,21 @@ export function LevelUpSheet({
     setSelectedFeatId(feat.id);
     const options = getFeatAbilityOptions(feat);
     setSelectedFeatAbility(options.length === 1 ? options[0] : undefined);
+    setFeatAbilityDeltas({ ...EMPTY_ASI_DELTAS });
+  };
+
+  const adjustFeatAbilityDelta = (ability: AbilityKey, delta: 1 | -1): void => {
+    if (!sheet || !selectedFeatDef) return;
+    const cap = selectedFeatDef.category === 'epicBoon' ? 30 : 20;
+    const currentScore = sheet.abilities[ability].score;
+    const currentDelta = featAbilityDeltas[ability];
+    const nextDelta = currentDelta + delta;
+    if (nextDelta < 0 || nextDelta > Math.min(2, requiredFeatAbilityPoints)) return;
+    if (delta > 0) {
+      if (featAbilityTotalSpent >= requiredFeatAbilityPoints) return;
+      if (currentScore + nextDelta > cap) return;
+    }
+    setFeatAbilityDeltas((prev) => ({ ...prev, [ability]: nextDelta }));
   };
 
   const toggleNewSpell = (spellId: string): void => {
@@ -1081,7 +1130,75 @@ export function LevelUpSheet({
         return;
       }
 
-      const safeHp = Math.max(1, Math.min(hitDie, hpGainRaw));
+      // Strict RAW completeness guards before applying level-up
+      if (isStrictMode) {
+        if (needsSubclass && !selectedSubclassId) {
+          setSubmitError(
+            `Please choose a ${selectedClassDef.subclassTitle || 'Subclass'} before confirming level-up.`,
+          );
+          setIsSubmitting(false);
+          return;
+        }
+        if (multiclassSkillSpec) {
+          const mcSel = (featureSelections[multiclassSkillSpec.id] ?? []).filter(
+            (v) => v.trim().length > 0,
+          );
+          if (mcSel.length < multiclassSkillSpec.count) {
+            setSubmitError(
+              `Please choose ${multiclassSkillSpec.count} multiclass skill proficiency for ${selectedClassDef.name}.`,
+            );
+            setIsSubmitting(false);
+            return;
+          }
+        }
+        for (const feat of unlockedFeaturesAtLevel) {
+          const spec = feat.choiceSpec;
+          if (!spec || spec.kind === 'subclass') continue;
+          const sel = (featureSelections[spec.id] ?? []).filter((v) => v.trim().length > 0);
+          if (sel.length < spec.count) {
+            setSubmitError(
+              `Please complete "${feat.name}: ${spec.label}" (${sel.length}/${spec.count} selected).`,
+            );
+            setIsSubmitting(false);
+            return;
+          }
+        }
+        if (hasAsi) {
+          if (asiMode === 'asi' && asiTotalSpent !== 2) {
+            setSubmitError(
+              `Please allocate all 2 Ability Score Improvement points (currently ${asiTotalSpent}/2).`,
+            );
+            setIsSubmitting(false);
+            return;
+          }
+          if (asiMode === 'feat') {
+            if (!selectedFeatId) {
+              setSubmitError('Please select a Feat or switch to Ability Score Improvement.');
+              setIsSubmitting(false);
+              return;
+            }
+            if (requiredFeatAbilityPoints > 1 && featAbilityTotalSpent !== requiredFeatAbilityPoints) {
+              setSubmitError(
+                `Please allocate all ${requiredFeatAbilityPoints} ability bonus point(s) for ${selectedFeatDef?.name ?? 'this feat'}.`,
+              );
+              setIsSubmitting(false);
+              return;
+            }
+            if (requiredFeatAbilityPoints === 1 && !selectedFeatAbility) {
+              setSubmitError(
+                `Please choose an ability score (+1) for ${selectedFeatDef?.name ?? 'this feat'}.`,
+              );
+              setIsSubmitting(false);
+              return;
+            }
+          }
+        }
+      }
+
+      const safeHp =
+        character.rulesConfig.hpMode === 'fixed'
+          ? fixedHpGain
+          : Math.max(1, Math.min(hitDie, hpGainRaw));
 
       let asiChoice: LevelUpPlan['asiChoice'];
       if (hasAsi) {
@@ -1094,10 +1211,21 @@ export function LevelUpSheet({
             })),
           };
         } else if (asiMode === 'feat' && selectedFeatId) {
+          const deltas =
+            requiredFeatAbilityPoints > 1
+              ? ABILITY_KEYS.filter((k) => featAbilityDeltas[k] > 0).map((k) => ({
+                  ability: k,
+                  amount: featAbilityDeltas[k],
+                }))
+              : undefined;
           asiChoice = {
             mode: 'feat',
             featId: selectedFeatId,
-            ...(selectedFeatAbility ? { featAbility: selectedFeatAbility } : {}),
+            ...(deltas && deltas.length > 0
+              ? { featAbilityDeltas: deltas }
+              : selectedFeatAbility
+                ? { featAbility: selectedFeatAbility }
+                : {}),
           };
         }
       }
@@ -1386,79 +1514,92 @@ export function LevelUpSheet({
               </Badge>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              <Button
-                type="button"
-                variant={hpGainRaw === fixedHpGain ? 'default' : 'outline'}
-                onClick={() => {
-                  setHpGainRaw(fixedHpGain);
-                  setHpInputText(String(fixedHpGain));
-                }}
-                className="w-full"
-              >
-                Fixed: {fixedHpGain}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={handleRollHp}
-                className="w-full"
-              >
-                <Dices className="h-4 w-4 text-[var(--fantasy-gold)]" />
-                <span>Roll 1d{hitDie}</span>
-              </Button>
-            </div>
-
-            <div className="flex items-center justify-between gap-2 rounded-[3px] border border-[var(--fantasy-border-outer)]/70 bg-background/60 p-2">
-              <Button
-                type="button"
-                variant="secondary"
-                size="icon"
-                aria-label="Decrease Hit Die roll"
-                disabled={hpGainRaw <= 1}
-                onClick={() => handleStepHp(-1)}
-              >
-                <Minus className="h-4 w-4" />
-              </Button>
-
-              <div className="flex flex-1 items-center justify-center gap-2">
-                <Input
-                  type="number"
-                  inputMode="numeric"
-                  min={1}
-                  max={hitDie}
-                  value={hpInputText}
-                  onChange={(e) => handleHpInputChange(e.target.value)}
-                  onBlur={handleHpInputBlur}
-                  aria-label="Hit Die roll value"
-                  className="max-w-[96px] text-center font-mono text-base font-bold tabular-nums"
-                />
-                <span className="text-xs font-medium text-muted-foreground">
-                  + {formatSigned(previewConMod)} CON ={' '}
-                  <strong className="text-emerald-300">+{previewTotalHpGain}</strong>
-                </span>
-              </div>
-
-              <Button
-                type="button"
-                variant="secondary"
-                size="icon"
-                aria-label="Increase Hit Die roll"
-                disabled={hpGainRaw >= hitDie}
-                onClick={() => handleStepHp(1)}
-              >
-                <Plus className="h-4 w-4" />
-              </Button>
-            </div>
-
             {character.rulesConfig.hpMode === 'fixed' ? (
-              <p className="text-[11px] text-muted-foreground">
-                Character HP mode is Fixed ({fixedHpGain} + CON). You can change HP mode in Quick Edit if you prefer rolling.
-              </p>
-            ) : null}
+              <div className="rounded-[3px] border border-[var(--fantasy-border-outer)]/70 bg-background/60 px-3 py-2 text-xs text-muted-foreground">
+                Fixed HP mode: <strong className="text-foreground">{fixedHpGain}</strong> +{' '}
+                {formatSigned(previewConMod)} CON
+                {retroactiveConHp !== 0 ? ` + ${retroactiveConHp} retroactive CON` : ''}
+                {bonusHpPerLevel > 0 ? ` + ${bonusHpPerLevel} trait` : ''} ={' '}
+                <strong className="text-emerald-300">+{previewTotalHpGain} HP</strong>. (Switch to Rolled HP in Quick Edit to roll hit dice.)
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-2 gap-2">
+                  <Button
+                    type="button"
+                    variant={hpGainRaw === fixedHpGain ? 'default' : 'outline'}
+                    onClick={() => {
+                      setHpGainRaw(fixedHpGain);
+                      setHpInputText(String(fixedHpGain));
+                    }}
+                    className="w-full"
+                  >
+                    Fixed: {fixedHpGain}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={handleRollHp}
+                    className="w-full"
+                  >
+                    <Dices className="h-4 w-4 text-[var(--fantasy-gold)]" />
+                    <span>Roll 1d{hitDie}</span>
+                  </Button>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 rounded-[3px] border border-[var(--fantasy-border-outer)]/70 bg-background/60 p-2">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="icon"
+                    aria-label="Decrease Hit Die roll"
+                    disabled={hpGainRaw <= 1}
+                    onClick={() => handleStepHp(-1)}
+                  >
+                    <Minus className="h-4 w-4" />
+                  </Button>
+
+                  <div className="flex flex-1 items-center justify-center gap-2">
+                    <Input
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      max={hitDie}
+                      value={hpInputText}
+                      onChange={(e) => handleHpInputChange(e.target.value)}
+                      onBlur={handleHpInputBlur}
+                      aria-label="Hit Die roll value"
+                      className="max-w-[96px] text-center font-mono text-base font-bold tabular-nums"
+                    />
+                    <span className="text-xs font-medium text-muted-foreground">
+                      + {formatSigned(previewConMod)} CON
+                      {retroactiveConHp !== 0 ? ` + ${retroactiveConHp} retro` : ''}
+                      {bonusHpPerLevel > 0 ? ` + ${bonusHpPerLevel} trait` : ''} ={' '}
+                      <strong className="text-emerald-300">+{previewTotalHpGain}</strong>
+                    </span>
+                  </div>
+
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="icon"
+                    aria-label="Increase Hit Die roll"
+                    disabled={hpGainRaw >= hitDie}
+                    onClick={() => handleStepHp(1)}
+                  >
+                    <Plus className="h-4 w-4" />
+                  </Button>
+                </div>
+              </>
+            )}
           </section>
 
-          {/* 3. Subclass Selection */}
+          {/* Dynamic section numbering helper */}
+          {(() => {
+            return null;
+          })()}
+
+          {/* Subclass Selection */}
           {needsSubclass ? (
             <section className="space-y-2.5">
               <div className="flex items-center justify-between gap-2">
@@ -1563,14 +1704,33 @@ export function LevelUpSheet({
             </section>
           ) : null}
 
-          {/* 4. New Features at newLevel */}
+          {/* New Features at newLevel */}
           <section className="space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <h3 className="font-fantasy text-xs font-bold uppercase tracking-wider text-[var(--fantasy-gold)]">
-                4. New Features at Level {newLevel}
+                {needsSubclass ? '4' : '3'}. New Features at Level {newLevel}
               </h3>
               <Badge variant="secondary">{unlockedFeaturesAtLevel.length}</Badge>
             </div>
+
+            {multiclassSkillSpec ? (
+              <div className="fantasy-card rounded-[3px] p-3">
+                <FeatureChoiceControl
+                  spec={multiclassSkillSpec}
+                  selectedValues={featureSelections[multiclassSkillSpec.id] ?? []}
+                  onChange={(nextValues) =>
+                    setFeatureSelections((prev) => ({
+                      ...prev,
+                      [multiclassSkillSpec.id]: nextValues,
+                    }))
+                  }
+                  proficientSkills={proficientSkills}
+                  expertiseSkills={expertiseSkills}
+                  feats={allFeats}
+                  spells={allSpells}
+                />
+              </div>
+            ) : null}
 
             {unlockedFeaturesAtLevel.length === 0 ? (
               <div className="fantasy-card rounded-[3px] p-3 text-xs text-muted-foreground">
@@ -1614,6 +1774,7 @@ export function LevelUpSheet({
                             }))
                           }
                           proficientSkills={proficientSkills}
+                          expertiseSkills={expertiseSkills}
                           feats={allFeats}
                           spells={allSpells}
                         />
@@ -1630,9 +1791,10 @@ export function LevelUpSheet({
             <section className="fantasy-card space-y-3 rounded-[3px] p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="font-fantasy text-xs font-bold uppercase tracking-wider text-[var(--fantasy-gold)]">
+                  {needsSubclass ? '5' : '4'}.{' '}
                   {character.edition === '2024' && nextTotalLevel >= 19
-                    ? '5. Epic Boon / Ability Score Improvement'
-                    : '5. Ability Score Improvement / Feat'}
+                    ? 'Epic Boon / Ability Score Improvement'
+                    : 'Ability Score Improvement / Feat'}
                 </h3>
                 {asiMode === 'asi' ? (
                   <Badge variant={asiTotalSpent === 2 ? 'emerald' : 'edition2024'}>
@@ -1854,38 +2016,106 @@ export function LevelUpSheet({
                         <div className="space-y-1.5 border-t border-[var(--fantasy-border-outer)]/50 pt-2">
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-xs font-semibold text-foreground">
-                              Feat Ability Bonus (+1)
+                              Feat Ability Bonus (
+                              {requiredFeatAbilityPoints > 1
+                                ? `+${requiredFeatAbilityPoints} or +1/+1`
+                                : '+1'}
+                              )
                             </span>
-                            <Badge
-                              variant={selectedFeatAbility ? 'emerald' : 'edition2024'}
-                            >
-                              {selectedFeatAbility
-                                ? ABILITY_LABELS[selectedFeatAbility]
-                                : 'Select'}
-                            </Badge>
+                            {requiredFeatAbilityPoints > 1 ? (
+                              <Badge
+                                variant={
+                                  featAbilityTotalSpent === requiredFeatAbilityPoints
+                                    ? 'emerald'
+                                    : 'edition2024'
+                                }
+                              >
+                                {featAbilityTotalSpent} / {requiredFeatAbilityPoints}
+                              </Badge>
+                            ) : (
+                              <Badge
+                                variant={selectedFeatAbility ? 'emerald' : 'edition2024'}
+                              >
+                                {selectedFeatAbility
+                                  ? ABILITY_LABELS[selectedFeatAbility]
+                                  : 'Select'}
+                              </Badge>
+                            )}
                           </div>
-                          <div className="flex flex-wrap gap-1.5">
-                            {selectedFeatAbilityOptions.map((ability) => {
-                              const active = selectedFeatAbility === ability;
-                              const cur = sheet.abilities[ability].score;
-                              const featCap =
-                                selectedFeatDef.category === 'epicBoon' ? 30 : 20;
-                              return (
-                                <button
-                                  key={ability}
-                                  type="button"
-                                  aria-pressed={active}
-                                  onClick={() => setSelectedFeatAbility(ability)}
-                                  className="fantasy-chip inline-flex min-h-[44px] items-center gap-1.5 px-3 py-1.5 text-xs touch-manipulation"
-                                >
-                                  <span>{ABILITY_LABELS[ability]}</span>
-                                  <span className="text-[11px] text-muted-foreground tabular-nums">
-                                    ({cur} → {Math.min(featCap, cur + 1)})
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
+                          {requiredFeatAbilityPoints > 1 ? (
+                            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                              {selectedFeatAbilityOptions.map((ability) => {
+                                const cur = sheet.abilities[ability].score;
+                                const deltaVal = featAbilityDeltas[ability];
+                                const featCap =
+                                  selectedFeatDef.category === 'epicBoon' ? 30 : 20;
+                                return (
+                                  <div
+                                    key={ability}
+                                    className="flex items-center justify-between gap-2 rounded-[2px] border border-[var(--fantasy-border-outer)]/70 bg-background/60 px-2.5 py-1.5 text-xs"
+                                  >
+                                    <div>
+                                      <span className="font-semibold">
+                                        {ABILITY_LABELS[ability]}
+                                      </span>{' '}
+                                      <span className="text-[11px] text-muted-foreground tabular-nums">
+                                        ({cur} → {Math.min(featCap, cur + deltaVal)})
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        disabled={deltaVal <= 0}
+                                        onClick={() => adjustFeatAbilityDelta(ability, -1)}
+                                        aria-label={`Decrease ${ABILITY_LABELS[ability]} feat bonus`}
+                                        className="fantasy-btn-iron inline-flex h-8 w-8 items-center justify-center rounded-[2px] disabled:opacity-40"
+                                      >
+                                        <Minus className="h-3.5 w-3.5" />
+                                      </button>
+                                      <span className="w-6 text-center font-mono font-bold">
+                                        +{deltaVal}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        disabled={
+                                          featAbilityTotalSpent >= requiredFeatAbilityPoints ||
+                                          cur + deltaVal >= featCap
+                                        }
+                                        onClick={() => adjustFeatAbilityDelta(ability, 1)}
+                                        aria-label={`Increase ${ABILITY_LABELS[ability]} feat bonus`}
+                                        className="fantasy-btn-iron inline-flex h-8 w-8 items-center justify-center rounded-[2px] disabled:opacity-40"
+                                      >
+                                        <Plus className="h-3.5 w-3.5" />
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            <div className="flex flex-wrap gap-1.5">
+                              {selectedFeatAbilityOptions.map((ability) => {
+                                const active = selectedFeatAbility === ability;
+                                const cur = sheet.abilities[ability].score;
+                                const featCap =
+                                  selectedFeatDef.category === 'epicBoon' ? 30 : 20;
+                                return (
+                                  <button
+                                    key={ability}
+                                    type="button"
+                                    aria-pressed={active}
+                                    onClick={() => setSelectedFeatAbility(ability)}
+                                    className="fantasy-chip inline-flex min-h-[44px] items-center gap-1.5 px-3 py-1.5 text-xs touch-manipulation"
+                                  >
+                                    <span>{ABILITY_LABELS[ability]}</span>
+                                    <span className="text-[11px] text-muted-foreground tabular-nums">
+                                      ({cur} → {Math.min(featCap, cur + 1)})
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
                       ) : null}
                     </div>
@@ -1901,7 +2131,9 @@ export function LevelUpSheet({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="font-fantasy flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[var(--fantasy-gold)]">
                   <Wand2 className="h-3.5 w-3.5 text-violet-400" />
-                  <span>6. New Spells</span>
+                  <span>
+                    {(needsSubclass ? 4 : 3) + (hasAsi ? 2 : 1)}. New Spells
+                  </span>
                 </h3>
                 <div className="flex flex-wrap items-center gap-1.5">
                   {spellLevelBounds.currentMax > spellLevelBounds.prevMax ? (

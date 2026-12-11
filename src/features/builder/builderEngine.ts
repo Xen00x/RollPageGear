@@ -73,6 +73,7 @@ export interface WizardDraft {
   rolledPool: number[]; // for 'rolled' mode (6 rolls of 4d6kh3)
   selections: Record<string, string[]>;
   preparedSpellIds: string[];
+  knownSpellIds?: string[];
   starterItemIds: string[];
   startingCurrency?: DraftCurrency;
   updatedAt: number;
@@ -94,6 +95,7 @@ export const WizardDraftSchema: z.ZodType<WizardDraft> = z.object({
   rolledPool: z.array(z.number().int()),
   selections: z.record(z.string(), z.array(z.string())),
   preparedSpellIds: z.array(z.string()),
+  knownSpellIds: z.array(z.string()).optional(),
   starterItemIds: z.array(z.string()),
   startingCurrency: DraftCurrencySchema.optional(),
   updatedAt: z.number().int(),
@@ -106,7 +108,12 @@ export interface LevelUpPlan {
   subclassId?: string;
   asiChoice?:
     | { mode: 'asi'; deltas: { ability: AbilityKey; amount: number }[] }
-    | { mode: 'feat'; featId: string; featAbility?: AbilityKey };
+    | {
+        mode: 'feat';
+        featId: string;
+        featAbility?: AbilityKey;
+        featAbilityDeltas?: { ability: AbilityKey; amount: number }[];
+      };
   featureSelections: Record<string, string[]>;
   newlyPreparedSpellIds: string[];
   replacedSpellId?: string;
@@ -283,6 +290,7 @@ export function createEmptyWizardDraft(edition: Edition = '2024'): WizardDraft {
     rolledPool: [],
     selections: {},
     preparedSpellIds: [],
+    knownSpellIds: [],
     starterItemIds: [],
     startingCurrency: { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0 },
     updatedAt: Date.now(),
@@ -370,8 +378,15 @@ export function draftToPreviewCharacter(
       backgroundId: draft.backgroundId,
       classes,
       selections: cloneSelections(draft.selections),
-      preparedSpellIds: Array.from(new Set(draft.preparedSpellIds.filter((s) => s.trim().length > 0))),
-      knownSpellIds: Array.from(new Set(draft.preparedSpellIds.filter((s) => s.trim().length > 0))),
+      preparedSpellIds: Array.from(
+        new Set(draft.preparedSpellIds.filter((s) => s.trim().length > 0)),
+      ),
+      knownSpellIds: Array.from(
+        new Set([
+          ...(draft.knownSpellIds ?? []).filter((s) => s.trim().length > 0),
+          ...draft.preparedSpellIds.filter((s) => s.trim().length > 0),
+        ]),
+      ),
       inventory: buildStarterInventory(draft.starterItemIds, ctx, false),
     },
     state: {
@@ -515,7 +530,7 @@ export function applyLevelUp(
       }
       const nextTotalLevel = oldSheet.totalLevel + 1;
       const slotKind: FeatSlotKind =
-        character.edition === '2024' && newLevel >= 19 ? 'epicBoon' : 'asi';
+        character.edition === '2024' && nextTotalLevel >= 19 ? 'epicBoon' : 'asi';
       const featCheck = checkFeatEligibility(featDef, {
         character: {
           ...character,
@@ -548,9 +563,24 @@ export function applyLevelUp(
         .map((d) => `${d.ability}:${d.amount > 0 ? `+${d.amount}` : d.amount}`);
     } else {
       nextSelections[asiKey] = [`feat:${plan.asiChoice.featId}`];
-      if (plan.asiChoice.featAbility) {
-        nextSelections[`feat_ability:${plan.asiChoice.featId}`] = [
-          `${plan.asiChoice.featAbility}:+1`,
+      const featDef = ctx.feats[plan.asiChoice.featId];
+      const featAbKey = featDef?.repeatable
+        ? `feat_ability:${asiKey}:${plan.asiChoice.featId}`
+        : `feat_ability:${plan.asiChoice.featId}`;
+      if (
+        plan.asiChoice.featAbilityDeltas &&
+        plan.asiChoice.featAbilityDeltas.length > 0
+      ) {
+        nextSelections[featAbKey] = plan.asiChoice.featAbilityDeltas
+          .filter((d) => d.amount !== 0)
+          .map((d) => `${d.ability}:${d.amount > 0 ? `+${d.amount}` : d.amount}`);
+      } else if (plan.asiChoice.featAbility) {
+        const defaultAmt =
+          featDef?.abilityChoices?.find((ch) =>
+            ch.from.includes(plan.asiChoice!.mode === 'feat' ? plan.asiChoice!.featAbility! : 'str'),
+          )?.amount ?? 1;
+        nextSelections[featAbKey] = [
+          `${plan.asiChoice.featAbility}:+${defaultAmt}`,
         ];
       }
     }

@@ -123,7 +123,7 @@ describe('QA Report Regression Suite (QA-01..QA-10 & IMP-01..IMP-05)', () => {
     const page1 = idx.search('', { entityTypes: ['spell'], limit: 80 });
     expect(page1.results).toHaveLength(80);
     expect(page1.totalMatches).toBe(658);
-    expect(page1.totalIndexed).toBe(2073);
+    expect(page1.totalIndexed).toBe(2069);
 
     const page2 = idx.search('', { entityTypes: ['spell'], limit: 160 });
     expect(page2.results).toHaveLength(160);

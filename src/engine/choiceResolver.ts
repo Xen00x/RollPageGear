@@ -77,15 +77,26 @@ function checkFeatAbilityChoices(
   ctx: CompendiumContext,
   pending: PendingChoice[],
   seenFeatAbilityKeys: Set<string>,
+  slotKey?: string,
 ): void {
   const feat = ctx.feats[featId];
   if (!feat?.abilityChoices || feat.abilityChoices.length === 0) return;
-  const selectionKey = `feat_ability:${feat.id}`;
+  const scopedKey = slotKey ? `feat_ability:${slotKey}:${feat.id}` : `feat_ability:${feat.id}`;
+  const legacyKey = `feat_ability:${feat.id}`;
+  const selectionKey =
+    feat.repeatable && slotKey
+      ? scopedKey
+      : character.choices.selections[scopedKey]
+        ? scopedKey
+        : legacyKey;
   if (seenFeatAbilityKeys.has(selectionKey)) return;
   seenFeatAbilityKeys.add(selectionKey);
 
   const requiredCount = feat.abilityChoices.reduce((sum, ch) => sum + ch.amount, 0);
-  const selectedPoints = sumAbilityPoints(character.choices.selections[selectionKey]);
+  const rawTokens =
+    character.choices.selections[scopedKey] ??
+    (!feat.repeatable ? character.choices.selections[legacyKey] : undefined);
+  const selectedPoints = sumAbilityPoints(rawTokens);
   const selectedCount = Math.min(requiredCount, selectedPoints);
   const remainingCount = Math.max(0, requiredCount - selectedCount);
 
@@ -345,6 +356,40 @@ export function resolvePendingChoices(
     }
   }
 
+  // 3b. Multiclass secondary class skill proficiency (RAW: Bard, Ranger, Rogue grant 1 skill)
+  for (const secondaryClass of character.choices.classes.slice(1)) {
+    const secDef = ctx.classes[secondaryClass.classId];
+    const secNameLower = secDef?.name.trim().toLowerCase() ?? '';
+    if (
+      secDef &&
+      (secNameLower === 'bard' || secNameLower === 'ranger' || secNameLower === 'rogue')
+    ) {
+      const key = `class:mc_skills:${secondaryClass.classId}`;
+      const selected = (selections[key] ?? []).filter((v) => v.trim().length > 0);
+      const selectedCount = Math.min(1, selected.length);
+      const remainingCount = Math.max(0, 1 - selectedCount);
+      if (remainingCount > 0) {
+        pending.push({
+          id: key,
+          selectionKey: key,
+          category: 'skill',
+          label: `Multiclass Skill (${secDef.name})`,
+          sourceLabel: secDef.name,
+          requiredCount: 1,
+          selectedCount,
+          remainingCount,
+          options:
+            secNameLower === 'bard'
+              ? undefined
+              : secDef.skillChoices.from,
+          requiredLevel: 1,
+        });
+      }
+    }
+  }
+
+  const totalCharacterLevel = character.choices.classes.reduce((sum, c) => sum + c.level, 0);
+
   // 4. Per-class Subclass, Unlocked Feature ChoiceSpecs, and ASI/Feat Slots
   for (const clsChoice of character.choices.classes) {
     const classDef = ctx.classes[clsChoice.classId];
@@ -402,7 +447,22 @@ export function resolvePendingChoices(
       }
 
       const selected = (rawSelected ?? []).filter((v) => v.trim().length > 0);
-      const requiredCount = spec.count;
+      let requiredCount = spec.count;
+      if (spec.kind === 'weaponMastery' && character.edition === '2024') {
+        const clsLower = classDef.name.trim().toLowerCase();
+        if (clsLower === 'fighter') {
+          requiredCount =
+            clsChoice.level >= 16
+              ? 6
+              : clsChoice.level >= 10
+                ? 5
+                : clsChoice.level >= 4
+                  ? 4
+                  : 3;
+        } else if (clsLower === 'barbarian') {
+          requiredCount = clsChoice.level >= 10 ? 4 : clsChoice.level >= 4 ? 3 : 2;
+        }
+      }
       const selectedCount = Math.min(requiredCount, selected.length);
       const remainingCount = Math.max(0, requiredCount - selectedCount);
 
@@ -439,7 +499,7 @@ export function resolvePendingChoices(
       if (featTokens.length > 0) {
         for (const token of featTokens) {
           const featId = token.slice(5);
-          checkFeatAbilityChoices(featId, character, ctx, pending, seenFeatAbilityKeys);
+          checkFeatAbilityChoices(featId, character, ctx, pending, seenFeatAbilityKeys, key);
         }
         continue;
       }
@@ -454,7 +514,7 @@ export function resolvePendingChoices(
           selectionKey: key,
           category: 'asi',
           label:
-            character.edition === '2024' && asiLvl >= 19
+            character.edition === '2024' && totalCharacterLevel >= 19
               ? 'Epic Boon or Ability Score Improvement'
               : 'Ability Score Improvement or Feat',
           sourceLabel: `${classDef.name} (Lv. ${asiLvl})`,

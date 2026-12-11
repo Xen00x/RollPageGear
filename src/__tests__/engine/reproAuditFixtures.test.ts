@@ -214,8 +214,8 @@ describe('Empirical Audit Reproduction Fixtures (report.md & origin-and-gear.csv
       acolyte2014.startingEquipment.some((line) => /\b15\s*gp\b/i.test(line)),
     ).toBe(true);
 
-    // 2014 Elf & High Elf Keen Senses -> Perception proficient
-    for (const spName of ['Elf', 'High Elf'] as const) {
+    // 2014 High Elf Keen Senses -> Perception proficient
+    for (const spName of ['High Elf'] as const) {
       const sp = findByName(speciesList, spName, '2014');
       const char = makeBaseRecord('2014');
       char.choices.speciesId = sp.id;

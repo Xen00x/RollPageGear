@@ -33,6 +33,7 @@ const FORBIDDEN_SRD_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = 
   { label: 'Dragonlance/Krynn', regex: /\b(?:Dragonlance|Krynn|Towers of High Sorcery)\b/i },
   { label: 'Non-SRD sidebars', regex: /A Question of Enmity|A Bard's Repertoire|Honor and Sanity|Dungeon Master's Workshop|Oathbreaker/i },
   { label: 'TCE references', regex: /\|TCE(?:\||"|\})/i },
+  { label: 'Third-party WoW homebrew references', regex: /\|WoW(?:\||"|\})/i },
   { label: '5etools editorial links', regex: /coveryourtracks\.eff\.org|rpg\.stackexchange\.com|\{@5etools\b|\{@note\b/i },
   { label: 'Non-SRD Witch Bolt', regex: /\{@spell\s+witch bolt/i },
 ];
@@ -138,5 +139,130 @@ describe('Built-in SRD 5.1 & 5.2 compendium compliance', () => {
       }
     }
     expect(specCount).toBeGreaterThanOrEqual(20);
+  });
+
+  it('expands all ref* feature nodes, strips non-SRD options, and enforces SRD 5.1/5.2.1 entity metadata', () => {
+    const classesBundle = JSON.parse(
+      readFileSync(path.join(COMPENDIUM_DIR, 'classes.json'), 'utf8'),
+    ) as {
+      classes: Array<{
+        id: string;
+        featuresByLevel: Record<string, Array<{ name: string; entries: unknown[]; choiceSpec?: { from?: string[]; requiredLevel?: number } }>>;
+        startingEquipment: string[];
+      }>;
+      subclasses: Array<{
+        id: string;
+        featuresByLevel: Record<string, Array<{ name: string; entries: unknown[] }>>;
+        bonusSpells?: Record<string, string[]>;
+        bonusSpellsByOption?: Record<string, Record<string, string[]>>;
+        expandedSpells?: Record<string, string[]>;
+      }>;
+    };
+    const speciesList = JSON.parse(
+      readFileSync(path.join(COMPENDIUM_DIR, 'species.json'), 'utf8'),
+    ) as Array<{ id: string; edition: '2014' | '2024' }>;
+    const backgroundsList = JSON.parse(
+      readFileSync(path.join(COMPENDIUM_DIR, 'backgrounds.json'), 'utf8'),
+    ) as Array<{ id: string; toolProficiencies: string[] }>;
+    const featsList = JSON.parse(
+      readFileSync(path.join(COMPENDIUM_DIR, 'feats.json'), 'utf8'),
+    ) as Array<{ id: string; prerequisite?: string }>;
+    const itemsList = JSON.parse(
+      readFileSync(path.join(COMPENDIUM_DIR, 'items.json'), 'utf8'),
+    ) as Array<{ id: string; modifiers?: Array<{ target: string; condition?: string }> }>;
+
+    // Zero unexpanded ref* nodes in classes & subclasses
+    const unexpandedRefs: string[] = [];
+    const scanRefs = (node: unknown, ctxId: string): void => {
+      if (Array.isArray(node)) {
+        node.forEach((child) => scanRefs(child, ctxId));
+      } else if (node && typeof node === 'object') {
+        const rec = node as Record<string, unknown>;
+        if (typeof rec.type === 'string' && rec.type.startsWith('ref')) {
+          unexpandedRefs.push(`${ctxId}:${rec.type}`);
+        }
+        Object.values(rec).forEach((v) => scanRefs(v, ctxId));
+      }
+    };
+    classesBundle.classes.forEach((c) => scanRefs(c, c.id));
+    classesBundle.subclasses.forEach((s) => scanRefs(s, s.id));
+    expect(unexpandedRefs).toEqual([]);
+
+    // Exactly 9 playable SRD 5.1 species + 9 playable SRD 5.2.1 species
+    expect(speciesList.filter((s) => s.edition === '2014')).toHaveLength(9);
+    expect(speciesList.filter((s) => s.edition === '2024')).toHaveLength(9);
+    expect(speciesList.some((s) => s.id === 'dwarf_phb' || s.id === 'elf_phb')).toBe(false);
+
+    // 2024 Soldier has Gaming Set tool proficiency
+    expect(backgroundsList.find((b) => b.id === 'soldier_xphb')?.toolProficiencies).toContain(
+      'Gaming Set (Choice)',
+    );
+
+    // 2024 Grappler OR prerequisite & Fighting Style prerequisite
+    expect(featsList.find((f) => f.id === 'grappler_xphb')?.prerequisite).toBe(
+      'Level 4+, STR 13+ or DEX 13+',
+    );
+    expect(featsList.find((f) => f.id === 'archery_xphb')?.prerequisite).toBe(
+      'Fighting Style feature',
+    );
+
+    // 2024 Fighting Styles exclude non-SRD Dueling; Barbarian Weapon Mastery melee-only; Ranger Deft Explorer Lv 2
+    const fighter2024 = classesBundle.classes.find((c) => c.id === 'fighter_xphb')!;
+    const paladin2024 = classesBundle.classes.find((c) => c.id === 'paladin_xphb')!;
+    const ranger2024 = classesBundle.classes.find((c) => c.id === 'ranger_xphb')!;
+    const barb2024 = classesBundle.classes.find((c) => c.id === 'barbarian_xphb')!;
+    expect(
+      fighter2024.featuresByLevel['1']?.find((f) => f.name === 'Fighting Style')?.choiceSpec?.from,
+    ).not.toContain('Dueling');
+    expect(
+      paladin2024.featuresByLevel['2']?.find((f) => f.name === 'Fighting Style')?.choiceSpec?.from,
+    ).toContain('Archery');
+    expect(
+      ranger2024.featuresByLevel['2']?.find((f) => f.name === 'Fighting Style')?.choiceSpec?.from,
+    ).toContain('Great Weapon Fighting');
+    expect(
+      ranger2024.featuresByLevel['2']?.find((f) => f.name === 'Deft Explorer')?.choiceSpec
+        ?.requiredLevel,
+    ).toBe(2);
+    const barbWmFrom = barb2024.featuresByLevel['1']?.find((f) => f.name === 'Weapon Mastery')
+      ?.choiceSpec?.from;
+    expect(barbWmFrom).not.toContain('Longbow');
+    expect(barbWmFrom).toContain('Greataxe');
+
+    // Circle of the Land uses bonusSpellsByOption; The Fiend 2014 uses expandedSpells
+    const land2014 = classesBundle.subclasses.find((s) => s.id === 'circle-of-the-land_druid_phb')!;
+    const land2024 = classesBundle.subclasses.find((s) => s.id === 'circle-of-the-land_druid_xphb')!;
+    const fiend2014 = classesBundle.subclasses.find((s) => s.id === 'the-fiend_warlock_phb')!;
+    expect(land2014.bonusSpells).toBeUndefined();
+    expect(Object.keys(land2014.bonusSpellsByOption ?? {})).toHaveLength(8);
+    expect(land2024.bonusSpells).toBeUndefined();
+    expect(Object.keys(land2024.bonusSpellsByOption ?? {})).toHaveLength(4);
+    expect(fiend2014.bonusSpells).toBeUndefined();
+    expect(fiend2014.expandedSpells?.['1']).toEqual(['burning hands', 'command']);
+
+    // Magic item modifier fidelity
+    expect(
+      itemsList.find((i) => i.id === 'bracers-of-defense_dmg')?.modifiers?.[0]?.condition,
+    ).toBe('unarmored_no_shield');
+    expect(
+      itemsList.find((i) => i.id === 'quarterstaff-of-the-acrobat_xdmg')?.modifiers,
+    ).toBeUndefined();
+    expect(itemsList.find((i) => i.id === 'rod-of-alertness_dmg')?.modifiers).toBeUndefined();
+    expect(
+      itemsList.find((i) => i.id === 'potion-of-hill-giant-strength_dmg')?.modifiers,
+    ).toBeUndefined();
+    expect(
+      itemsList
+        .find((i) => i.id === 'stone-of-good-luck_dmg')
+        ?.modifiers?.some((m) => m.target === 'check.all'),
+    ).toBe(true);
+
+    // 2014 Fighter & Paladin starting kits include melee weapon + focus
+    expect(
+      classesBundle.classes.find((c) => c.id === 'fighter_phb')?.startingEquipment,
+    ).toContain('Longsword');
+    expect(
+      classesBundle.classes.find((c) => c.id === 'paladin_phb')?.startingEquipment,
+    ).toEqual(expect.arrayContaining(['Longsword', 'Shield', 'Amulet']));
   });
 });

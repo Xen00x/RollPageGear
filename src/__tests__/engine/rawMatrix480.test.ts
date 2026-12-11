@@ -376,7 +376,7 @@ describe('SRD 5.1 & 5.2.1 480-config RAW Matrix (12 classes × 20 levels × 2 ed
       // 2014 Dwarf is exempt from heavy armor speed penalty (base 25 -> stays 25)
       if (edition === '2014') {
         const dwarf2014 = speciesData.find(
-          (s) => s.name === 'Dwarf' && s.edition === '2014',
+          (s) => s.name === 'Hill Dwarf' && s.edition === '2014',
         );
         expect(dwarf2014).toBeDefined();
         const dwarfSheet = computeCharacterSheet(

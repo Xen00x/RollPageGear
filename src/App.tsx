@@ -62,6 +62,11 @@ const LicensesSheet = React.lazy(() =>
     default: m.LicensesSheet,
   })),
 );
+const QuickSearchSheet = React.lazy(() =>
+  import('@/features/compendium/QuickSearchSheet').then((m) => ({
+    default: m.QuickSearchSheet,
+  })),
+);
 
 function useMountedOnce(open: boolean): boolean {
   const [mounted, setMounted] = React.useState(open);
@@ -131,6 +136,7 @@ export function App(): React.JSX.Element {
   const isLicensesOpen = useAppStore((s) => s.isLicensesOpen);
   const setLicensesOpen = useAppStore((s) => s.setLicensesOpen);
   const setThemeConfig = useAppStore((s) => s.setThemeConfig);
+  const [isQuickSearchOpen, setIsQuickSearchOpen] = React.useState(false);
 
   const switcherMounted = useMountedOnce(isCharacterSwitcherOpen);
   const wizardMounted = useMountedOnce(isWizardOpen);
@@ -140,6 +146,7 @@ export function App(): React.JSX.Element {
   const backupMounted = useMountedOnce(isBackupOpen);
   const compendiumSourceMounted = useMountedOnce(isCompendiumSourceOpen);
   const licensesMounted = useMountedOnce(isLicensesOpen);
+  const quickSearchMounted = useMountedOnce(isQuickSearchOpen);
 
   React.useEffect(() => {
     let cancelled = false;
@@ -213,10 +220,33 @@ export function App(): React.JSX.Element {
       }
     : null;
 
+  const previewQuickAdd = api.character
+    ? {
+        characterName: api.character.name,
+        onAddItem: api.addCompendiumItem,
+        onAddSpell: async (spell: { id: string }) => {
+          const alreadyKnown = (
+            api.character?.choices.knownSpellIds ??
+            api.character?.choices.preparedSpellIds ??
+            []
+          ).includes(spell.id);
+          if (!alreadyKnown) {
+            if (api.toggleKnownSpell) {
+              await api.toggleKnownSpell(spell.id);
+            } else {
+              await api.togglePreparedSpell(spell.id);
+            }
+          }
+        },
+      }
+    : null;
+
   return (
     <AppShell
       characterSummary={characterSummary}
       onOpenCharacterSwitcher={() => setCharacterSwitcherOpen(true)}
+      onOpenQuickSearch={() => setIsQuickSearchOpen(true)}
+      previewQuickAdd={previewQuickAdd}
       cloudSync={cloudSync}
     >
       {activeTab === 'overview' ? (
@@ -238,8 +268,10 @@ export function App(): React.JSX.Element {
             onOpenChange={setCharacterSwitcherOpen}
             characters={api.characters}
             activeCharacterId={api.character?.id ?? null}
+            activeMaxHp={api.sheet?.maxHp.value}
             activePendingCount={api.pendingChoices.length}
             onSelectCharacter={api.selectCharacter}
+            onDuplicateCharacter={api.duplicateCharacter}
             onDeleteCharacter={api.deleteCharacter}
           />
         ) : null}
@@ -306,6 +338,14 @@ export function App(): React.JSX.Element {
           <LicensesSheet
             open={isLicensesOpen}
             onOpenChange={setLicensesOpen}
+          />
+        ) : null}
+
+        {quickSearchMounted ? (
+          <QuickSearchSheet
+            open={isQuickSearchOpen}
+            onOpenChange={setIsQuickSearchOpen}
+            preferredEdition={api.character?.edition}
           />
         ) : null}
       </React.Suspense>

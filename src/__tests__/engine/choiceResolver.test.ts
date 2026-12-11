@@ -354,7 +354,7 @@ describe('resolvePendingChoices', () => {
           'background:ability': ['str:+2', 'con:+1'],
           [`class:skills:${fighter2024.id}`]: ['athletics', 'perception'],
           [`${fighter2024.id}_fighting_style`]: ['Dueling'],
-          [`${fighter2024.id}_weapon_mastery_1`]: ['Longsword', 'Greatsword', 'Rapier'],
+          [`${fighter2024.id}_weapon_mastery_1`]: ['Longsword', 'Greatsword', 'Rapier', 'Dagger'],
           [`asi:${fighter2024.id}:4`]: [`feat:${resilient2024.id}`], // Resilient needs feat_ability!
           [`asi:${fighter2024.id}:6`]: ['str:+1'], // Partial ASI -> 1 point remaining
         },
@@ -433,7 +433,7 @@ describe('resolvePendingChoices', () => {
           'background:ability': ['str:+2', 'con:+1'],
           [`class:skills:${fighter2024.id}`]: ['athletics', 'perception'],
           [`${fighter2024.id}_fighting_style`]: ['Dueling'],
-          [`${fighter2024.id}_weapon_mastery_1`]: ['Longsword', 'Greatsword', 'Rapier'],
+          [`${fighter2024.id}_weapon_mastery_1`]: ['Longsword', 'Greatsword', 'Rapier', 'Dagger'],
         },
       },
     });

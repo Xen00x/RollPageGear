@@ -83,6 +83,10 @@ export function CompendiumSourceSheet({
   const bumpCompendiumRevision = useAppStore((s) => s.bumpCompendiumRevision);
 
   const [sourceMeta, setSourceMeta] = React.useState<CompendiumSourceMeta | null>(null);
+  const [editionSplit, setEditionSplit] = React.useState<{
+    y2014: number;
+    y2024: number;
+  } | null>(null);
   const [remoteUrl, setRemoteUrl] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [statusLabel, setStatusLabel] = React.useState<string | null>(null);
@@ -94,13 +98,24 @@ export function CompendiumSourceSheet({
 
   const refreshSourceMeta = React.useCallback(async () => {
     try {
-      const meta = await getCompendiumSourceMeta(compendiumDb);
+      const [meta, spells2014, spells2024, classes2014, classes2024] = await Promise.all([
+        getCompendiumSourceMeta(compendiumDb),
+        compendiumDb.spells.where('edition').equals('2014').count(),
+        compendiumDb.spells.where('edition').equals('2024').count(),
+        compendiumDb.classes.where('edition').equals('2014').count(),
+        compendiumDb.classes.where('edition').equals('2024').count(),
+      ]);
       setSourceMeta(meta);
+      setEditionSplit({
+        y2014: spells2014 + classes2014,
+        y2024: spells2024 + classes2024,
+      });
       if (meta?.url) {
         setRemoteUrl((prev) => (prev.trim().length > 0 ? prev : meta.url ?? ''));
       }
     } catch {
       setSourceMeta(null);
+      setEditionSplit(null);
     }
   }, []);
 
@@ -332,6 +347,12 @@ export function CompendiumSourceSheet({
             {manifest ? (
               <div className="flex flex-wrap gap-1.5 pt-0.5 text-[11px]">
                 <Badge variant="outline">{totalCount.toLocaleString()} total</Badge>
+                {editionSplit && editionSplit.y2014 > 0 ? (
+                  <Badge variant="edition2014">2014 Ready</Badge>
+                ) : null}
+                {editionSplit && editionSplit.y2024 > 0 ? (
+                  <Badge variant="edition2024">2024 Ready</Badge>
+                ) : null}
                 <Badge variant="outline">{manifest.counts.spell} spells</Badge>
                 <Badge variant="outline">{manifest.counts.class} classes</Badge>
                 <Badge variant="outline">{manifest.counts.subclass} subclasses</Badge>

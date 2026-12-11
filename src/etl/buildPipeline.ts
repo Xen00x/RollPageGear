@@ -97,13 +97,13 @@ const SRD_ALLOWED_SUBCLASS_IDS = new Set([
 
 const SRD_ALLOWED_SPECIES_IDS = new Set([
   'dragonborn_phb', 'dragonborn_xphb',
-  'dwarf_phb', 'hill-dwarf_phb', 'dwarf_xphb',
-  'elf_phb', 'high-elf_phb', 'elf_xphb',
-  'gnome_phb', 'rock-gnome_phb', 'gnome_xphb',
+  'hill-dwarf_phb', 'dwarf_xphb',
+  'high-elf_phb', 'elf_xphb',
+  'rock-gnome_phb', 'gnome_xphb',
   'goliath_xphb',
   'half-elf_phb',
   'half-orc_phb',
-  'halfling_phb', 'lightfoot-halfling_phb', 'halfling_xphb',
+  'lightfoot-halfling_phb', 'halfling_xphb',
   'human_phb', 'human_xphb',
   'orc_xphb',
   'tiefling_phb', 'tiefling_xphb',
@@ -267,19 +267,39 @@ function isNonSrdEntryNode(node: unknown): boolean {
     ) {
       return true;
     }
-    // Strip any optional/variant feature references or blocks from non-SRD books like TCE
-    if (typeof obj.classFeature === 'string' && /\|TCE(?:\||$)/i.test(obj.classFeature)) {
-      return true;
-    }
-    if (typeof obj.optionalfeature === 'string' && /\|TCE(?:\||$)/i.test(obj.optionalfeature)) {
-      return true;
-    }
-    if (typeof obj.subclassFeature === 'string' && /\|TCE(?:\||$)/i.test(obj.subclassFeature)) {
+    // Strip any feature/feat references from non-SRD books or third-party homebrew (e.g. |TCE, |WoW)
+    const hasNonSrdRefSource = (refVal: unknown): boolean => {
+      if (typeof refVal !== 'string') return false;
+      const parts = refVal.split('|');
+      if (parts.length < 2) return false;
+      // classFeature: Name|Class|ClassSrc|Level|FeatureSrc
+      // subclassFeature: Name|Class|ClassSrc|Sub|SubSrc|Level|FeatureSrc
+      // optionalfeature / feat: Name|Source
+      for (const idx of [1, 2, 4, 6]) {
+        const seg = parts[idx]?.trim().toUpperCase();
+        if (!seg) continue;
+        // Skip level numbers or class/subclass names for multi-part refs
+        if (/^\d+$/.test(seg)) continue;
+        if (parts.length <= 2) {
+          return !SRD_CORE_SOURCES.has(seg);
+        }
+        if (idx === 2 || idx === 4 || idx === 6) {
+          if (!SRD_CORE_SOURCES.has(seg)) return true;
+        }
+      }
+      return false;
+    };
+    if (
+      hasNonSrdRefSource(obj.classFeature) ||
+      hasNonSrdRefSource(obj.optionalfeature) ||
+      hasNonSrdRefSource(obj.subclassFeature) ||
+      hasNonSrdRefSource(obj.feat)
+    ) {
       return true;
     }
     if (obj.type === 'options' && Array.isArray(obj.entries)) {
-      const nonTce = obj.entries.filter((child) => !isNonSrdEntryNode(child));
-      if (nonTce.length === 0) return true;
+      const remaining = obj.entries.filter((child) => !isNonSrdEntryNode(child));
+      if (remaining.length === 0) return true;
     }
   }
   return false;
@@ -450,9 +470,12 @@ function mergeAbilityArrays(
 function mergeSubracesWithSpecies(
   speciesRecords: readonly JsonRecord[],
   subraceRecords: readonly JsonRecord[],
+  omitIncompleteBaseParents = true,
 ): JsonRecord[] {
   const byKey = new Map<string, JsonRecord>();
   const byName = new Map<string, JsonRecord>();
+  const parentsWithSameSourceNamedSubraces = new Set<string>();
+  const parentsWithUnnamedDefault = new Set<string>();
 
   for (const sp of speciesRecords) {
     if (typeof sp.name !== 'string' || typeof sp.source !== 'string') {
@@ -498,6 +521,7 @@ function mergeSubracesWithSpecies(
     // Unnamed default subrace in 5e.tools (e.g. standard 2014 Human +1 to all abilities):
     // merge its ability/entries directly into the parent base species.
     if (typeof sub.name !== 'string' || sub.name.trim().length === 0) {
+      parentsWithUnnamedDefault.add(`${raceName.toLowerCase()}|${raceSource.toLowerCase()}`);
       const parentIdx = mergedIndexByKey.get(
         `${raceName.toLowerCase()}|${raceSource.toLowerCase()}`,
       );
@@ -524,14 +548,19 @@ function mergeSubracesWithSpecies(
     }
 
     const subName = sub.name.trim();
-
-    const fullName = subName.toLowerCase().includes(raceName.toLowerCase())
-      ? subName
-      : `${subName} ${raceName}`;
     const source =
       typeof sub.source === 'string' && sub.source.trim().length > 0
         ? sub.source.trim()
         : raceSource;
+    if (source.toLowerCase() === raceSource.toLowerCase()) {
+      parentsWithSameSourceNamedSubraces.add(
+        `${raceName.toLowerCase()}|${raceSource.toLowerCase()}`,
+      );
+    }
+
+    const fullName = subName.toLowerCase().includes(raceName.toLowerCase())
+      ? subName
+      : `${subName} ${raceName}`;
 
     const overwrite = isRecord(sub.overwrite) ? sub.overwrite : {};
 
@@ -621,7 +650,24 @@ function mergeSubracesWithSpecies(
     });
   }
 
-  return mergedList;
+  if (!omitIncompleteBaseParents || parentsWithSameSourceNamedSubraces.size === 0) {
+    return mergedList;
+  }
+
+  return mergedList.filter((sp) => {
+    // Keep merged subraces (they have raceName set); drop incomplete base parent shells
+    // that require choosing one of their same-source named subraces (no unnamed default).
+    if (typeof sp.raceName === 'string' && sp.raceName.trim().length > 0) {
+      return true;
+    }
+    const nameLower = typeof sp.name === 'string' ? sp.name.trim().toLowerCase() : '';
+    const srcLower = typeof sp.source === 'string' ? sp.source.trim().toLowerCase() : '';
+    const key = `${nameLower}|${srcLower}`;
+    if (parentsWithSameSourceNamedSubraces.has(key) && !parentsWithUnnamedDefault.has(key)) {
+      return false;
+    }
+    return true;
+  });
 }
 
 function normalizeSafely<T>(
@@ -718,6 +764,7 @@ function buildDatasetFromRaw(
   const resolvedSpecies = mergeSubracesWithSpecies(
     resolvedBaseSpecies,
     resolvedSubraces,
+    true,
   );
   const resolvedBackgrounds = maybeSrd(
     resolveCopies(filterRawRecords(raw.backgrounds, filterOfficialOnly), {
@@ -814,10 +861,55 @@ function buildDatasetFromRaw(
     return items;
   };
 
+  const resolvedAllOfficialFeats = resolveCopies(
+    filterRawRecords(raw.feats, filterOfficialOnly),
+    { allowMissingTarget: true },
+  );
+  const rawFeatsByKey = new Map<string, JsonRecord>();
+  for (const feat of resolvedAllOfficialFeats) {
+    const fName = typeof feat.name === 'string' ? feat.name.trim().toLowerCase() : '';
+    const fSrc = typeof feat.source === 'string' ? feat.source.trim().toLowerCase() : '';
+    if (!fName || !fSrc) continue;
+    // Allow SRD feats plus SRD 5.2.1 inline class Fighting Style options (Blessed Warrior, Druidic Warrior)
+    const isInlineClassOption =
+      fSrc === 'xphb' && (fName === 'blessed warrior' || fName === 'druidic warrior');
+    if (srdOnly && !isSrdRecord(feat) && !isInlineClassOption) continue;
+    rawFeatsByKey.set(`${fName}|${fSrc}`, feat);
+  }
+
+  const rawOptionalFeaturesByKey = !srdOnly
+    ? (() => {
+        const resolvedOptional = resolveCopies(
+          filterRawRecords(raw.optionalFeatures ?? [], filterOfficialOnly),
+          { allowMissingTarget: true },
+        );
+        const map = new Map<string, JsonRecord>();
+        for (const opt of resolvedOptional) {
+          const oName = typeof opt.name === 'string' ? opt.name.trim().toLowerCase() : '';
+          const oSrc = typeof opt.source === 'string' ? opt.source.trim().toLowerCase() : '';
+          if (!oName || !oSrc) continue;
+          map.set(`${oName}|${oSrc}`, opt);
+          const ed = oSrc.startsWith('x') || oSrc === 'efa' || oSrc === 'frhof' ? '2024' : '2014';
+          if (!map.has(`${oName}|${ed}`)) {
+            map.set(`${oName}|${ed}`, opt);
+          }
+          if (!map.has(`${oName}|*`)) {
+            map.set(`${oName}|*`, opt);
+          }
+        }
+        return map;
+      })()
+    : undefined;
+
   const classes = enforceAllowlist(
     dedupeById(
       normalizeSafely(resolvedClasses, 'class', (item) =>
-        normalizeClass(item, allowedClassFeatures),
+        normalizeClass(item, allowedClassFeatures, {
+          rawFeatsByKey,
+          rawOptionalFeaturesByKey,
+          srdOnly,
+          filterOfficialOnly,
+        }),
       ),
     ),
     SRD_ALLOWED_CLASS_IDS,
@@ -826,7 +918,12 @@ function buildDatasetFromRaw(
   const subclasses = enforceAllowlist(
     dedupeById(
       normalizeSafely(resolvedSubclasses, 'subclass', (item) =>
-        normalizeSubclass(item, allowedSubclassFeatures),
+        normalizeSubclass(item, allowedSubclassFeatures, {
+          rawFeatsByKey,
+          rawOptionalFeaturesByKey,
+          srdOnly,
+          filterOfficialOnly,
+        }),
       ),
     ),
     SRD_ALLOWED_SUBCLASS_IDS,

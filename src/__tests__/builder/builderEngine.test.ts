@@ -600,6 +600,7 @@ describe('builderEngine', () => {
           isNewClass: true,
           hpGainRaw: 5,
           featureSelections: {
+            [`class:mc_skills:${rogue2024.id}`]: ['stealth'],
             [`${rogue2024.id}_expertise_1`]: ['athletics', 'perception'],
             [`${rogue2024.id}_weapon_mastery_1`]: ['Rapier', 'Dagger'],
           },

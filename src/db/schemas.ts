@@ -174,6 +174,10 @@ export const CompendiumSubclassSchema = CompendiumBaseSchema.extend({
   shortName: z.string().min(1),
   featuresByLevel: z.record(z.string(), z.array(FeatureEntrySchema)),
   bonusSpells: z.record(z.string(), z.array(z.string())).optional(),
+  bonusSpellsByOption: z
+    .record(z.string(), z.record(z.string(), z.array(z.string())))
+    .optional(),
+  expandedSpells: z.record(z.string(), z.array(z.string())).optional(),
 });
 export type CompendiumSubclass = z.infer<typeof CompendiumSubclassSchema>;
 
@@ -470,6 +474,15 @@ export const TurnStateSchema = z.object({
 });
 export type TurnState = z.infer<typeof TurnStateSchema>;
 
+export const CharacterNotesSchema = z.object({
+  sessionNotes: z.string().optional(),
+  backstory: z.string().optional(),
+  appearance: z.string().optional(),
+  alliesAndOrgs: z.string().optional(),
+  questsAndLoot: z.string().optional(),
+});
+export type CharacterNotes = z.infer<typeof CharacterNotesSchema>;
+
 export const CharacterRecordSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
@@ -527,6 +540,7 @@ export const CharacterRecordSchema = z.object({
     spells: z.array(CustomSpellSchema),
     modifiers: z.array(StatModifierSchema),
   }),
+  notes: CharacterNotesSchema.optional(),
 });
 export type CharacterRecord = z.infer<typeof CharacterRecordSchema>;
 
@@ -568,6 +582,7 @@ export type AppSettingsRecord = z.infer<typeof AppSettingsRecordSchema>;
 export const SearchFiltersSchema = z.object({
   edition: z.union([EditionSchema, z.literal('all')]).optional(),
   entityTypes: z.array(CompendiumEntityTypeSchema).optional(),
+  source: z.string().optional(),
   spellLevel: z.number().int().min(0).max(9).optional(),
   school: SpellSchoolSchema.optional(),
   className: z.string().optional(),

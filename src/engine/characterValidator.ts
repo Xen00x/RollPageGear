@@ -16,7 +16,9 @@ import { resolvePendingChoices } from '@/engine/choiceResolver';
 
 export { validateOriginAbilityAllocation, type AbilityAllocationResult };
 import {
+  canonicalSpellKey,
   computeCharacterSpellQuota,
+  getEffectiveSubclassExpandedSpellNames,
   getMaxSpellLevelForClass,
   hasClassSpellcastingAtLevel,
 } from '@/engine/spellLimits';
@@ -179,7 +181,7 @@ export function checkFeatEligibility(
     if (feat.category === 'general' && totalLevel < 4) {
       reasons.push('Requires character level 4+ (General Feat)');
     }
-    if (feat.category === 'fightingStyle' && slotKind === 'asi') {
+    if (feat.category === 'fightingStyle' && slotKind !== 'fightingStyle') {
       const hasFightingStyleFeature = character.choices.classes.some((c) => {
         const clsDef = ctx.classes[c.classId];
         if (!clsDef) return false;
@@ -226,6 +228,26 @@ export function checkFeatEligibility(
       });
       if (!hasSpellcasting) {
         reasons.push('Requires Spellcasting or Pact Magic feature');
+      }
+    }
+
+    if (/fighting style\s+feature/i.test(prereq) && slotKind !== 'fightingStyle') {
+      const hasFs = character.choices.classes.some((c) => {
+        const clsDef = ctx.classes[c.classId];
+        if (!clsDef) return false;
+        for (let l = 1; l <= c.level; l += 1) {
+          if (
+            (clsDef.featuresByLevel[String(l)] ?? []).some(
+              (f) => f.name.trim().toLowerCase() === 'fighting style',
+            )
+          ) {
+            return true;
+          }
+        }
+        return false;
+      });
+      if (!hasFs && !reasons.includes('Requires the Fighting Style class feature')) {
+        reasons.push('Requires the Fighting Style class feature');
       }
     }
 
@@ -325,13 +347,17 @@ function estimateAbilityScoresForValidation(
     const clsDef = ctx.classes[cls.classId];
     for (const asiLvl of clsDef?.asiLevels ?? []) {
       if (asiLvl > cls.level) continue;
-      const sel = character.choices.selections[`asi:${cls.classId}:${asiLvl}`] ?? [];
+      const asiKey = `asi:${cls.classId}:${asiLvl}`;
+      const sel = character.choices.selections[asiKey] ?? [];
       for (const tok of sel) {
         if (tok.startsWith('feat:')) {
           const featId = tok.slice(5);
           const feat = ctx.feats[featId];
           const cap = feat?.category === 'epicBoon' ? 30 : 20;
-          applyTokens(character.choices.selections[`feat_ability:${featId}`], cap);
+          const scopedTokens =
+            character.choices.selections[`feat_ability:${asiKey}:${featId}`] ??
+            character.choices.selections[`feat_ability:${featId}`];
+          applyTokens(scopedTokens, cap);
         }
       }
       applyTokens(sel, 20);
@@ -400,6 +426,37 @@ export function validateCharacter(
           `choices.classes.${cls.classId}.subclassId`,
         );
       }
+    }
+  }
+
+  // 2a. Point Buy budget verification (Strict RAW: 27 points, base scores 8..15)
+  if (character.rulesConfig.abilityGenMethod === 'pointBuy') {
+    const PB_COST: Readonly<Record<number, number>> = {
+      8: 0, 9: 1, 10: 2, 11: 3, 12: 4, 13: 5, 14: 7, 15: 9,
+    };
+    let spent = 0;
+    let outOfRange = false;
+    for (const ab of ABILITY_KEYS) {
+      const score = character.choices.baseAbilities[ab];
+      const cost = PB_COST[score];
+      if (cost === undefined) {
+        outOfRange = true;
+      } else {
+        spent += cost;
+      }
+    }
+    if (outOfRange) {
+      pushIssue(
+        'INVALID_POINT_BUY',
+        'Point Buy base ability scores must each be between 8 and 15',
+        'choices.baseAbilities',
+      );
+    } else if (spent !== 27) {
+      pushIssue(
+        'INVALID_POINT_BUY',
+        `Point Buy requires spending 27 points (currently ${spent} spent)`,
+        'choices.baseAbilities',
+      );
     }
   }
 
@@ -552,7 +609,7 @@ export function validateCharacter(
           );
         }
         const slotKind: FeatSlotKind =
-          character.edition === '2024' && asiLvl >= 19 ? 'epicBoon' : 'asi';
+          character.edition === '2024' && totalLevel >= 19 ? 'epicBoon' : 'asi';
         validateFeatToken(featTokens[0]!.slice(5), slotKind, key, totalLevel);
       } else {
         const asiRes = validateOriginAbilityAllocation(sel, { mode: 'asi' });
@@ -615,21 +672,56 @@ export function validateCharacter(
     }
   }
 
-  // Check max spell level per class & Wizard spellbook / starting spell requirements
+  // Check max spell level per class (strict per-class multiclass enforcement) & Wizard spellbook / starting spell requirements
   if (quota.perClass.length > 0) {
+    const classExpandedMap = new Map<string, Set<string>>();
+    for (const cls of character.choices.classes) {
+      const subDef = cls.subclassId ? ctx.subclasses[cls.subclassId] : undefined;
+      const q = quota.perClass.find((entry) => entry.classId === cls.classId);
+      if (subDef && q) {
+        classExpandedMap.set(
+          cls.classId,
+          getEffectiveSubclassExpandedSpellNames(subDef, q.maxSpellLevel),
+        );
+      }
+    }
+
     const maxAllowedLevelAcrossClasses = Math.max(
       ...quota.perClass.map((q) => q.maxSpellLevel),
     );
     for (const spId of allChosenSpellIds) {
       const sp = spellsById.get(spId);
       if (!sp || sp.level === 0) continue;
-      if (quota.bonusGrantedSpellNames.has(sp.name.trim().toLowerCase())) continue;
+      const spCanon = canonicalSpellKey(sp.name);
+      if (quota.bonusGrantedSpellNames.has(spCanon)) continue;
+
       if (sp.level > maxAllowedLevelAcrossClasses) {
         pushIssue(
           'SPELL_LEVEL_TOO_HIGH',
           `Spell "${sp.name}" (level ${sp.level}) exceeds maximum castable spell level (${maxAllowedLevelAcrossClasses})`,
           'choices.preparedSpellIds',
         );
+        continue;
+      }
+
+      // Multiclass RAW check: a prepared/known leveled spell must be castable by at least one class
+      // whose own class spell list (or subclass expanded list) includes the spell at that class's own max spell level.
+      if (quota.perClass.length > 1 && sp.classes.length > 0) {
+        const spClassesLower = new Set(sp.classes.map((c) => c.trim().toLowerCase()));
+        const eligibleForSomeClass = quota.perClass.some((q) => {
+          const clsLower = q.className.trim().toLowerCase();
+          const inList =
+            spClassesLower.has(clsLower) ||
+            (classExpandedMap.get(q.classId)?.has(spCanon) ?? false);
+          return inList && sp.level <= q.maxSpellLevel;
+        });
+        if (!eligibleForSomeClass) {
+          pushIssue(
+            'SPELL_LEVEL_TOO_HIGH',
+            `Spell "${sp.name}" (level ${sp.level}) exceeds the maximum spell level for any class that can learn/prepare it`,
+            'choices.preparedSpellIds',
+          );
+        }
       }
     }
 
@@ -671,7 +763,7 @@ export function validateCharacter(
       }
     }
 
-    // Per-class single-class prepared/known over-quota check
+    // Prepared/known over-quota check (single-class AND multiclass aggregate)
     if (quota.perClass.length === 1) {
       const only = quota.perClass[0]!;
       const maxSpellLvl = getMaxSpellLevelForClass(
@@ -689,12 +781,27 @@ export function validateCharacter(
           const sp = spellsById.get(id);
           if (!sp) return true;
           if (sp.level === 0) return false;
-          return !quota.bonusGrantedSpellNames.has(sp.name.trim().toLowerCase());
+          return !quota.bonusGrantedSpellNames.has(canonicalSpellKey(sp.name));
         }).length;
         if (preparedNonBonusLeveled > only.maxPreparedOrKnown) {
           pushIssue(
             'SPELL_QUOTA_EXCEEDED',
             `${only.className} can prepare/know at most ${only.maxPreparedOrKnown} leveled spell(s), currently ${preparedNonBonusLeveled}`,
+            'choices.preparedSpellIds',
+          );
+        }
+      }
+    } else if (quota.perClass.length > 1) {
+      const allNumeric = quota.perClass.every((q) => q.maxPreparedOrKnown !== null);
+      if (allNumeric) {
+        const totalMaxPrepared = quota.perClass.reduce(
+          (sum, q) => sum + (q.maxPreparedOrKnown ?? 0),
+          0,
+        );
+        if (quota.currentPreparedNonBonusLeveled > totalMaxPrepared) {
+          pushIssue(
+            'SPELL_QUOTA_EXCEEDED',
+            `Prepared leveled spells (${quota.currentPreparedNonBonusLeveled}) exceed combined class limit (${totalMaxPrepared})`,
             'choices.preparedSpellIds',
           );
         }

@@ -2,6 +2,7 @@ import * as React from 'react';
 import {
   ArrowLeft,
   Check,
+  Copy,
   HardDriveDownload,
   Plus,
   Sparkles,
@@ -10,6 +11,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
+import { getClassIcon } from '@/components/layout/classIcons';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -22,7 +24,10 @@ import {
   DrawerHeader,
   DrawerTitle,
 } from '@/components/ui/drawer';
+import { compendiumDb } from '@/db/compendiumDb';
 import type { CharacterRecord } from '@/db/schemas';
+import { loadCompendiumContext } from '@/engine/compendiumContext';
+import { computeCharacterSheet } from '@/engine/modifierPipeline';
 import { loadWizardDraft } from '@/features/builder/wizardDraftStorage';
 import { cn } from '@/lib/utils';
 import { useAppStore } from '@/store/appStore';
@@ -32,9 +37,11 @@ export interface CharacterSwitcherSheetProps {
   onOpenChange: (open: boolean) => void;
   characters: CharacterRecord[];
   activeCharacterId: string | null;
+  activeMaxHp?: number;
   pendingCountsById?: Record<string, number>;
   activePendingCount?: number;
   onSelectCharacter: (id: string) => Promise<void> | void;
+  onDuplicateCharacter?: (id: string) => Promise<unknown> | void;
   onDeleteCharacter?: (id: string) => Promise<void> | void;
 }
 
@@ -59,9 +66,11 @@ export function CharacterSwitcherSheet({
   onOpenChange,
   characters,
   activeCharacterId,
+  activeMaxHp,
   pendingCountsById,
   activePendingCount,
   onSelectCharacter,
+  onDuplicateCharacter,
   onDeleteCharacter,
 }: CharacterSwitcherSheetProps): React.JSX.Element {
   const setWizardOpen = useAppStore((s) => s.setWizardOpen);
@@ -69,10 +78,42 @@ export function CharacterSwitcherSheet({
   const setBackupOpen = useAppStore((s) => s.setBackupOpen);
   const [view, setView] = React.useState<'list' | 'create'>('list');
   const [hasDraft, setHasDraft] = React.useState(false);
+  const [maxHpById, setMaxHpById] = React.useState<Record<string, number>>({});
 
   React.useEffect(() => {
     setView('list');
   }, [open]);
+
+  React.useEffect(() => {
+    if (!open || characters.length === 0) return;
+    let cancelled = false;
+    void Promise.all(
+      characters.map(async (ch) => {
+        if (ch.id === activeCharacterId && activeMaxHp !== undefined) {
+          return [ch.id, activeMaxHp] as const;
+        }
+        try {
+          const ctx = await loadCompendiumContext(ch, compendiumDb);
+          const computed = computeCharacterSheet(ch, ctx);
+          return [ch.id, computed.maxHp.value] as const;
+        } catch {
+          return null;
+        }
+      }),
+    ).then((pairs) => {
+      if (cancelled) return;
+      const next: Record<string, number> = {};
+      for (const pair of pairs) {
+        if (pair) {
+          next[pair[0]] = pair[1];
+        }
+      }
+      setMaxHpById(next);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeCharacterId, activeMaxHp, characters, open]);
 
   React.useEffect(() => {
     if (!open) return;
@@ -123,8 +164,8 @@ export function CharacterSwitcherSheet({
   };
 
   return (
-    <Drawer open={open} onOpenChange={onOpenChange}>
-      <DrawerContent>
+    <Drawer direction="top" open={open} onOpenChange={onOpenChange}>
+      <DrawerContent className="md:max-w-xl">
         <DrawerHeader>
           <div className="flex items-start justify-between gap-3">
             {view === 'create' ? (
@@ -193,6 +234,10 @@ export function CharacterSwitcherSheet({
                     (sum, c) => sum + c.level,
                     0,
                   );
+                  const ClassIcon = getClassIcon(char.choices.classes[0]?.classId);
+                  const resolvedMaxHp =
+                    (isActive && activeMaxHp !== undefined ? activeMaxHp : maxHpById[char.id]) ??
+                    null;
 
                   return (
                     <div
@@ -206,46 +251,53 @@ export function CharacterSwitcherSheet({
                           : undefined
                       }
                       className={cn(
-                        'fantasy-card fantasy-card-compact flex items-center gap-2 rounded-[3px] p-1.5 transition-all',
+                        'fantasy-card fantasy-card-compact flex items-center gap-1.5 rounded-[3px] p-1.5 transition-all',
                       )}
                     >
                       <button
                         type="button"
                         onClick={() => void handleSelect(char.id)}
-                        className="flex min-h-[52px] flex-1 items-center justify-between gap-3 rounded-[2px] px-2.5 py-1.5 text-left touch-manipulation"
+                        className="flex min-h-[52px] min-w-0 flex-1 items-center justify-between gap-2.5 rounded-[2px] px-2 py-1.5 text-left touch-manipulation"
                       >
-                        <div className="min-w-0 space-y-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-display font-fantasy truncate text-sm font-bold text-foreground">
-                              {char.name}
-                            </span>
-                            <Badge
-                              variant={
-                                char.edition === '2024' ? 'edition2024' : 'edition2014'
-                              }
-                              className="rounded-[2px]"
-                            >
-                              {char.edition}
-                            </Badge>
-                            {isActive ? (
-                              <Badge variant="default" className="rounded-[2px]">
-                                Active
-                              </Badge>
-                            ) : null}
-                            {pendingCount > 0 ? (
-                              <Badge variant="destructive" className="rounded-[2px]">
-                                Choices: {pendingCount}
-                              </Badge>
-                            ) : null}
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[2px] border border-[var(--fantasy-accent)]/60 bg-[var(--fantasy-accent-glow)] text-[var(--fantasy-gold)]">
+                            <ClassIcon aria-hidden="true" className="h-4 w-4" />
                           </div>
-                          <div className="flex items-center gap-2 text-xs text-[var(--fantasy-muted)]">
-                            <span>Lv. {totalLevel}</span>
-                            <span>•</span>
-                            <span className="truncate">{formatClassesSummary(char)}</span>
-                            <span>•</span>
-                            <span className="font-mono text-emerald-300">
-                              {char.state.currentHp} HP
-                            </span>
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-display font-fantasy truncate text-sm font-bold text-foreground">
+                                {char.name}
+                              </span>
+                              <Badge
+                                variant={
+                                  char.edition === '2024' ? 'edition2024' : 'edition2014'
+                                }
+                                className="rounded-[2px]"
+                              >
+                                {char.edition}
+                              </Badge>
+                              {isActive ? (
+                                <Badge variant="default" className="rounded-[2px]">
+                                  Active
+                                </Badge>
+                              ) : null}
+                              {pendingCount > 0 ? (
+                                <Badge variant="destructive" className="rounded-[2px]">
+                                  Choices: {pendingCount}
+                                </Badge>
+                              ) : null}
+                            </div>
+                            <div className="flex items-center gap-2 text-xs text-[var(--fantasy-muted)]">
+                              <span>Lv. {totalLevel}</span>
+                              <span>•</span>
+                              <span className="truncate">{formatClassesSummary(char)}</span>
+                              <span>•</span>
+                              <span className="shrink-0 font-mono text-emerald-300">
+                                {resolvedMaxHp !== null
+                                  ? `${char.state.currentHp}/${resolvedMaxHp} HP`
+                                  : `${char.state.currentHp} HP`}
+                              </span>
+                            </div>
                           </div>
                         </div>
 
@@ -253,6 +305,23 @@ export function CharacterSwitcherSheet({
                           <Check className="h-5 w-5 shrink-0 text-[var(--fantasy-gold)]" />
                         ) : null}
                       </button>
+
+                      {onDuplicateCharacter && pendingDeleteId !== char.id ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`Duplicate ${char.name}`}
+                          title="Duplicate character"
+                          onClick={async () => {
+                            await onDuplicateCharacter(char.id);
+                            onOpenChange(false);
+                          }}
+                          className="shrink-0 text-[var(--fantasy-muted)] hover:text-[var(--fantasy-gold)]"
+                        >
+                          <Copy className="h-4 w-4" />
+                        </Button>
+                      ) : null}
 
                       {onDeleteCharacter ? (
                         pendingDeleteId === char.id ? (

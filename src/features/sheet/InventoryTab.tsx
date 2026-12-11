@@ -93,12 +93,39 @@ function formatWeight(weight: number): string {
   return Number.isInteger(rounded) ? `${rounded}` : rounded.toFixed(1);
 }
 
+const PICKER_TYPE_CHIPS: { value: ItemType | undefined; label: string }[] = [
+  { value: undefined, label: 'All Types' },
+  { value: 'weapon', label: 'Weapons' },
+  { value: 'armor', label: 'Armor' },
+  { value: 'shield', label: 'Shields' },
+  { value: 'potion', label: 'Potions' },
+  { value: 'wondrous', label: 'Wondrous' },
+  { value: 'gear', label: 'Gear' },
+];
+
+const PICKER_RARITY_CHIPS: { value: ItemRarity | undefined; label: string }[] = [
+  { value: undefined, label: 'Any Rarity' },
+  { value: 'common', label: 'Common' },
+  { value: 'uncommon', label: 'Uncommon' },
+  { value: 'rare', label: 'Rare' },
+  { value: 'veryRare', label: 'Very Rare' },
+  { value: 'legendary', label: 'Legendary' },
+];
+
+type CurrencyMode = 'set' | 'add' | 'spend';
+
 export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
   const { character, ctx, sheet, isLoading } = api;
   const openEntityPreview = useAppStore((s) => s.openEntityPreview);
 
   const [filter, setFilter] = React.useState<InventoryFilter>('all');
+  const [gearFeedback, setGearFeedback] = React.useState<{
+    message: string;
+    isError: boolean;
+  } | null>(null);
+  const [pendingDeleteId, setPendingDeleteId] = React.useState<string | null>(null);
   const [isCurrencyOpen, setIsCurrencyOpen] = React.useState(false);
+  const [currencyMode, setCurrencyMode] = React.useState<CurrencyMode>('set');
   const [currencyDraft, setCurrencyDraft] = React.useState<Record<CurrencyKey, string>>({
     pp: '0',
     gp: '0',
@@ -111,10 +138,25 @@ export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
   const [isPickerOpen, setIsPickerOpen] = React.useState(false);
   const [pickerQuery, setPickerQuery] = React.useState('');
   const [debouncedPickerQuery, setDebouncedPickerQuery] = React.useState('');
+  const [pickerTypeFilter, setPickerTypeFilter] = React.useState<ItemType | undefined>(undefined);
+  const [pickerRarityFilter, setPickerRarityFilter] = React.useState<ItemRarity | undefined>(undefined);
   const [pickerResults, setPickerResults] = React.useState<SearchResultItem[]>([]);
   const [isSearchingItems, setIsSearchingItems] = React.useState(false);
   const [addingItemId, setAddingItemId] = React.useState<string | null>(null);
   const [addedNotice, setAddedNotice] = React.useState<string | null>(null);
+
+  const [isCustomItemOpen, setIsCustomItemOpen] = React.useState(false);
+  const [customName, setCustomName] = React.useState('');
+  const [customType, setCustomType] = React.useState<ItemType>('gear');
+  const [customWeight, setCustomWeight] = React.useState('1');
+  const [customQty, setCustomQty] = React.useState('1');
+  const [customNotes, setCustomNotes] = React.useState('');
+
+  React.useEffect(() => {
+    if (!gearFeedback) return;
+    const timer = window.setTimeout(() => setGearFeedback(null), 4500);
+    return () => window.clearTimeout(timer);
+  }, [gearFeedback]);
 
   React.useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -132,7 +174,9 @@ export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
       .search(debouncedPickerQuery, {
         entityTypes: ['item'],
         edition: character.edition,
-        limit: 60,
+        itemType: pickerTypeFilter,
+        rarity: pickerRarityFilter,
+        limit: 80,
       })
       .then((res) => {
         if (!cancelled) {
@@ -153,7 +197,7 @@ export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
     return () => {
       cancelled = true;
     };
-  }, [character, debouncedPickerQuery, isPickerOpen]);
+  }, [character, debouncedPickerQuery, isPickerOpen, pickerRarityFilter, pickerTypeFilter]);
 
   React.useEffect(() => {
     if (!addedNotice) return;
@@ -214,16 +258,37 @@ export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
     }
   });
 
-  const openCurrencyDrawer = (): void => {
+  const openCurrencyDrawer = (mode: CurrencyMode = 'set'): void => {
     const c = character.state.currency;
-    setCurrencyDraft({
-      pp: String(c.pp),
-      gp: String(c.gp),
-      ep: String(c.ep),
-      sp: String(c.sp),
-      cp: String(c.cp),
-    });
+    setCurrencyMode(mode);
+    setCurrencyDraft(
+      mode === 'set'
+        ? {
+            pp: String(c.pp),
+            gp: String(c.gp),
+            ep: String(c.ep),
+            sp: String(c.sp),
+            cp: String(c.cp),
+          }
+        : { pp: '0', gp: '0', ep: '0', sp: '0', cp: '0' },
+    );
     setIsCurrencyOpen(true);
+  };
+
+  const handleSwitchCurrencyMode = (nextMode: CurrencyMode): void => {
+    setCurrencyMode(nextMode);
+    if (nextMode === 'set') {
+      const c = character.state.currency;
+      setCurrencyDraft({
+        pp: String(c.pp),
+        gp: String(c.gp),
+        ep: String(c.ep),
+        sp: String(c.sp),
+        cp: String(c.cp),
+      });
+    } else {
+      setCurrencyDraft({ pp: '0', gp: '0', ep: '0', sp: '0', cp: '0' });
+    }
   };
 
   const handleSaveCurrency = async (e: React.FormEvent): Promise<void> => {
@@ -234,17 +299,46 @@ export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
         const parsed = Number.parseInt(raw, 10);
         return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
       };
+      const cur = character.state.currency;
+      const computeNext = (key: CurrencyKey): number => {
+        const delta = parseCoin(currencyDraft[key]);
+        if (currencyMode === 'add') return cur[key] + delta;
+        if (currencyMode === 'spend') return Math.max(0, cur[key] - delta);
+        return delta;
+      };
       await api.updateCurrency({
-        pp: parseCoin(currencyDraft.pp),
-        gp: parseCoin(currencyDraft.gp),
-        ep: parseCoin(currencyDraft.ep),
-        sp: parseCoin(currencyDraft.sp),
-        cp: parseCoin(currencyDraft.cp),
+        pp: computeNext('pp'),
+        gp: computeNext('gp'),
+        ep: computeNext('ep'),
+        sp: computeNext('sp'),
+        cp: computeNext('cp'),
       });
       setIsCurrencyOpen(false);
     } finally {
       setIsSavingCurrency(false);
     }
+  };
+
+  const handleCreateCustomItem = async (e: React.FormEvent): Promise<void> => {
+    e.preventDefault();
+    const trimmed = customName.trim();
+    if (!trimmed || !api.addCustomItem) return;
+    const weight = Number.parseFloat(customWeight);
+    const qty = Number.parseInt(customQty, 10);
+    await api.addCustomItem({
+      name: trimmed,
+      type: customType,
+      weight: Number.isFinite(weight) && weight >= 0 ? weight : 0,
+      quantity: Number.isFinite(qty) && qty >= 1 ? qty : 1,
+      equipped: false,
+      entries: customNotes.trim() ? [customNotes.trim()] : [],
+    });
+    setCustomName('');
+    setCustomWeight('1');
+    setCustomQty('1');
+    setCustomNotes('');
+    setIsCustomItemOpen(false);
+    setGearFeedback({ message: `Added custom item: ${trimmed}`, isError: false });
   };
 
   const handlePickItem = async (result: SearchResultItem): Promise<void> => {
@@ -332,7 +426,7 @@ export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
           {/* Tappable Coin Purse Row (horizontal strip with hairline dividers) */}
           <button
             type="button"
-            onClick={openCurrencyDrawer}
+            onClick={() => openCurrencyDrawer('set')}
             aria-label="Edit coin purse"
             className="w-full px-3.5 py-3 text-left transition-colors touch-manipulation hover:bg-white/[0.03] active:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
@@ -385,19 +479,56 @@ export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
           })}
         </div>
 
-        <Button
-          type="button"
-          onClick={() => {
-            setPickerQuery('');
-            setAddedNotice(null);
-            setIsPickerOpen(true);
-          }}
-          className="fantasy-btn-primary min-h-[44px] w-full rounded-[2px]"
-        >
-          <Plus className="h-4 w-4" />
-          Add Item
-        </Button>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <Button
+            type="button"
+            onClick={() => {
+              setPickerQuery('');
+              setPickerTypeFilter(undefined);
+              setPickerRarityFilter(undefined);
+              setAddedNotice(null);
+              setIsPickerOpen(true);
+            }}
+            className="fantasy-btn-primary min-h-[44px] w-full rounded-[2px]"
+          >
+            <Plus className="h-4 w-4" />
+            Add Item
+          </Button>
+          {api.addCustomItem ? (
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setIsCustomItemOpen(true)}
+              className="fantasy-btn-iron min-h-[44px] w-full rounded-[2px]"
+            >
+              <Sparkles className="h-4 w-4 text-[var(--fantasy-gold)]" />
+              Add Custom Item
+            </Button>
+          ) : null}
+        </div>
       </div>
+
+      {gearFeedback ? (
+        <div
+          role={gearFeedback.isError ? 'alert' : 'status'}
+          className={cn(
+            'flex items-start justify-between gap-2 rounded-[3px] border px-3 py-2 text-xs',
+            gearFeedback.isError
+              ? 'border-red-500/55 bg-red-950/45 text-red-100'
+              : 'border-emerald-500/50 bg-emerald-950/35 text-emerald-100',
+          )}
+        >
+          <span>{gearFeedback.message}</span>
+          <button
+            type="button"
+            aria-label="Dismiss gear notice"
+            onClick={() => setGearFeedback(null)}
+            className="shrink-0 opacity-80 hover:opacity-100"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      ) : null}
 
       {/* Inventory Items List */}
       {filteredInventory.length === 0 && filteredCustomItems.length === 0 ? (
@@ -456,16 +587,43 @@ export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
                       </div>
                     )}
 
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      aria-label={`Delete ${entry.name}`}
-                      onClick={() => void api.removeInventoryItem(entry.id)}
-                      className="shrink-0 text-[var(--fantasy-muted)] hover:text-red-400"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
+                    {pendingDeleteId === entry.id ? (
+                      <div className="flex shrink-0 items-center gap-1">
+                        <Button
+                          type="button"
+                          size="sm"
+                          aria-label={`Confirm delete ${entry.name}`}
+                          onClick={() => {
+                            setPendingDeleteId(null);
+                            void api.removeInventoryItem(entry.id);
+                          }}
+                          className="fantasy-btn-danger min-h-[36px] rounded-[2px] px-2 text-[11px] font-bold"
+                        >
+                          Delete
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          aria-label={`Cancel delete ${entry.name}`}
+                          onClick={() => setPendingDeleteId(null)}
+                          className="fantasy-btn-iron min-h-[36px] rounded-[2px] px-2 text-[11px]"
+                        >
+                          Cancel
+                        </Button>
+                      </div>
+                    ) : (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`Delete ${entry.name}`}
+                        onClick={() => setPendingDeleteId(entry.id)}
+                        className="shrink-0 text-[var(--fantasy-muted)] hover:text-red-400"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    )}
                   </div>
 
                   {/* Controls row: Equip / Attune / Quantity */}
@@ -474,7 +632,12 @@ export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
                       <button
                         type="button"
                         aria-pressed={entry.equipped}
-                        onClick={() => void api.toggleEquipItem(entry.id)}
+                        onClick={async () => {
+                          const res = await api.toggleEquipItem(entry.id);
+                          if (res && res.message) {
+                            setGearFeedback({ message: res.message, isError: !res.ok });
+                          }
+                        }}
                         className={cn(
                           'inline-flex min-h-[44px] items-center gap-1.5 px-2.5 py-1 text-xs transition-all touch-manipulation',
                           entry.equipped
@@ -494,10 +657,14 @@ export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
                         <button
                           type="button"
                           aria-pressed={Boolean(entry.attuned)}
-                          onClick={() => void api.toggleAttuneItem(entry.id)}
-                          disabled={!entry.attuned && attunedCount >= maxAttunement}
+                          onClick={async () => {
+                            const res = await api.toggleAttuneItem(entry.id);
+                            if (res && res.message) {
+                              setGearFeedback({ message: res.message, isError: !res.ok });
+                            }
+                          }}
                           className={cn(
-                            'inline-flex min-h-[44px] items-center gap-1.5 px-2.5 py-1 text-xs transition-all touch-manipulation disabled:opacity-45',
+                            'inline-flex min-h-[44px] items-center gap-1.5 px-2.5 py-1 text-xs transition-all touch-manipulation',
                             entry.attuned
                               ? 'fantasy-btn-arcane'
                               : 'fantasy-btn-iron',
@@ -553,38 +720,139 @@ export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
           })}
 
           {filteredCustomItems.length > 0 ? (
-            <div className="space-y-2 pt-1">
+            <div className="space-y-2 pt-1 md:col-span-2">
               <h3 className="font-fantasy px-0.5 text-xs font-bold uppercase tracking-wider text-[var(--fantasy-gold)]">
                 Custom Items
               </h3>
-              {filteredCustomItems.map((customItem) => (
-                <Card key={`custom-${customItem.id}`} className="p-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="truncate text-sm font-semibold text-foreground">
-                          {customItem.name}
-                        </span>
-                        <Badge variant="outline">Custom</Badge>
-                        {customItem.equipped ? (
-                          <Badge variant="emerald">Equipped</Badge>
-                        ) : null}
+              <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+                {filteredCustomItems.map((customItem) => {
+                  const customDelKey = `custom:${customItem.id}`;
+                  return (
+                    <Card key={`custom-${customItem.id}`} className="rounded-[3px] p-3">
+                      <div className="space-y-2.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="truncate text-sm font-semibold text-foreground">
+                                {customItem.name}
+                              </span>
+                              <Badge variant="outline">Custom</Badge>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Badge variant="item">
+                                {ITEM_TYPE_LABELS[customItem.type]}
+                              </Badge>
+                              <Badge variant="secondary" className="font-mono">
+                                {formatWeight(customItem.weight * customItem.quantity)} lb
+                              </Badge>
+                            </div>
+                            {customItem.entries.length > 0 && typeof customItem.entries[0] === 'string' ? (
+                              <p className="text-xs text-[var(--fantasy-muted)]">
+                                {customItem.entries[0]}
+                              </p>
+                            ) : null}
+                          </div>
+
+                          {api.removeCustomItem ? (
+                            pendingDeleteId === customDelKey ? (
+                              <div className="flex shrink-0 items-center gap-1">
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  aria-label={`Confirm delete ${customItem.name}`}
+                                  onClick={() => {
+                                    setPendingDeleteId(null);
+                                    void api.removeCustomItem?.(customItem.id);
+                                  }}
+                                  className="fantasy-btn-danger min-h-[36px] rounded-[2px] px-2 text-[11px] font-bold"
+                                >
+                                  Delete
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="secondary"
+                                  onClick={() => setPendingDeleteId(null)}
+                                  className="fantasy-btn-iron min-h-[36px] rounded-[2px] px-2 text-[11px]"
+                                >
+                                  Cancel
+                                </Button>
+                              </div>
+                            ) : (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                aria-label={`Delete ${customItem.name}`}
+                                onClick={() => setPendingDeleteId(customDelKey)}
+                                className="shrink-0 text-[var(--fantasy-muted)] hover:text-red-400"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </Button>
+                            )
+                          ) : null}
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--fantasy-border-outer)]/60 pt-2">
+                          {api.toggleEquipCustomItem ? (
+                            <button
+                              type="button"
+                              aria-pressed={customItem.equipped}
+                              onClick={() => void api.toggleEquipCustomItem?.(customItem.id)}
+                              className={cn(
+                                'inline-flex min-h-[40px] items-center gap-1.5 px-2.5 py-1 text-xs transition-all touch-manipulation',
+                                customItem.equipped ? 'fantasy-btn-emerald' : 'fantasy-btn-iron',
+                              )}
+                            >
+                              {customItem.equipped ? (
+                                <Check className="h-3.5 w-3.5 text-emerald-300" />
+                              ) : (
+                                <Shield className="h-3.5 w-3.5" />
+                              )}
+                              <span>{customItem.equipped ? 'Equipped' : 'Equip'}</span>
+                            </button>
+                          ) : null}
+
+                          {api.setCustomItemQuantity ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                aria-label={`Decrease quantity of ${customItem.name}`}
+                                disabled={customItem.quantity <= 0}
+                                onClick={() =>
+                                  void api.setCustomItemQuantity?.(
+                                    customItem.id,
+                                    Math.max(0, customItem.quantity - 1),
+                                  )
+                                }
+                                className="fantasy-btn-iron flex min-h-[40px] min-w-[40px] items-center justify-center rounded-[2px] disabled:opacity-40 touch-manipulation"
+                              >
+                                <Minus className="h-3.5 w-3.5" />
+                              </button>
+                              <span className="min-w-[2rem] text-center font-mono text-sm font-bold text-foreground">
+                                {customItem.quantity}
+                              </span>
+                              <button
+                                type="button"
+                                aria-label={`Increase quantity of ${customItem.name}`}
+                                onClick={() =>
+                                  void api.setCustomItemQuantity?.(
+                                    customItem.id,
+                                    customItem.quantity + 1,
+                                  )
+                                }
+                                className="fantasy-btn-iron flex min-h-[40px] min-w-[40px] items-center justify-center rounded-[2px] touch-manipulation"
+                              >
+                                <Plus className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          ) : null}
+                        </div>
                       </div>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Badge variant="item">
-                          {ITEM_TYPE_LABELS[customItem.type]}
-                        </Badge>
-                        <Badge variant="secondary" className="font-mono">
-                          {formatWeight(customItem.weight * customItem.quantity)} lb
-                        </Badge>
-                        <span className="font-mono text-xs text-[var(--fantasy-muted)]">
-                          ×{customItem.quantity}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                </Card>
-              ))}
+                    </Card>
+                  );
+                })}
+              </div>
             </div>
           ) : null}
         </div>
@@ -619,16 +887,49 @@ export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
 
           <form onSubmit={(e) => void handleSaveCurrency(e)}>
             <DrawerBody className="space-y-3">
+              <div
+                role="group"
+                aria-label="Coin operation mode"
+                className="grid grid-cols-3 gap-1 rounded-[3px] border border-[var(--fantasy-border-outer)] bg-black/40 p-1"
+              >
+                {(
+                  [
+                    { id: 'set', label: 'Set Exact' },
+                    { id: 'add', label: '+ Add Loot' },
+                    { id: 'spend', label: '− Spend' },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    aria-pressed={currencyMode === tab.id}
+                    onClick={() => handleSwitchCurrencyMode(tab.id)}
+                    className={cn(
+                      'font-fantasy min-h-[38px] rounded-[2px] border px-2 text-xs font-bold uppercase tracking-wider transition-colors touch-manipulation',
+                      currencyMode === tab.id
+                        ? 'border-[var(--fantasy-accent)] bg-[var(--fantasy-btn-mid)] text-[var(--fantasy-btn-text)]'
+                        : 'border-transparent text-[var(--fantasy-muted)] hover:text-foreground',
+                    )}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                 {CURRENCY_FIELDS.map((coin) => (
                   <label key={coin.key} className="space-y-1">
                     <span
                       className={cn(
-                        'block text-xs font-semibold uppercase tracking-wider',
+                        'flex items-center justify-between text-xs font-semibold uppercase tracking-wider',
                         coin.color,
                       )}
                     >
-                      {coin.label}
+                      <span>{coin.label}</span>
+                      {currencyMode !== 'set' ? (
+                        <span className="font-mono text-[10px] text-[var(--fantasy-muted)]">
+                          now: {character.state.currency[coin.key]}
+                        </span>
+                      ) : null}
                     </span>
                     <Input
                       type="text"
@@ -655,7 +956,13 @@ export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
                 disabled={isSavingCurrency}
                 className="fantasy-btn-primary w-full"
               >
-                {isSavingCurrency ? 'Saving...' : 'Save Coins'}
+                {isSavingCurrency
+                  ? 'Saving...'
+                  : currencyMode === 'add'
+                    ? 'Add Coins'
+                    : currencyMode === 'spend'
+                      ? 'Spend Coins'
+                      : 'Save Coins'}
               </Button>
             </DrawerFooter>
           </form>
@@ -710,6 +1017,35 @@ export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
                   <X className="h-4 w-4" />
                 </button>
               ) : null}
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-0.5">
+                {PICKER_TYPE_CHIPS.map((chip) => (
+                  <button
+                    key={chip.label}
+                    type="button"
+                    aria-pressed={pickerTypeFilter === chip.value}
+                    onClick={() => setPickerTypeFilter(chip.value)}
+                    className="fantasy-chip min-h-[34px] shrink-0 px-2.5 text-[11px] touch-manipulation"
+                  >
+                    {chip.label}
+                  </button>
+                ))}
+              </div>
+              <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-0.5">
+                {PICKER_RARITY_CHIPS.map((chip) => (
+                  <button
+                    key={chip.label}
+                    type="button"
+                    aria-pressed={pickerRarityFilter === chip.value}
+                    onClick={() => setPickerRarityFilter(chip.value)}
+                    className="fantasy-chip min-h-[34px] shrink-0 px-2.5 text-[11px] touch-manipulation"
+                  >
+                    {chip.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             {addedNotice ? (
@@ -772,6 +1108,119 @@ export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
               </ul>
             )}
           </DrawerBody>
+        </DrawerContent>
+      </Drawer>
+
+      {/* Create Custom Item Drawer */}
+      <Drawer open={isCustomItemOpen} onOpenChange={setIsCustomItemOpen}>
+        <DrawerContent>
+          <DrawerHeader>
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <DrawerTitle>Add Custom Item</DrawerTitle>
+                <DrawerDescription>
+                  Create a homebrew or campaign item directly in your inventory
+                </DrawerDescription>
+              </div>
+              <DrawerClose asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Close custom item form"
+                  className="shrink-0 text-[var(--fantasy-muted)] hover:text-foreground"
+                >
+                  <X className="h-5 w-5" />
+                </Button>
+              </DrawerClose>
+            </div>
+          </DrawerHeader>
+
+          <form onSubmit={(e) => void handleCreateCustomItem(e)}>
+            <DrawerBody className="space-y-3">
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold uppercase tracking-wider text-[var(--fantasy-muted)]">
+                  Item Name
+                </span>
+                <Input
+                  type="text"
+                  required
+                  value={customName}
+                  onChange={(e) => setCustomName(e.target.value)}
+                  placeholder="e.g. Signet Ring of Waterdeep"
+                  className="min-h-[44px]"
+                />
+              </label>
+
+              <div className="grid grid-cols-3 gap-2">
+                <label className="space-y-1">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-[var(--fantasy-muted)]">
+                    Type
+                  </span>
+                  <select
+                    value={customType}
+                    onChange={(e) => setCustomType(e.target.value as ItemType)}
+                    className="h-[44px] w-full rounded-[2px] border border-[var(--fantasy-border-outer)] bg-black/40 px-2 text-sm text-foreground"
+                  >
+                    {(Object.keys(ITEM_TYPE_LABELS) as ItemType[]).map((t) => (
+                      <option key={t} value={t}>
+                        {ITEM_TYPE_LABELS[t]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-[var(--fantasy-muted)]">
+                    Weight (lb)
+                  </span>
+                  <Input
+                    type="number"
+                    min={0}
+                    step="0.1"
+                    value={customWeight}
+                    onChange={(e) => setCustomWeight(e.target.value)}
+                    className="min-h-[44px] font-mono"
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-[var(--fantasy-muted)]">
+                    Qty
+                  </span>
+                  <Input
+                    type="number"
+                    min={1}
+                    value={customQty}
+                    onChange={(e) => setCustomQty(e.target.value)}
+                    className="min-h-[44px] font-mono"
+                  />
+                </label>
+              </div>
+
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold uppercase tracking-wider text-[var(--fantasy-muted)]">
+                  Description / Notes (optional)
+                </span>
+                <textarea
+                  rows={3}
+                  value={customNotes}
+                  onChange={(e) => setCustomNotes(e.target.value)}
+                  placeholder="Properties, charges, story notes..."
+                  className="w-full rounded-[2px] border border-[var(--fantasy-border-outer)] bg-black/35 px-2.5 py-2 text-sm text-foreground"
+                />
+              </label>
+            </DrawerBody>
+
+            <DrawerFooter>
+              <Button
+                type="submit"
+                disabled={customName.trim().length === 0}
+                className="fantasy-btn-primary w-full"
+              >
+                Create Custom Item
+              </Button>
+            </DrawerFooter>
+          </form>
         </DrawerContent>
       </Drawer>
     </div>

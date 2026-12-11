@@ -52,6 +52,7 @@ export interface ShortRestResult {
   totalHealed: number;
   rolls: HitDieRollSummary[];
   pactRestored: boolean;
+  blockedReason?: string;
 }
 
 export interface LongRestOptions {
@@ -88,6 +89,10 @@ export interface DamageOutcome {
   instantDeath: boolean;
   deathSaveFailuresAdded: number;
   lifeStatus: LifeStatus;
+  /** Non-null when the character took damage while concentrating and remains conscious (DC = max(10, floor(damage / 2))). */
+  concentrationCheckDc?: number | null;
+  /** True when dropping to 0 HP / Unconscious automatically broke Concentration. */
+  concentrationBroken?: boolean;
 }
 
 const HIT_DIE_SIZES = [12, 10, 8, 6] as const;
@@ -202,7 +207,18 @@ export function applyDamageWithOutcome(
       ? Math.floor(options.maxHp)
       : null;
 
+  const wasConcentrating = Boolean(state.turnState?.concentratingSpell);
+  const clearConcentrationTurnState = wasConcentrating
+    ? {
+        turnState: {
+          ...state.turnState,
+          concentratingSpell: null,
+        },
+      }
+    : {};
+
   if (remainingDamage === 0) {
+    const concDc = wasConcentrating ? Math.max(10, Math.floor(damage / 2)) : null;
     return {
       nextState: {
         ...state,
@@ -214,6 +230,7 @@ export function applyDamageWithOutcome(
       instantDeath: false,
       deathSaveFailuresAdded: 0,
       lifeStatus: currentLife,
+      ...(concDc !== null ? { concentrationCheckDc: concDc } : {}),
     };
   }
 
@@ -228,6 +245,7 @@ export function applyDamageWithOutcome(
           deathSaves: { successes: 0, failures: 3 },
           lifeStatus: 'dead',
           activeConditions: addConditionUnique(state.activeConditions, 'unconscious'),
+          ...clearConcentrationTurnState,
         },
         absorbedByTemp,
         hpLost: 0,
@@ -235,6 +253,7 @@ export function applyDamageWithOutcome(
         instantDeath: true,
         deathSaveFailuresAdded: Math.max(0, 3 - state.deathSaves.failures),
         lifeStatus: 'dead',
+        ...(wasConcentrating ? { concentrationBroken: true } : {}),
       };
     }
 
@@ -254,6 +273,7 @@ export function applyDamageWithOutcome(
         },
         lifeStatus: nextLife,
         activeConditions: addConditionUnique(state.activeConditions, 'unconscious'),
+        ...clearConcentrationTurnState,
       },
       absorbedByTemp,
       hpLost: 0,
@@ -261,6 +281,7 @@ export function applyDamageWithOutcome(
       instantDeath: false,
       deathSaveFailuresAdded: nextFailures - state.deathSaves.failures,
       lifeStatus: nextLife,
+      ...(wasConcentrating ? { concentrationBroken: true } : {}),
     };
   }
 
@@ -270,6 +291,7 @@ export function applyDamageWithOutcome(
   const overflowDamage = Math.max(0, remainingDamage - state.currentHp);
 
   if (nextCurrentHp > 0) {
+    const concDc = wasConcentrating ? Math.max(10, Math.floor(damage / 2)) : null;
     return {
       nextState: {
         ...state,
@@ -283,6 +305,7 @@ export function applyDamageWithOutcome(
       instantDeath: false,
       deathSaveFailuresAdded: 0,
       lifeStatus: 'alive',
+      ...(concDc !== null ? { concentrationCheckDc: concDc } : {}),
     };
   }
 
@@ -296,6 +319,7 @@ export function applyDamageWithOutcome(
         deathSaves: { successes: 0, failures: 3 },
         lifeStatus: 'dead',
         activeConditions: addConditionUnique(state.activeConditions, 'unconscious'),
+        ...clearConcentrationTurnState,
       },
       absorbedByTemp,
       hpLost,
@@ -303,6 +327,7 @@ export function applyDamageWithOutcome(
       instantDeath: true,
       deathSaveFailuresAdded: Math.max(0, 3 - state.deathSaves.failures),
       lifeStatus: 'dead',
+      ...(wasConcentrating ? { concentrationBroken: true } : {}),
     };
   }
 
@@ -313,6 +338,7 @@ export function applyDamageWithOutcome(
       tempHp: nextTempHp,
       lifeStatus: 'dying',
       activeConditions: addConditionUnique(state.activeConditions, 'unconscious'),
+      ...clearConcentrationTurnState,
     },
     absorbedByTemp,
     hpLost,
@@ -320,6 +346,7 @@ export function applyDamageWithOutcome(
     instantDeath: false,
     deathSaveFailuresAdded: 0,
     lifeStatus: 'dying',
+    ...(wasConcentrating ? { concentrationBroken: true } : {}),
   };
 }
 
@@ -375,14 +402,22 @@ export function applyHealingToState(
 
 /**
  * Sets temporary HP on character state (clamped at >= 0).
+ * RAW non-stacking rule: when granting positive temp HP while the character already has
+ * temp HP, retains the higher value unless `options.forceReplace` is true (setting `0` always clears).
  */
 export function setTempHpOnState(
   state: CharacterRecord['state'],
   tempHp: number,
+  options?: { forceReplace?: boolean },
 ): CharacterRecord['state'] {
+  const incoming = clampNonNegativeInt(tempHp);
+  const nextTemp =
+    incoming === 0 || options?.forceReplace
+      ? incoming
+      : Math.max(clampNonNegativeInt(state.tempHp), incoming);
   return {
     ...state,
-    tempHp: clampNonNegativeInt(tempHp),
+    tempHp: nextTemp,
   };
 }
 
@@ -424,6 +459,16 @@ export function applyShortRestToState(
   spendByDie: Partial<Record<6 | 8 | 10 | 12, number>>,
   rng: DieRng = secureRandomDie,
 ): ShortRestResult {
+  if (deriveLifeStatus(state) === 'dead') {
+    return {
+      nextState: { ...state },
+      totalHealed: 0,
+      rolls: [],
+      pactRestored: false,
+      blockedReason: 'A dead character cannot benefit from a Short Rest.',
+    };
+  }
+
   const conMod = sheet.abilities.con.modifier;
   const minHealPerDie = sheet.edition === '2024' ? 1 : 0;
   const nextHitDiceUsed: Record<string, number> = { ...state.hitDiceUsed };

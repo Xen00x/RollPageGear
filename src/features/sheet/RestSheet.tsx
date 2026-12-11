@@ -445,7 +445,9 @@ export function RestSheet({
                             <span className="text-[var(--fantasy-muted)]">(Long Rest)</span>
                           </span>
                           <Badge variant="default" className="font-mono">
-                            {res.remaining}/{res.max} → {res.max}/{res.max}
+                            {res.unlimited || !Number.isFinite(res.max)
+                              ? 'Unlimited'
+                              : `${res.remaining}/${res.max} → ${res.max}/${res.max}`}
                           </Badge>
                         </li>
                       ))}
@@ -459,7 +461,9 @@ export function RestSheet({
                             <span className="text-[var(--fantasy-muted)]">(Short &amp; Long)</span>
                           </span>
                           <Badge variant="secondary" className="font-mono">
-                            {res.remaining}/{res.max} → {res.max}/{res.max}
+                            {res.unlimited || !Number.isFinite(res.max)
+                              ? 'Unlimited'
+                              : `${res.remaining}/${res.max} → ${res.max}/${res.max}`}
                           </Badge>
                         </li>
                       ))}

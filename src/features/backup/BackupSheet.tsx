@@ -13,6 +13,7 @@ import {
   HardDriveDownload,
   Link2,
   Loader2,
+  Printer,
   RefreshCw,
   Share2,
   ShieldAlert,
@@ -519,6 +520,32 @@ export function BackupSheet({
               Manage
             </Button>
           </section>
+
+          {/* Print / Save PDF */}
+          {activeCharacter ? (
+            <section className="fantasy-card flex items-center justify-between gap-3 rounded-[3px] p-3.5">
+              <div className="min-w-0">
+                <h3 className="font-fantasy text-sm font-bold text-[var(--fantasy-gold)]">
+                  Print / Save PDF Sheet
+                </h3>
+                <p className="text-xs text-muted-foreground">
+                  Print the current character view with a clean ink-friendly layout.
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => {
+                  onOpenChange(false);
+                  window.setTimeout(() => window.print(), 180);
+                }}
+                className="fantasy-btn-iron min-h-[44px] shrink-0 gap-1.5 rounded-[2px] px-3 text-xs font-bold"
+              >
+                <Printer className="h-4 w-4 text-[var(--fantasy-gold)]" />
+                <span>Print</span>
+              </Button>
+            </section>
+          ) : null}
 
           {/* BYO Cloud Folder Auto-Sync & Backup Reminders */}
           {cloudSync ? (

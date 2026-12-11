@@ -5,6 +5,8 @@ import { cn } from '@/lib/utils';
 const DrawerFocusContext = React.createContext<React.RefObject<HTMLElement | null> | null>(
   null,
 );
+type DrawerDirection = 'bottom' | 'top' | 'left' | 'right';
+const DrawerDirectionContext = React.createContext<DrawerDirection>('bottom');
 
 function restoreFocusSafely(opener: HTMLElement | null): boolean {
   if (opener && typeof opener.focus === 'function' && document.contains(opener)) {
@@ -23,6 +25,7 @@ function restoreFocusSafely(opener: HTMLElement | null): boolean {
 
 function Drawer({
   shouldScaleBackground = false,
+  direction = 'bottom',
   open,
   ...props
 }: React.ComponentProps<typeof DrawerPrimitive.Root>): React.JSX.Element {
@@ -59,11 +62,14 @@ function Drawer({
 
   return (
     <DrawerFocusContext.Provider value={openerRef}>
-      <DrawerPrimitive.Root
-        shouldScaleBackground={shouldScaleBackground}
-        open={open}
-        {...props}
-      />
+      <DrawerDirectionContext.Provider value={direction}>
+        <DrawerPrimitive.Root
+          shouldScaleBackground={shouldScaleBackground}
+          direction={direction}
+          open={open}
+          {...props}
+        />
+      </DrawerDirectionContext.Provider>
     </DrawerFocusContext.Provider>
   );
 }
@@ -89,12 +95,23 @@ const DrawerContent = React.forwardRef<
   React.ComponentPropsWithoutRef<typeof DrawerPrimitive.Content>
 >(({ className, children, onCloseAutoFocus, ...props }, ref) => {
   const openerRef = React.useContext(DrawerFocusContext);
+  const direction = React.useContext(DrawerDirectionContext);
+
+  const directionClasses =
+    direction === 'top'
+      ? 'fixed inset-x-0 top-0 md:top-2 z-50 mx-auto mb-16 flex w-full max-w-2xl max-h-[86dvh] flex-col rounded-b-[4px] md:rounded-[4px] border-b md:border border-[var(--fantasy-border-outer)] bg-[var(--fantasy-surface)] text-foreground shadow-[0_14px_40px_rgba(0,0,0,0.85),inset_0_-1px_0_var(--fantasy-border-inner)] pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 focus:outline-none'
+      : direction === 'right'
+        ? 'fixed inset-y-0 right-0 z-50 flex h-full w-full max-w-md flex-col border-l border-[var(--fantasy-border-outer)] bg-[var(--fantasy-surface)] text-foreground shadow-[-14px_0_40px_rgba(0,0,0,0.85),inset_1px_0_0_var(--fantasy-border-inner)] pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] focus:outline-none'
+        : direction === 'left'
+          ? 'fixed inset-y-0 left-0 z-50 flex h-full w-full max-w-md flex-col border-r border-[var(--fantasy-border-outer)] bg-[var(--fantasy-surface)] text-foreground shadow-[14px_0_40px_rgba(0,0,0,0.85),inset_-1px_0_0_var(--fantasy-border-inner)] pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] focus:outline-none'
+          : 'fixed inset-x-0 bottom-0 md:bottom-4 z-50 mx-auto mt-16 flex w-full max-w-2xl max-h-[90dvh] md:max-h-[86dvh] flex-col rounded-t-[4px] md:rounded-[4px] border-t md:border border-[var(--fantasy-border-outer)] bg-[var(--fantasy-surface)] text-foreground shadow-[0_-12px_40px_rgba(0,0,0,0.8),inset_0_1px_0_var(--fantasy-border-inner)] md:shadow-[0_18px_56px_rgba(0,0,0,0.85),inset_0_1px_0_var(--fantasy-border-inner)] pb-[max(0.75rem,env(safe-area-inset-bottom))] focus:outline-none';
 
   return (
     <DrawerPortal>
       <DrawerOverlay />
       <DrawerPrimitive.Content
         ref={ref}
+        data-drawer-direction={direction}
         onCloseAutoFocus={(event) => {
           onCloseAutoFocus?.(event);
           if (!event.defaultPrevented && openerRef) {
@@ -102,17 +119,22 @@ const DrawerContent = React.forwardRef<
             restoreFocusSafely(openerRef.current);
           }
         }}
-        className={cn(
-          'fixed inset-x-0 bottom-0 md:bottom-4 z-50 mx-auto mt-16 flex w-full max-w-2xl max-h-[90dvh] md:max-h-[86dvh] flex-col rounded-t-[4px] md:rounded-[4px] border-t md:border border-[var(--fantasy-border-outer)] bg-[var(--fantasy-surface)] text-foreground shadow-[0_-12px_40px_rgba(0,0,0,0.8),inset_0_1px_0_var(--fantasy-border-inner)] md:shadow-[0_18px_56px_rgba(0,0,0,0.85),inset_0_1px_0_var(--fantasy-border-inner)] pb-[max(0.75rem,env(safe-area-inset-bottom))] focus:outline-none',
-          className,
-        )}
+        className={cn(directionClasses, className)}
         {...props}
       >
-        <div
-          aria-hidden="true"
-          className="mx-auto mt-3 mb-2 h-1.5 w-12 shrink-0 rounded-[1px] bg-[var(--fantasy-border-inner)] md:hidden"
-        />
+        {direction === 'bottom' ? (
+          <div
+            aria-hidden="true"
+            className="mx-auto mt-3 mb-2 h-1.5 w-12 shrink-0 rounded-[1px] bg-[var(--fantasy-border-inner)] md:hidden"
+          />
+        ) : null}
         {children}
+        {direction === 'top' ? (
+          <div
+            aria-hidden="true"
+            className="mx-auto mt-2 mb-1 h-1.5 w-12 shrink-0 rounded-[1px] bg-[var(--fantasy-border-inner)] md:hidden"
+          />
+        ) : null}
       </DrawerPrimitive.Content>
     </DrawerPortal>
   );

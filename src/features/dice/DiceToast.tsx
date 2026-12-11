@@ -156,7 +156,9 @@ export function DiceToast(): React.JSX.Element | null {
             </span>
             {lastRoll.isCrit ? (
               <span className="mt-0.5 text-[10px] font-bold uppercase tracking-wider text-[var(--fantasy-gold)]">
-                Natural 20!
+                {lastRoll.rawD20 !== undefined && lastRoll.rawD20 < 20
+                  ? `Critical (${lastRoll.rawD20})!`
+                  : 'Natural 20!'}
               </span>
             ) : lastRoll.isFumble ? (
               <span className="mt-0.5 text-[10px] font-bold uppercase tracking-wider text-red-400">

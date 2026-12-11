@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ChevronLeft, X } from 'lucide-react';
+import { Backpack, Check, ChevronLeft, Sparkles, X } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -34,9 +34,16 @@ export interface EntityPreviewTarget {
   entityId: string;
 }
 
+export interface EntityPreviewQuickAddProps {
+  characterName: string;
+  onAddItem?: (item: CompendiumItem) => Promise<void> | void;
+  onAddSpell?: (spell: CompendiumSpell) => Promise<void> | void;
+}
+
 export interface EntityPreviewSheetProps {
   target: EntityPreviewTarget | null;
   onClose: () => void;
+  quickAdd?: EntityPreviewQuickAddProps | null;
 }
 
 type LoadedPreviewRecord =
@@ -516,15 +523,18 @@ function renderAdditionalSections(
 export function EntityPreviewSheet({
   target,
   onClose,
+  quickAdd = null,
 }: EntityPreviewSheetProps): React.JSX.Element {
   const [navStack, setNavStack] = React.useState<
     Array<{ target: EntityPreviewTarget; fromName?: string }>
   >([]);
   const [refNotice, setRefNotice] = React.useState<string | null>(null);
+  const [quickAddFeedback, setQuickAddFeedback] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     setNavStack([]);
     setRefNotice(null);
+    setQuickAddFeedback(null);
   }, [target?.entityType, target?.entityId]);
 
   const topStackEntry = navStack.length > 0 ? navStack[navStack.length - 1] : undefined;
@@ -680,6 +690,56 @@ export function EntityPreviewSheet({
             </p>
           ) : (
             <div className="space-y-4 pb-2">
+              {quickAdd && loaded.entityType === 'item' && quickAdd.onAddItem ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-[3px] border border-[var(--fantasy-border-outer)] bg-black/30 px-3 py-2">
+                  <span className="text-xs text-[var(--fantasy-muted)]">
+                    Active Hero: <strong className="text-foreground">{quickAdd.characterName}</strong>
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={async () => {
+                      await quickAdd.onAddItem?.(loaded.entity);
+                      setQuickAddFeedback(`Added "${loaded.entity.name}" to ${quickAdd.characterName}'s Gear.`);
+                    }}
+                    className="fantasy-btn-primary min-h-[36px] gap-1.5 px-3 text-xs font-bold"
+                  >
+                    <Backpack className="h-3.5 w-3.5" />
+                    <span>+ Add to Gear</span>
+                  </Button>
+                </div>
+              ) : null}
+
+              {quickAdd && loaded.entityType === 'spell' && quickAdd.onAddSpell ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-[3px] border border-[var(--fantasy-border-outer)] bg-black/30 px-3 py-2">
+                  <span className="text-xs text-[var(--fantasy-muted)]">
+                    Active Hero: <strong className="text-foreground">{quickAdd.characterName}</strong>
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={async () => {
+                      await quickAdd.onAddSpell?.(loaded.entity);
+                      setQuickAddFeedback(`Added "${loaded.entity.name}" to ${quickAdd.characterName}'s Spells.`);
+                    }}
+                    className="fantasy-btn-primary min-h-[36px] gap-1.5 px-3 text-xs font-bold"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>+ Add to Spells</span>
+                  </Button>
+                </div>
+              ) : null}
+
+              {quickAddFeedback ? (
+                <div
+                  role="status"
+                  className="flex items-center gap-1.5 rounded-[2px] border border-emerald-500/50 bg-emerald-950/35 px-3 py-2 text-xs text-emerald-200"
+                >
+                  <Check className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                  <span>{quickAddFeedback}</span>
+                </div>
+              ) : null}
+
               {renderMetadata(loaded)}
 
               {loaded.entity.entries.length > 0 ? (

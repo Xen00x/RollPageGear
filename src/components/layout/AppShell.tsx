@@ -1,58 +1,34 @@
 import * as React from 'react';
 import {
   AlertCircle,
-  Anvil,
-  Axe,
-  BookOpen,
-  Brain,
   CheckCircle2,
   ChevronDown,
   Cloud,
   Dices,
   ExternalLink,
-  Crosshair,
-  Eye,
-  Flame,
-  Hand,
   HardDriveDownload,
   Loader2,
-  Leaf,
-  Music2,
   Palette,
   Scale,
-  ShieldCheck,
-  Skull,
-  Sparkles,
-  Sun,
-  Swords,
-  UserRound,
+  Search,
   UsersRound,
-  VenetianMask,
   X,
-  Zap,
-  type LucideIcon,
 } from 'lucide-react';
 import { BottomTabBar } from '@/components/layout/BottomTabBar';
+import { getClassIcon } from '@/components/layout/classIcons';
 import { ThemeSettingsSheet } from '@/components/layout/ThemeSettingsSheet';
 import { Badge } from '@/components/ui/badge';
 import type { Edition } from '@/db/schemas';
 import type { CloudBackupSyncState } from '@/features/backup/useCloudBackupSync';
-import { EntityPreviewSheet } from '@/features/compendium/EntityPreviewSheet';
+import {
+  EntityPreviewSheet,
+  type EntityPreviewQuickAddProps,
+} from '@/features/compendium/EntityPreviewSheet';
 import { DiceToast } from '@/features/dice/DiceToast';
 import { DiceTraySheet } from '@/features/dice/DiceTraySheet';
 import { useRollStore } from '@/features/dice/rollStore';
 import { useAppStore } from '@/store/appStore';
 import { applyThemeToDom, saveThemeConfig } from '@/theme/themeConfig';
-
-const classIcons = new Map<string, LucideIcon>([
-  ['artificer', Anvil], ['barbarian', Axe], ['bard', Music2],
-  ['cleric', Sun], ['death knight', Skull], ['demon hunter', Eye],
-  ['druid', Leaf], ['evoker', Flame], ['fighter', Swords],
-  ['hunter', Crosshair], ['mage', Sparkles], ['monk', Hand],
-  ['mystic', Brain], ['paladin', ShieldCheck], ['priest', Sun],
-  ['ranger', Crosshair], ['rogue', VenetianMask], ['shaman', Zap],
-  ['sorcerer', Flame], ['warlock', Eye], ['warrior', Axe], ['wizard', BookOpen],
-]);
 
 export interface CharacterHeaderSummary {
   name: string;
@@ -66,6 +42,8 @@ export interface AppShellProps {
   children: React.ReactNode;
   characterSummary?: CharacterHeaderSummary | null;
   onOpenCharacterSwitcher?: () => void;
+  onOpenQuickSearch?: () => void;
+  previewQuickAdd?: EntityPreviewQuickAddProps | null;
   cloudSync?: CloudBackupSyncState;
 }
 
@@ -73,9 +51,12 @@ export function AppShell({
   children,
   characterSummary,
   onOpenCharacterSwitcher,
+  onOpenQuickSearch,
+  previewQuickAdd,
   cloudSync,
 }: AppShellProps): React.JSX.Element {
-  const ClassIcon = classIcons.get(characterSummary?.className?.trim().toLowerCase() ?? '') ?? UserRound;
+  const ClassIcon = getClassIcon(characterSummary?.className);
+  const isCharacterSwitcherOpen = useAppStore((s) => s.isCharacterSwitcherOpen);
   const activeTab = useAppStore((s) => s.activeTab);
   const setActiveTab = useAppStore((s) => s.setActiveTab);
   const syncStatus = useAppStore((s) => s.syncStatus);
@@ -117,6 +98,13 @@ export function AppShell({
     };
 
     const handleGlobalKeyDown = (event: KeyboardEvent): void => {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'k') {
+        if (onOpenQuickSearch) {
+          event.preventDefault();
+          onOpenQuickSearch();
+          return;
+        }
+      }
       if (!event.altKey || event.ctrlKey || event.metaKey) return;
       const target = event.target as HTMLElement | null;
       if (
@@ -145,7 +133,7 @@ export function AppShell({
 
     window.addEventListener('keydown', handleGlobalKeyDown);
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
-  }, [setActiveTab]);
+  }, [onOpenQuickSearch, setActiveTab]);
 
   const mainRef = React.useRef<HTMLElement | null>(null);
   const [dismissedMigrationBanner, setDismissedMigrationBanner] =
@@ -196,7 +184,9 @@ export function AppShell({
                   >
                     {characterSummary.edition}
                   </Badge>
-                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--fantasy-muted)]" />
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 shrink-0 text-[var(--fantasy-muted)] transition-transform duration-150 ${isCharacterSwitcherOpen ? 'rotate-180' : ''}`}
+                  />
                   <span className="sr-only"> — Switch character</span>
                 </div>
 
@@ -266,6 +256,21 @@ export function AppShell({
           )}
 
           <div className="flex shrink-0 items-center gap-1.5">
+            {onOpenQuickSearch ? (
+              <button
+                type="button"
+                onClick={onOpenQuickSearch}
+                aria-label="Quick Search (Ctrl+K)"
+                title="Quick Search (Ctrl+K)"
+                className="fantasy-btn-iron inline-flex min-h-[42px] min-w-[42px] shrink-0 items-center justify-center gap-1.5 rounded-[2px] px-2 text-foreground transition-colors touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fantasy-accent)] md:px-2.5"
+              >
+                <Search className="h-[18px] w-[18px] shrink-0 text-[var(--fantasy-gold)]" />
+                <span className="hidden font-mono text-[10px] text-[var(--fantasy-muted)] lg:inline">
+                  Ctrl+K
+                </span>
+              </button>
+            ) : null}
+
             <button
               type="button"
               onClick={() => setThemeSettingsOpen(true)}
@@ -475,7 +480,11 @@ export function AppShell({
       <DiceToast />
       <BottomTabBar activeTab={activeTab} onSelectTab={setActiveTab} />
       <DiceTraySheet />
-      <EntityPreviewSheet target={previewTarget} onClose={closeEntityPreview} />
+      <EntityPreviewSheet
+        target={previewTarget}
+        onClose={closeEntityPreview}
+        quickAdd={previewQuickAdd}
+      />
       <ThemeSettingsSheet
         open={isThemeSettingsOpen}
         onOpenChange={setThemeSettingsOpen}

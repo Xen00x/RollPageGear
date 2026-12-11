@@ -1,23 +1,34 @@
 import * as React from 'react';
 import {
   AlertTriangle,
+  ChevronDown,
+  ChevronUp,
   Flame,
   Heart,
   HeartPulse,
   Info,
   Languages,
+  NotebookPen,
   Pencil,
+  Shield,
   Skull,
   Sparkles,
   Swords,
   TrendingUp,
   Wind,
+  X,
   Zap,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import { ABILITY_KEYS, SKILL_KEYS, type AbilityKey, type SkillKey } from '@/db/schemas';
+import {
+  ABILITY_KEYS,
+  SKILL_KEYS,
+  type AbilityKey,
+  type CharacterNotes,
+  type SkillKey,
+} from '@/db/schemas';
 import {
   ABILITY_LABELS,
   SKILL_LABELS,
@@ -25,6 +36,7 @@ import {
   type ToggleId,
 } from '@/engine/constants';
 import type { BreakdownItem } from '@/engine/modifierPipeline';
+import { QuickRollModeToggle } from '@/features/dice/QuickRollModeToggle';
 import { useRollStore } from '@/features/dice/rollStore';
 import { ConditionsSheet } from '@/features/sheet/ConditionsSheet';
 import { ClassResourceTracker } from '@/features/sheet/ClassResourceTracker';
@@ -211,13 +223,37 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
   const openEntityByReference = useAppStore((s) => s.openEntityByReference);
 
   const [hpSheetOpen, setHpSheetOpen] = React.useState(false);
+  const [hpSheetMode, setHpSheetMode] = React.useState<'heal' | 'damage' | null>(null);
   const [restSheetOpen, setRestSheetOpen] = React.useState(false);
   const [conditionsSheetOpen, setConditionsSheetOpen] = React.useState(false);
   const [breakdown, setBreakdown] = React.useState<BreakdownState | null>(null);
   const [skillFilter, setSkillFilter] = React.useState<'all' | 'proficient'>('all');
   const [showAllToggles, setShowAllToggles] = React.useState(false);
+  const [notesExpanded, setNotesExpanded] = React.useState(false);
+  const [notesDraft, setNotesDraft] = React.useState<CharacterNotes>({});
+  const [notesSavedHint, setNotesSavedHint] = React.useState(false);
 
   const { character, characters, ctx, sheet, pendingChoices, isLoading } = api;
+
+  React.useEffect(() => {
+    setNotesDraft(character?.notes ?? {});
+  }, [character?.id, character?.notes]);
+
+  const openHpManager = (mode: 'heal' | 'damage' | null): void => {
+    setHpSheetMode(mode);
+    setHpSheetOpen(true);
+  };
+
+  const handleSaveNotesField = async (
+    field: keyof CharacterNotes,
+    value: string,
+  ): Promise<void> => {
+    if (!api.updateNotes) return;
+    if ((character?.notes?.[field] ?? '') === value) return;
+    await api.updateNotes({ [field]: value });
+    setNotesSavedHint(true);
+    window.setTimeout(() => setNotesSavedHint(false), 1800);
+  };
 
   if (!character || !sheet) {
     return (
@@ -298,19 +334,34 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
 
   const handleRollAbility = (ab: AbilityKey): void => {
     const ability = sheet.abilities[ab];
+    const guidanceRoll = activeToggleSet.has('guidance')
+      ? Math.floor(Math.random() * 4) + 1
+      : 0;
     useRollStore.getState().rollCheckAction({
-      label: ABILITY_LABELS[ab],
-      bonus: ability.checkBonus,
-      advantageMode: ability.checkDisadvantage ? 'disadvantage' : undefined,
+      label:
+        guidanceRoll > 0
+          ? `${ABILITY_LABELS[ab]} (+${guidanceRoll} Guidance)`
+          : ABILITY_LABELS[ab],
+      bonus: ability.checkBonus + guidanceRoll,
+      advantageMode: resolveAdvantageOverride(
+        Boolean(ability.checkAdvantage),
+        ability.checkDisadvantage,
+      ),
       characterId: character.id,
     });
   };
 
   const handleRollSave = (ab: AbilityKey): void => {
     const save = sheet.saves[ab];
+    const blessRoll = activeToggleSet.has('bless')
+      ? Math.floor(Math.random() * 4) + 1
+      : 0;
     useRollStore.getState().rollCheckAction({
-      label: `${ABILITY_LABELS[ab]} Save`,
-      bonus: save.bonus,
+      label:
+        blessRoll > 0
+          ? `${ABILITY_LABELS[ab]} Save (+${blessRoll} Bless)`
+          : `${ABILITY_LABELS[ab]} Save`,
+      bonus: save.bonus + blessRoll,
       advantageMode: resolveAdvantageOverride(save.advantage, save.disadvantage),
       characterId: character.id,
     });
@@ -330,9 +381,15 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
 
   const handleRollSkill = (sk: SkillKey): void => {
     const skill = sheet.skills[sk];
+    const guidanceRoll = activeToggleSet.has('guidance')
+      ? Math.floor(Math.random() * 4) + 1
+      : 0;
     useRollStore.getState().rollCheckAction({
-      label: SKILL_LABELS[sk],
-      bonus: skill.bonus,
+      label:
+        guidanceRoll > 0
+          ? `${SKILL_LABELS[sk]} (+${guidanceRoll} Guidance)`
+          : SKILL_LABELS[sk],
+      bonus: skill.bonus + guidanceRoll,
       advantageMode: resolveAdvantageOverride(skill.advantage, skill.disadvantage),
       minRoll: skill.minRoll,
       characterId: character.id,
@@ -357,6 +414,19 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
     sheet.proficiencies.weapons.length > 0 ||
     sheet.proficiencies.tools.length > 0 ||
     sheet.proficiencies.languages.length > 0;
+
+  const concentratingSpell = character.state.turnState?.concentratingSpell ?? null;
+  const saveDefenseNotes = Array.from(
+    new Set(ABILITY_KEYS.flatMap((ab) => sheet.saves[ab].notes)),
+  );
+  const hasDefensesCard =
+    sheet.resistances.length > 0 ||
+    sheet.immunities.length > 0 ||
+    saveDefenseNotes.length > 0 ||
+    Boolean(sheet.armorClass.wearingNonProficientArmor);
+  const hasAnyNotes = Object.values(notesDraft).some(
+    (v) => typeof v === 'string' && v.trim().length > 0,
+  );
 
   return (
     <div className="space-y-4">
@@ -454,7 +524,7 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
               <div className="flex items-start justify-between gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setHpSheetOpen(true)}
+                  onClick={() => openHpManager(null)}
                   className="min-w-0 flex-1 rounded-[2px] px-1 py-0.5 text-left transition-colors hover:bg-white/5 touch-manipulation"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -511,7 +581,7 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
               {currentHp === 0 || sheet.lifeStatus === 'dead' ? (
                 <button
                   type="button"
-                  onClick={() => setHpSheetOpen(true)}
+                  onClick={() => openHpManager(null)}
                   className="font-fantasy flex w-full items-center justify-center gap-1.5 rounded-[2px] border border-red-500/60 bg-red-950/60 px-2.5 py-1.5 text-xs font-bold uppercase tracking-wider text-red-200"
                 >
                   <Skull className="h-3.5 w-3.5" />
@@ -525,10 +595,42 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
                 </button>
               ) : null}
 
+              {concentratingSpell ? (
+                <div className="flex items-center justify-between gap-2 rounded-[2px] border border-violet-500/55 bg-violet-950/45 px-2.5 py-1 text-xs text-violet-100">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void openEntityByReference(
+                        {
+                          kind: 'spell',
+                          name: concentratingSpell,
+                          displayText: concentratingSpell,
+                        },
+                        character.edition,
+                      )
+                    }
+                    className="inline-flex min-w-0 flex-1 items-center gap-1.5 text-left hover:underline"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 shrink-0 text-violet-300" />
+                    <span className="truncate">
+                      Conc: <strong>{concentratingSpell}</strong>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Drop Concentration"
+                    onClick={() => void api.updateTurnState?.({ concentratingSpell: null })}
+                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[2px] text-violet-200 hover:bg-white/10"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ) : null}
+
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={() => setHpSheetOpen(true)}
+                  onClick={() => openHpManager('heal')}
                   className="fantasy-btn-primary inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-[2px] px-2.5 text-xs font-bold transition-all active:scale-[0.98]"
                 >
                   <HeartPulse className="h-3.5 w-3.5" />
@@ -536,7 +638,7 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setHpSheetOpen(true)}
+                  onClick={() => openHpManager('damage')}
                   className="fantasy-btn-danger inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-[2px] px-2.5 text-xs font-bold transition-all active:scale-[0.98]"
                 >
                   <Swords className="h-3.5 w-3.5" />
@@ -557,8 +659,17 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
                 <Zap className="h-3 w-3 text-[var(--fantasy-gold)]" />
                 Init
               </span>
-              <span className="font-fantasy text-base font-extrabold leading-none text-[var(--fantasy-gold)]">
-                {formatMod(sheet.initiative.bonus)}
+              <span className="font-fantasy flex items-center gap-1 text-base font-extrabold leading-none text-[var(--fantasy-gold)]">
+                <span>{formatMod(sheet.initiative.bonus)}</span>
+                {sheet.initiative.advantage && !sheet.initiative.disadvantage ? (
+                  <span className="rounded bg-emerald-500/20 px-1 py-0.5 font-mono text-[9px] font-bold text-emerald-300">
+                    ADV
+                  </span>
+                ) : sheet.initiative.disadvantage && !sheet.initiative.advantage ? (
+                  <span className="rounded bg-red-500/20 px-1 py-0.5 font-mono text-[9px] font-bold text-red-300">
+                    DIS
+                  </span>
+                ) : null}
               </span>
               <span className="sr-only"> — Roll Initiative</span>
             </button>
@@ -669,10 +780,11 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
 
       {/* 6 Ability Score Cartouches (3x2 grid) */}
       <section aria-label="Ability Scores" className="space-y-2">
-        <div className="flex items-center justify-between px-0.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
           <h3 className="font-fantasy text-xs font-semibold uppercase tracking-widest text-[var(--fantasy-gold)]">
             Ability Scores (Tap to Roll)
           </h3>
+          <QuickRollModeToggle />
         </div>
         <div className="grid grid-cols-3 gap-2 md:grid-cols-6">
           {ABILITY_KEYS.map((ab) => {
@@ -974,6 +1086,58 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
         </div>
       </section>
 
+      {/* Defenses, Resistances & Immunities */}
+      {hasDefensesCard ? (
+        <section aria-label="Defenses and Resistances" className="space-y-2">
+          <div className="flex items-center gap-1.5 px-0.5">
+            <Shield className="h-3.5 w-3.5 text-[var(--fantasy-gold)]" />
+            <h3 className="font-fantasy text-xs font-semibold uppercase tracking-widest text-[var(--fantasy-gold)]">
+              Defenses &amp; Resistances
+            </h3>
+          </div>
+          <div className="fantasy-card space-y-2 rounded-[3px] p-3.5 text-xs">
+            {sheet.armorClass.wearingNonProficientArmor ? (
+              <div className="rounded-[2px] border border-red-500/50 bg-red-950/40 px-2.5 py-1.5 text-red-200">
+                <strong>Non-Proficient Armor:</strong> Disadvantage on STR/DEX checks, saves, and attacks; cannot cast spells.
+              </div>
+            ) : null}
+            {sheet.resistances.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="font-bold uppercase tracking-wider text-[var(--fantasy-muted)]">
+                  Resist:
+                </span>
+                {sheet.resistances.map((r) => (
+                  <Badge key={`res-${r}`} variant="edition2014">
+                    {r}
+                  </Badge>
+                ))}
+              </div>
+            ) : null}
+            {sheet.immunities.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="font-bold uppercase tracking-wider text-[var(--fantasy-muted)]">
+                  Immune:
+                </span>
+                {sheet.immunities.map((im) => (
+                  <Badge key={`imm-${im}`} variant="emerald">
+                    {im}
+                  </Badge>
+                ))}
+              </div>
+            ) : null}
+            {saveDefenseNotes.length > 0 ? (
+              <ul className="space-y-1 text-foreground/90">
+                {saveDefenseNotes.map((note) => (
+                  <li key={note} className="leading-snug">
+                    • {note}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+        </section>
+      ) : null}
+
       {/* Proficiencies & Languages Card */}
       {hasProficiencies ? (
         <section aria-label="Proficiencies and Languages" className="space-y-2">
@@ -1027,6 +1191,92 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
           </div>
         </section>
       ) : null}
+      {/* Character Notes & Bio */}
+      <section aria-label="Character Notes and Bio" className="space-y-2">
+        <div className="fantasy-card overflow-hidden rounded-[3px]">
+          <button
+            type="button"
+            aria-expanded={notesExpanded}
+            onClick={() => setNotesExpanded((prev) => !prev)}
+            className="flex min-h-[48px] w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors hover:bg-white/5 touch-manipulation"
+          >
+            <div className="flex items-center gap-2">
+              <NotebookPen className="h-4 w-4 text-[var(--fantasy-gold)]" />
+              <span className="font-fantasy text-xs font-semibold uppercase tracking-widest text-[var(--fantasy-gold)]">
+                Notes &amp; Bio
+              </span>
+              {hasAnyNotes && !notesExpanded ? (
+                <Badge variant="outline" className="text-[10px]">
+                  Saved
+                </Badge>
+              ) : null}
+              {notesSavedHint ? (
+                <span className="text-[11px] font-medium text-emerald-300">Saved</span>
+              ) : null}
+            </div>
+            {notesExpanded ? (
+              <ChevronUp className="h-4 w-4 text-[var(--fantasy-muted)]" />
+            ) : (
+              <ChevronDown className="h-4 w-4 text-[var(--fantasy-muted)]" />
+            )}
+          </button>
+
+          {notesExpanded ? (
+            <div className="space-y-3 border-t border-[var(--fantasy-border-outer)]/60 p-3.5 text-xs">
+              {(
+                [
+                  {
+                    key: 'sessionNotes',
+                    label: 'Session Notes & Reminders',
+                    placeholder: 'Current quest clues, NPC names, debts, tactical notes...',
+                    rows: 3,
+                  },
+                  {
+                    key: 'questsAndLoot',
+                    label: 'Quests & Camp Stash',
+                    placeholder: 'Active quests, mounts, wagon/inn storage...',
+                    rows: 2,
+                  },
+                  {
+                    key: 'alliesAndOrgs',
+                    label: 'Allies, Party & Factions',
+                    placeholder: 'Contacts, patrons, guild affiliations...',
+                    rows: 2,
+                  },
+                  {
+                    key: 'backstory',
+                    label: 'Personality, Ideals & Backstory',
+                    placeholder: 'Traits, bonds, flaws, character history...',
+                    rows: 3,
+                  },
+                  {
+                    key: 'appearance',
+                    label: 'Appearance',
+                    placeholder: 'Age, height, distinguishing marks, attire...',
+                    rows: 2,
+                  },
+                ] as const
+              ).map((field) => (
+                <label key={field.key} className="block space-y-1">
+                  <span className="font-semibold uppercase tracking-wider text-[var(--fantasy-muted)]">
+                    {field.label}
+                  </span>
+                  <textarea
+                    rows={field.rows}
+                    value={notesDraft[field.key] ?? ''}
+                    onChange={(e) =>
+                      setNotesDraft((prev) => ({ ...prev, [field.key]: e.target.value }))
+                    }
+                    onBlur={(e) => void handleSaveNotesField(field.key, e.target.value)}
+                    placeholder={field.placeholder}
+                    className="w-full rounded-[2px] border border-[var(--fantasy-border-outer)] bg-black/35 px-2.5 py-2 text-sm text-foreground placeholder:text-[var(--fantasy-muted)]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fantasy-accent)]"
+                  />
+                </label>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      </section>
         </div>
       </div>
 
@@ -1034,11 +1284,27 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
       <HpManagerSheet
         open={hpSheetOpen}
         onOpenChange={setHpSheetOpen}
+        initialMode={hpSheetMode}
+        characterId={character.id}
         currentHp={currentHp}
         maxHp={maxHp}
         tempHp={tempHp}
         deathSaves={character.state.deathSaves}
         lifeStatus={sheet.lifeStatus}
+        concentratingSpell={character.state.turnState?.concentratingSpell ?? null}
+        conSaveBonus={sheet.saves.con.bonus}
+        onRollConSave={(dc) => {
+          const conSave = sheet.saves.con;
+          useRollStore.getState().rollCheckAction({
+            label: `Concentration Save (DC ${dc})`,
+            bonus: conSave.bonus,
+            advantageMode: resolveAdvantageOverride(conSave.advantage, conSave.disadvantage),
+            characterId: character.id,
+          });
+        }}
+        onDropConcentration={() =>
+          api.updateTurnState?.({ concentratingSpell: null })
+        }
         onApplyDamage={api.applyDamage}
         onApplyHeal={api.applyHeal}
         onSetTempHp={api.setTempHp}

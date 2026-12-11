@@ -93,7 +93,35 @@ function SpotlightBreakdown({ roll }: { roll: DiceRollResult }): React.JSX.Eleme
   );
 }
 
+function useIsDesktopViewport(): boolean {
+  const [isDesktop, setIsDesktop] = React.useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return false;
+    }
+    return window.matchMedia('(min-width: 1024px)').matches;
+  });
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const onChange = (event: MediaQueryListEvent): void => {
+      setIsDesktop(event.matches);
+    };
+    setIsDesktop(mq.matches);
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', onChange);
+      return () => mq.removeEventListener('change', onChange);
+    }
+    return undefined;
+  }, []);
+
+  return isDesktop;
+}
+
 export function DiceTraySheet(): React.JSX.Element {
+  const isDesktop = useIsDesktopViewport();
   const isTrayOpen = useRollStore((s) => s.isTrayOpen);
   const setTrayOpen = useRollStore((s) => s.setTrayOpen);
   const advantageMode = useRollStore((s) => s.advantageMode);
@@ -101,6 +129,7 @@ export function DiceTraySheet(): React.JSX.Element {
   const lastRoll = useRollStore((s) => s.lastRoll);
   const rollFormulaAction = useRollStore((s) => s.rollFormulaAction);
   const rollCheckAction = useRollStore((s) => s.rollCheckAction);
+  const rerollLastAction = useRollStore((s) => s.rerollLastAction);
 
   const [formulaInput, setFormulaInput] = React.useState('1d20+5');
   const [formulaError, setFormulaError] = React.useState<string | null>(null);
@@ -144,10 +173,7 @@ export function DiceTraySheet(): React.JSX.Element {
   const handleRerollLast = (): void => {
     if (!lastRoll) return;
     setFormulaError(null);
-    rollFormulaAction({
-      label: lastRoll.label,
-      formula: lastRoll.formula,
-    });
+    rerollLastAction();
   };
 
   const handleClearHistory = (): void => {
@@ -159,7 +185,11 @@ export function DiceTraySheet(): React.JSX.Element {
   };
 
   return (
-    <Drawer open={isTrayOpen} onOpenChange={setTrayOpen}>
+    <Drawer
+      direction={isDesktop ? 'right' : 'bottom'}
+      open={isTrayOpen}
+      onOpenChange={setTrayOpen}
+    >
       <DrawerContent>
         <DrawerHeader>
           <div className="flex items-start justify-between gap-2">
@@ -274,7 +304,9 @@ export function DiceTraySheet(): React.JSX.Element {
                     </div>
                     {lastRoll.isCrit ? (
                       <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--fantasy-gold)]">
-                        Natural 20!
+                        {lastRoll.rawD20 !== undefined && lastRoll.rawD20 < 20
+                          ? `Critical (${lastRoll.rawD20})!`
+                          : 'Natural 20!'}
                       </span>
                     ) : lastRoll.isFumble ? (
                       <span className="text-[10px] font-bold uppercase tracking-wider text-red-400">

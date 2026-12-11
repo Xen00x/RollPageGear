@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
+  ArrowUp,
   BookOpen,
   Check,
   Dices,
@@ -8,6 +9,7 @@ import {
   Plus,
   Search,
   Sparkles,
+  Trash2,
   Wand2,
   X,
 } from 'lucide-react';
@@ -33,6 +35,10 @@ import {
   buildSpellNameIndex,
   canonicalSpellKey,
   computeCharacterSpellQuota,
+  getAlwaysPreparedClassFeatureSpellNames,
+  getCharacterRitualCapabilities,
+  getEffectiveSubclassBonusSpells,
+  getEffectiveSubclassExpandedSpellNames,
   parseBonusSpellRef,
   resolveBonusSpellRef,
 } from '@/engine/spellLimits';
@@ -155,6 +161,18 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
   } | null>(null);
   const [customPreviewSpell, setCustomPreviewSpell] =
     React.useState<CustomSpell | null>(null);
+  const [isCustomSpellOpen, setIsCustomSpellOpen] = React.useState(false);
+  const [customSpellName, setCustomSpellName] = React.useState('');
+  const [customSpellLevel, setCustomSpellLevel] = React.useState('1');
+  const [customSpellSchool, setCustomSpellSchool] = React.useState<SpellSchool>('evocation');
+  const [customSpellTime, setCustomSpellTime] = React.useState('1 action');
+  const [customSpellRange, setCustomSpellRange] = React.useState('60 feet');
+  const [customSpellDuration, setCustomSpellDuration] = React.useState('Instantaneous');
+  const [customSpellConc, setCustomSpellConc] = React.useState(false);
+  const [customSpellRitual, setCustomSpellRitual] = React.useState(false);
+  const [customSpellDesc, setCustomSpellDesc] = React.useState('');
+  const [upcastPickerSpell, setUpcastPickerSpell] =
+    React.useState<DisplaySpell | null>(null);
 
   const edition = character?.edition;
 
@@ -254,10 +272,32 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
 
     const allowCrossEdition = getRulesMode(character) !== 'strict';
     for (const clsChoice of character.choices.classes) {
+      const clsDef = ctx.classes[clsChoice.classId];
+      // 2024 SRD 5.2.1 always-prepared class feature spells (Druid, Ranger, Paladin, Warlock)
+      for (const alwaysName of getAlwaysPreparedClassFeatureSpellNames(
+        clsDef,
+        clsChoice.level,
+        character.edition,
+        clsChoice.classId,
+      )) {
+        const matched = resolveBonusSpellRef(
+          alwaysName,
+          mergedCompendiumSpells,
+          spellsByCanonicalName,
+          character.edition,
+          { allowCrossEdition },
+        );
+        if (matched) {
+          set.add(matched.id);
+          existingNameKeys.add(canonicalSpellKey(matched.name));
+        }
+      }
+
       if (!clsChoice.subclassId) continue;
       const sub = ctx.subclasses[clsChoice.subclassId];
-      if (!sub?.bonusSpells) continue;
-      for (const [lvlStr, refs] of Object.entries(sub.bonusSpells)) {
+      const effectiveBonus = getEffectiveSubclassBonusSpells(sub, character);
+      if (!effectiveBonus) continue;
+      for (const [lvlStr, refs] of Object.entries(effectiveBonus)) {
         const lvl = Number(lvlStr);
         if (Number.isFinite(lvl) && lvl <= clsChoice.level) {
           for (const rawRef of refs) {
@@ -285,12 +325,34 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
     return set;
   }, [
     character,
+    ctx.classes,
     ctx.subclasses,
     knownIdSet,
     mergedCompendiumSpells,
     preparedIdSet,
     spellsByCanonicalName,
   ]);
+
+  const expandedClassSpellNames = React.useMemo(() => {
+    const names = new Set<string>();
+    if (!character) return names;
+    for (const clsChoice of character.choices.classes) {
+      if (!clsChoice.subclassId) continue;
+      const sub = ctx.subclasses[clsChoice.subclassId];
+      for (const n of getEffectiveSubclassExpandedSpellNames(sub, 9)) {
+        names.add(n);
+      }
+    }
+    return names;
+  }, [character, ctx.subclasses]);
+
+  const ritualCaps = React.useMemo(
+    () =>
+      character
+        ? getCharacterRitualCapabilities(character, ctx)
+        : { canCastPreparedRitual: false, canCastUnpreparedRitual: false },
+    [character, ctx],
+  );
 
   const missingPreparedSpellIds = React.useMemo(() => {
     if (!character || editionSpells === undefined) return [] as string[];
@@ -376,7 +438,8 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
         casterClassNames.size === 0 ||
         spell.classes.some((c) =>
           casterClassNames.has(c.trim().toLowerCase()),
-        );
+        ) ||
+        expandedClassSpellNames.has(canonicalSpellKey(spell.name));
 
       if (mode === 'prepared') {
         if (!isPrepared && !isBonus) continue;
@@ -459,6 +522,7 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
     bonusSpellIdSet,
     casterClassNames,
     character,
+    expandedClassSpellNames,
     knownIdSet,
     mergedCompendiumSpells,
     missingKnownSpellIds,
@@ -511,64 +575,168 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
     );
   }
 
+  const getAvailableCastSlots = (minLevel: number): Array<{ key: string; label: string; max: number; slotLevel: number; isPact: boolean }> => {
+    const out: Array<{ key: string; label: string; max: number; slotLevel: number; isPact: boolean }> = [];
+    for (const s of sheet.spellcasting.slots) {
+      if (s.level >= minLevel && s.remaining > 0) {
+        out.push({
+          key: String(s.level),
+          label: `${formatOrdinalLevel(s.level)} (${s.remaining}/${s.max})`,
+          max: s.max,
+          slotLevel: s.level,
+          isPact: false,
+        });
+      }
+    }
+    const pact = sheet.spellcasting.pactSlots;
+    if (pact && pact.remaining > 0 && pact.slotLevel >= minLevel) {
+      out.push({
+        key: 'pact',
+        label: `Pact Magic ${formatOrdinalLevel(pact.slotLevel)} (${pact.remaining}/${pact.count})`,
+        max: pact.count,
+        slotLevel: pact.slotLevel,
+        isPact: true,
+      });
+    }
+    return out;
+  };
+
+  const applyPostCastTurnState = async (
+    spell: DisplaySpell,
+    spentSlot: boolean,
+  ): Promise<string> => {
+    const prevConc = character.state.turnState?.concentratingSpell ?? null;
+    const patch: Partial<NonNullable<typeof character.state.turnState>> = {};
+    let extraNote = '';
+    if (spell.concentration) {
+      patch.concentratingSpell = spell.name;
+      if (prevConc && prevConc !== spell.name) {
+        extraNote = ` Concentration switched from "${prevConc}".`;
+      } else {
+        extraNote = ' Concentrating.';
+      }
+    }
+    if (spentSlot && character.edition === '2024') {
+      patch.spellSlotSpentThisTurn = true;
+    }
+    if (Object.keys(patch).length > 0) {
+      await api.updateTurnState?.(patch);
+    }
+    return extraNote;
+  };
+
   const handleCastSpell = async (
     spell: DisplaySpell,
     asRitual = false,
+    chosenSlotKey?: string,
   ): Promise<void> => {
     if (spell.isMissingFromCompendium || spell.level < 0) {
       setCompendiumSourceOpen(true);
       return;
     }
 
-    if (asRitual && spell.ritual) {
+    // RAW: Non-proficient armor blocks spellcasting
+    if (sheet.armorClass.wearingNonProficientArmor && getRulesMode(character) === 'strict') {
       setCastFeedback({
-        message: `Cast "${spell.name}" as a ritual (no slot expended).`,
+        message: `Cannot cast "${spell.name}" while wearing armor/shield you lack proficiency with (RAW).`,
+        isError: true,
+      });
+      return;
+    }
+
+    if (asRitual && spell.ritual) {
+      const concNote = await applyPostCastTurnState(spell, false);
+      setCastFeedback({
+        message: `Cast "${spell.name}" as a ritual (no slot expended).${concNote}`,
         isError: false,
       });
       return;
     }
 
     if (spell.level === 0) {
+      const concNote = await applyPostCastTurnState(spell, false);
       setCastFeedback({
-        message: `Cast cantrip "${spell.name}" (no slot expended).`,
+        message: `Cast cantrip "${spell.name}" (no slot expended).${concNote}`,
         isError: false,
       });
       return;
     }
 
-    const matchingSlot = sheet.spellcasting.slots.find(
-      (s) => s.level === spell.level,
-    );
-    if (matchingSlot && matchingSlot.remaining > 0) {
-      const ok = await api.expendSpellSlot(
-        String(spell.level),
-        matchingSlot.max,
-      );
-      if (ok) {
+    const availableSlots = getAvailableCastSlots(spell.level);
+    if (availableSlots.length === 0) {
+      setCastFeedback({
+        message: `No remaining ${formatOrdinalLevel(spell.level)}+ slots to cast "${spell.name}".`,
+        isError: true,
+      });
+      return;
+    }
+
+    // Explicit slot chosen (from Upcast picker)
+    if (chosenSlotKey) {
+      const target = availableSlots.find((s) => s.key === chosenSlotKey);
+      if (!target) {
         setCastFeedback({
-          message: `Cast "${spell.name}" — expended a ${formatOrdinalLevel(spell.level)} slot.`,
+          message: `Selected slot is no longer available for "${spell.name}".`,
+          isError: true,
+        });
+        return;
+      }
+      const ok = await api.expendSpellSlot(target.key, target.max);
+      if (ok) {
+        const concNote = await applyPostCastTurnState(spell, true);
+        const upcastSuffix =
+          target.slotLevel > spell.level ? ' (upcast)' : '';
+        setCastFeedback({
+          message: `Cast "${spell.name}" — expended ${target.isPact ? 'a Pact Magic' : `a ${formatOrdinalLevel(target.slotLevel)}`} slot${upcastSuffix}.${concNote}`,
+          isError: false,
+        });
+        setUpcastPickerSpell(null);
+      }
+      return;
+    }
+
+    // Default 1-tap cast: prefer exact base slot, else Pact slot, else prompt/use higher slot
+    const exactNormal = availableSlots.find((s) => !s.isPact && s.slotLevel === spell.level);
+    if (exactNormal) {
+      const ok = await api.expendSpellSlot(exactNormal.key, exactNormal.max);
+      if (ok) {
+        const concNote = await applyPostCastTurnState(spell, true);
+        setCastFeedback({
+          message: `Cast "${spell.name}" — expended a ${formatOrdinalLevel(spell.level)} slot.${concNote}`,
           isError: false,
         });
         return;
       }
     }
 
-    const pact = sheet.spellcasting.pactSlots;
-    if (pact && pact.remaining > 0 && pact.slotLevel >= spell.level) {
-      const ok = await api.expendSpellSlot('pact', pact.count);
+    const pactSlot = availableSlots.find((s) => s.isPact);
+    if (pactSlot && availableSlots.length === 1) {
+      const ok = await api.expendSpellSlot('pact', pactSlot.max);
       if (ok) {
+        const concNote = await applyPostCastTurnState(spell, true);
         setCastFeedback({
-          message: `Cast "${spell.name}" — expended a Pact Magic slot (${formatOrdinalLevel(pact.slotLevel)}).`,
+          message: `Cast "${spell.name}" — expended a Pact Magic slot (${formatOrdinalLevel(pactSlot.slotLevel)}).${concNote}`,
           isError: false,
         });
         return;
       }
     }
 
-    setCastFeedback({
-      message: `No remaining ${formatOrdinalLevel(spell.level)} slots to cast "${spell.name}".`,
-      isError: true,
-    });
+    // Exact slot depleted (or only higher slots remain): open slot picker if multiple, or auto-upcast if 1
+    if (availableSlots.length === 1) {
+      const onlySlot = availableSlots[0]!;
+      const ok = await api.expendSpellSlot(onlySlot.key, onlySlot.max);
+      if (ok) {
+        const concNote = await applyPostCastTurnState(spell, true);
+        setCastFeedback({
+          message: `Cast "${spell.name}" — upcast using a ${formatOrdinalLevel(onlySlot.slotLevel)} slot.${concNote}`,
+          isError: false,
+        });
+        return;
+      }
+    }
+
+    setUpcastPickerSpell(spell);
   };
 
   const hasAnySlots =
@@ -626,16 +794,43 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
 
                   <button
                     type="button"
-                    onClick={() =>
+                    onClick={() => {
+                      const conds = new Set(
+                        character.state.activeConditions.map((c) => c.trim().toLowerCase()),
+                      );
+                      const toggles = new Set(character.state.activeToggles);
+                      const hasDisadv =
+                        conds.has('poisoned') ||
+                        conds.has('blinded') ||
+                        conds.has('frightened') ||
+                        conds.has('prone') ||
+                        conds.has('restrained') ||
+                        (character.edition === '2014' && sheet.exhaustionLevel >= 3);
+                      const hasAdv =
+                        conds.has('invisible') ||
+                        (character.edition === '2024' &&
+                          toggles.has('innate_sorcery') &&
+                          cls.className.toLowerCase() === 'sorcerer');
+                      const spellAtkAdv =
+                        hasAdv && !hasDisadv
+                          ? 'advantage'
+                          : hasDisadv && !hasAdv
+                            ? 'disadvantage'
+                            : undefined;
+                      const blessBonus = toggles.has('bless')
+                        ? Math.floor(Math.random() * 4) + 1
+                        : 0;
+                      const baseLabel =
+                        sheet.spellcasting.classes.length > 1
+                          ? `Spell Attack (${cls.className})`
+                          : 'Spell Attack';
                       useRollStore.getState().rollCheckAction({
-                        label:
-                          sheet.spellcasting.classes.length > 1
-                            ? `Spell Attack (${cls.className})`
-                            : 'Spell Attack',
-                        bonus: cls.spellAttackBonus,
+                        label: blessBonus > 0 ? `${baseLabel} (+${blessBonus} Bless)` : baseLabel,
+                        bonus: cls.spellAttackBonus + blessBonus,
+                        advantageMode: spellAtkAdv,
                         characterId: character.id,
-                      })
-                    }
+                      });
+                    }}
                     className="fantasy-btn-primary flex min-h-[46px] items-center gap-2 rounded-[2px] px-3.5 py-1.5 text-left transition-all touch-manipulation active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     aria-label={`Roll Spell Attack ${formatSigned(cls.spellAttackBonus)}`}
                   >
@@ -763,6 +958,26 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
             ) : null}
           </div>
         </section>
+      ) : null}
+
+      {/* Active Concentration Banner */}
+      {character.state.turnState?.concentratingSpell ? (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-2 rounded-[3px] border border-amber-400/60 bg-amber-950/35 px-3 py-2 text-xs text-amber-100"
+        >
+          <span className="truncate">
+            <strong className="font-semibold text-amber-300">Concentrating:</strong>{' '}
+            {character.state.turnState.concentratingSpell}
+          </span>
+          <button
+            type="button"
+            onClick={() => void api.updateTurnState?.({ concentratingSpell: null })}
+            className="fantasy-btn-iron inline-flex min-h-[32px] shrink-0 items-center px-2.5 text-[11px] font-bold touch-manipulation"
+          >
+            Drop
+          </button>
+        </div>
       ) : null}
 
       {castFeedback ? (
@@ -927,8 +1142,11 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
           </div>
         ) : null}
 
-        {/* Spell Quota Strip (Cantrips & Known Spells limits) */}
-        {spellQuota && (spellQuota.maxCantrips !== null || spellQuota.maxKnownLeveled !== null) ? (
+        {/* Spell Quota Strip (Cantrips, Prepared & Known Spells limits) */}
+        {spellQuota &&
+        (spellQuota.maxCantrips !== null ||
+          spellQuota.maxKnownLeveled !== null ||
+          spellQuota.maxPreparedLeveled !== null) ? (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-[3px] border border-[var(--fantasy-border-outer)] bg-black/30 px-2.5 py-1.5 text-xs">
             <div className="flex flex-wrap items-center gap-2">
               {spellQuota.maxCantrips !== null ? (
@@ -942,6 +1160,18 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                   Cantrips: {spellQuota.currentCantrips} / {spellQuota.maxCantrips}
                 </Badge>
               ) : null}
+              {spellQuota.maxPreparedLeveled !== null ? (
+                <Badge
+                  variant={
+                    spellQuota.currentPreparedLeveled > spellQuota.maxPreparedLeveled
+                      ? 'destructive'
+                      : 'outline'
+                  }
+                >
+                  Prepared (1st+): {spellQuota.currentPreparedLeveled} /{' '}
+                  {spellQuota.maxPreparedLeveled}
+                </Badge>
+              ) : null}
               {spellQuota.maxKnownLeveled !== null ? (
                 <Badge
                   variant={
@@ -952,11 +1182,18 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                 >
                   Known (1st+): {spellQuota.currentKnownLeveled} / {spellQuota.maxKnownLeveled}
                 </Badge>
+              ) : isWizardCaster ? (
+                <Badge variant="outline">
+                  Spellbook (1st+): {spellQuota.currentKnownLeveled}
+                </Badge>
               ) : null}
             </div>
             {(mode === 'class' ||
+              mode === 'known' ||
               (spellQuota.maxCantrips !== null &&
                 spellQuota.currentCantrips > spellQuota.maxCantrips) ||
+              (spellQuota.maxPreparedLeveled !== null &&
+                spellQuota.currentPreparedLeveled > spellQuota.maxPreparedLeveled) ||
               (spellQuota.maxKnownLeveled !== null &&
                 spellQuota.currentKnownLeveled > spellQuota.maxKnownLeveled)) ? (
               <button
@@ -976,28 +1213,42 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
           </div>
         ) : null}
 
-        <div className="relative">
-          <Search
-            aria-hidden="true"
-            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--fantasy-muted)]"
-          />
-          <Input
-            type="search"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search spells..."
-            aria-label="Search character spells"
-            className="min-h-[44px] rounded-[2px] pl-9 pr-11 text-base"
-          />
-          {searchQuery.length > 0 ? (
-            <button
+        <div className="flex items-center gap-2">
+          <div className="relative flex-1">
+            <Search
+              aria-hidden="true"
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--fantasy-muted)]"
+            />
+            <Input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search spells..."
+              aria-label="Search character spells"
+              className="min-h-[44px] rounded-[2px] pl-9 pr-11 text-base"
+            />
+            {searchQuery.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear spell search"
+                className="absolute right-0 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-[2px] text-[var(--fantasy-muted)] hover:text-foreground"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            ) : null}
+          </div>
+          {api.addCustomSpell ? (
+            <Button
               type="button"
-              onClick={() => setSearchQuery('')}
-              aria-label="Clear spell search"
-              className="absolute right-0 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-[2px] text-[var(--fantasy-muted)] hover:text-foreground"
+              variant="secondary"
+              onClick={() => setIsCustomSpellOpen(true)}
+              className="fantasy-btn-iron min-h-[44px] shrink-0 gap-1.5 rounded-[2px] px-3 text-xs font-bold"
             >
-              <X className="h-4 w-4" />
-            </button>
+              <Plus className="h-4 w-4 text-[var(--fantasy-gold)]" />
+              <span className="hidden sm:inline">Custom Spell</span>
+              <span className="sm:hidden">Custom</span>
+            </Button>
           ) : null}
         </div>
 
@@ -1063,14 +1314,43 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                     existingVariant !== undefined &&
                     existingVariant.id !== spell.id;
 
+                  const maxCastableSpellLevel =
+                    spellQuota && spellQuota.perClass.length > 0
+                      ? Math.max(...spellQuota.perClass.map((q) => q.maxSpellLevel))
+                      : 9;
+                  const isLevelTooHigh =
+                    !allowQuotaOverride &&
+                    !spell.isCustom &&
+                    !spell.isBonusPrepared &&
+                    spell.level > 0 &&
+                    spellQuota !== null &&
+                    spellQuota.perClass.length > 0 &&
+                    spell.level > maxCastableSpellLevel;
+
                   const isQuotaBlocked =
                     !allowQuotaOverride &&
                     spellQuota !== null &&
-                    (isCantrip
-                      ? spellQuota.maxCantrips !== null &&
-                        spellQuota.currentCantrips >= spellQuota.maxCantrips
-                      : spellQuota.maxKnownLeveled !== null &&
-                        spellQuota.currentKnownLeveled >= spellQuota.maxKnownLeveled);
+                    (isLevelTooHigh ||
+                      (isCantrip
+                        ? spellQuota.maxCantrips !== null &&
+                          spellQuota.currentCantrips >= spellQuota.maxCantrips
+                        : spellQuota.maxKnownLeveled !== null &&
+                          spellQuota.currentKnownLeveled >= spellQuota.maxKnownLeveled));
+
+                  const isPrepareQuotaBlocked =
+                    !allowQuotaOverride &&
+                    !isPrepared &&
+                    !isCantrip &&
+                    !spell.isBonusPrepared &&
+                    spellQuota !== null &&
+                    (isLevelTooHigh ||
+                      (spellQuota.maxPreparedLeveled !== null &&
+                        spellQuota.currentPreparedLeveled >=
+                          spellQuota.maxPreparedLeveled));
+
+                  const hasHigherSlotAvailable =
+                    spell.level >= 1 &&
+                    getAvailableCastSlots(spell.level + 1).length > 0;
 
                   return (
                     <div
@@ -1149,6 +1429,29 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                               Unprepare
                             </button>
                           ) : null}
+                          {spell.ritual && ritualCaps.canCastPreparedRitual ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => void handleCastSpell(spell, true)}
+                              className="fantasy-btn-emerald min-h-[44px] shrink-0 gap-1 rounded-[2px] px-2.5 text-xs font-semibold"
+                            >
+                              <BookOpen className="h-3.5 w-3.5" />
+                              <span>Ritual</span>
+                            </Button>
+                          ) : null}
+                          {hasHigherSlotAvailable ? (
+                            <button
+                              type="button"
+                              onClick={() => setUpcastPickerSpell(spell)}
+                              aria-label={`Upcast ${spell.name} at higher slot level`}
+                              title="Cast at higher slot level"
+                              className="fantasy-btn-iron inline-flex min-h-[44px] w-9 shrink-0 items-center justify-center rounded-[2px] text-[var(--fantasy-gold)] transition-all touch-manipulation active:scale-[0.97]"
+                            >
+                              <ArrowUp className="h-3.5 w-3.5" />
+                            </button>
+                          ) : null}
                           <Button
                             type="button"
                             size="sm"
@@ -1169,6 +1472,29 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                               >
                                 {isCantrip ? 'Cantrip' : 'Prepared'}
                               </Badge>
+                              {spell.ritual && ritualCaps.canCastPreparedRitual ? (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="secondary"
+                                  onClick={() => void handleCastSpell(spell, true)}
+                                  className="fantasy-btn-emerald min-h-[44px] shrink-0 gap-1 rounded-[2px] px-2.5 text-xs font-semibold"
+                                >
+                                  <BookOpen className="h-3.5 w-3.5" />
+                                  <span>Ritual</span>
+                                </Button>
+                              ) : null}
+                              {hasHigherSlotAvailable ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setUpcastPickerSpell(spell)}
+                                  aria-label={`Upcast ${spell.name} at higher slot level`}
+                                  title="Cast at higher slot level"
+                                  className="fantasy-btn-iron inline-flex min-h-[44px] w-9 shrink-0 items-center justify-center rounded-[2px] text-[var(--fantasy-gold)] transition-all touch-manipulation active:scale-[0.97]"
+                                >
+                                  <ArrowUp className="h-3.5 w-3.5" />
+                                </button>
+                              ) : null}
                               <Button
                                 type="button"
                                 size="sm"
@@ -1187,7 +1513,7 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                               >
                                 {inBookLabel}
                               </Badge>
-                              {spell.ritual ? (
+                              {spell.ritual && ritualCaps.canCastUnpreparedRitual ? (
                                 <Button
                                   type="button"
                                   size="sm"
@@ -1202,10 +1528,11 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                               <Button
                                 type="button"
                                 size="sm"
+                                disabled={isPrepareQuotaBlocked}
                                 onClick={() => void api.togglePreparedSpell(spell.id)}
-                                className="fantasy-btn-primary min-h-[44px] shrink-0 rounded-[2px] px-2.5 text-xs font-semibold"
+                                className="fantasy-btn-primary min-h-[44px] shrink-0 rounded-[2px] px-2.5 text-xs font-semibold disabled:opacity-45"
                               >
-                                Prepare
+                                {isPrepareQuotaBlocked ? 'Prep Full' : 'Prepare'}
                               </Button>
                             </>
                           )}
@@ -1259,10 +1586,11 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                               <Button
                                 type="button"
                                 size="sm"
+                                disabled={isPrepareQuotaBlocked}
                                 onClick={() => void api.togglePreparedSpell(spell.id)}
-                                className="fantasy-btn-primary min-h-[44px] shrink-0 rounded-[2px] px-2.5 text-xs font-semibold"
+                                className="fantasy-btn-primary min-h-[44px] shrink-0 rounded-[2px] px-2.5 text-xs font-semibold disabled:opacity-45"
                               >
-                                Prepare
+                                {isPrepareQuotaBlocked ? 'Prep Full' : 'Prepare'}
                               </Button>
                             </>
                           ) : isAlternateVariant && existingVariant ? (
@@ -1283,10 +1611,10 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                             <button
                               type="button"
                               disabled
-                              aria-label={`Limit Full — Cannot learn ${spell.name} (${spell.source}): ${isCantrip ? 'cantrip' : 'known spell'} limit reached`}
+                              aria-label={`${isLevelTooHigh ? `Requires ${formatOrdinalLevel(spell.level)} spells` : `Limit Full`} — Cannot learn ${spell.name} (${spell.source})`}
                               className="fantasy-btn-iron inline-flex min-h-[44px] shrink-0 items-center px-2.5 text-[11px] opacity-45"
                             >
-                              Limit Full
+                              {isLevelTooHigh ? `Lv.${spell.level} Locked` : 'Limit Full'}
                             </button>
                           ) : (
                             <button
@@ -1309,6 +1637,63 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
           ))}
         </div>
       )}
+
+      {/* Cast / Upcast Slot Level Picker Drawer */}
+      <Drawer
+        open={upcastPickerSpell !== null}
+        onOpenChange={(open) => {
+          if (!open) setUpcastPickerSpell(null);
+        }}
+      >
+        <DrawerContent>
+          <DrawerHeader>
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <DrawerTitle>
+                  Cast {upcastPickerSpell?.name ?? 'Spell'}
+                </DrawerTitle>
+                <DrawerDescription>
+                  Choose which spell slot to expend (base level:{' '}
+                  {upcastPickerSpell ? formatOrdinalLevel(upcastPickerSpell.level) : ''}).
+                </DrawerDescription>
+              </div>
+              <DrawerClose asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Close slot level picker"
+                  className="shrink-0 text-[var(--fantasy-muted)] hover:text-foreground"
+                >
+                  <X className="h-5 w-5" />
+                </Button>
+              </DrawerClose>
+            </div>
+          </DrawerHeader>
+          <DrawerBody>
+            {upcastPickerSpell ? (
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {getAvailableCastSlots(upcastPickerSpell.level).map((slotOpt) => (
+                  <Button
+                    key={slotOpt.key}
+                    type="button"
+                    onClick={() =>
+                      void handleCastSpell(upcastPickerSpell, false, slotOpt.key)
+                    }
+                    className="fantasy-btn-primary min-h-[44px] justify-between rounded-[2px] px-3.5 text-xs font-semibold"
+                  >
+                    <span>{slotOpt.label}</span>
+                    {slotOpt.slotLevel > upcastPickerSpell.level ? (
+                      <Badge variant="outline" className="border-white/30 text-[10px] text-white">
+                        Upcast
+                      </Badge>
+                    ) : null}
+                  </Button>
+                ))}
+              </div>
+            ) : null}
+          </DrawerBody>
+        </DrawerContent>
+      </Drawer>
 
       {/* Custom Spell Preview Drawer */}
       <Drawer
@@ -1352,17 +1737,213 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
               </DrawerClose>
             </div>
           </DrawerHeader>
-          <DrawerBody>
+          <DrawerBody className="space-y-4">
             {customPreviewSpell ? (
-              <EntryRenderer
-                entries={customPreviewSpell.entries}
-                onOpenReference={(ref) => {
-                  void openEntityByReference(ref, character.edition);
-                }}
-                rollContextLabel={customPreviewSpell.name}
-              />
+              <>
+                <EntryRenderer
+                  entries={customPreviewSpell.entries}
+                  onOpenReference={(ref) => {
+                    void openEntityByReference(ref, character.edition);
+                  }}
+                  rollContextLabel={customPreviewSpell.name}
+                />
+                {api.removeCustomSpell ? (
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    onClick={async () => {
+                      const idToRemove = customPreviewSpell.id;
+                      setCustomPreviewSpell(null);
+                      await api.removeCustomSpell?.(idToRemove);
+                    }}
+                    className="fantasy-btn-danger min-h-[42px] w-full gap-1.5 text-xs font-bold"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    <span>Delete Custom Spell</span>
+                  </Button>
+                ) : null}
+              </>
             ) : null}
           </DrawerBody>
+        </DrawerContent>
+      </Drawer>
+
+      {/* Create Custom Spell Drawer */}
+      <Drawer open={isCustomSpellOpen} onOpenChange={setIsCustomSpellOpen}>
+        <DrawerContent>
+          <DrawerHeader>
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <DrawerTitle>Add Custom Spell</DrawerTitle>
+                <DrawerDescription>
+                  Create a homebrew or custom spell for {character.name}
+                </DrawerDescription>
+              </div>
+              <DrawerClose asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Close custom spell form"
+                  className="shrink-0 text-[var(--fantasy-muted)] hover:text-foreground"
+                >
+                  <X className="h-5 w-5" />
+                </Button>
+              </DrawerClose>
+            </div>
+          </DrawerHeader>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const trimmed = customSpellName.trim();
+              if (!trimmed || !api.addCustomSpell) return;
+              const lvl = Math.min(9, Math.max(0, Number.parseInt(customSpellLevel, 10) || 0));
+              await api.addCustomSpell({
+                name: trimmed,
+                level: lvl,
+                school: customSpellSchool,
+                castingTime: customSpellTime.trim() || '1 action',
+                range: customSpellRange.trim() || 'Self',
+                duration: customSpellDuration.trim() || 'Instantaneous',
+                concentration: customSpellConc,
+                ritual: customSpellRitual,
+                entries: customSpellDesc.trim() ? [customSpellDesc.trim()] : ['Custom spell.'],
+              });
+              setCustomSpellName('');
+              setCustomSpellDesc('');
+              setIsCustomSpellOpen(false);
+              setCastFeedback({ message: `Added custom spell: ${trimmed}`, isError: false });
+            }}
+          >
+            <DrawerBody className="space-y-3">
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold uppercase tracking-wider text-[var(--fantasy-muted)]">
+                  Spell Name
+                </span>
+                <Input
+                  type="text"
+                  required
+                  value={customSpellName}
+                  onChange={(e) => setCustomSpellName(e.target.value)}
+                  placeholder="e.g. Arcane Bolt"
+                  className="min-h-[44px]"
+                />
+              </label>
+
+              <div className="grid grid-cols-2 gap-2">
+                <label className="space-y-1">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-[var(--fantasy-muted)]">
+                    Level
+                  </span>
+                  <select
+                    value={customSpellLevel}
+                    onChange={(e) => setCustomSpellLevel(e.target.value)}
+                    className="h-[44px] w-full rounded-[2px] border border-[var(--fantasy-border-outer)] bg-black/40 px-2 text-sm text-foreground"
+                  >
+                    {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((lvl) => (
+                      <option key={lvl} value={String(lvl)}>
+                        {lvl === 0 ? 'Cantrip (0)' : formatOrdinalLevel(lvl)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-[var(--fantasy-muted)]">
+                    School
+                  </span>
+                  <select
+                    value={customSpellSchool}
+                    onChange={(e) => setCustomSpellSchool(e.target.value as SpellSchool)}
+                    className="h-[44px] w-full rounded-[2px] border border-[var(--fantasy-border-outer)] bg-black/40 px-2 text-sm text-foreground"
+                  >
+                    {(Object.keys(SPELL_SCHOOL_LABELS) as SpellSchool[]).map((sc) => (
+                      <option key={sc} value={sc}>
+                        {SPELL_SCHOOL_LABELS[sc]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <label className="space-y-1">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-[var(--fantasy-muted)]">
+                    Time
+                  </span>
+                  <Input
+                    type="text"
+                    value={customSpellTime}
+                    onChange={(e) => setCustomSpellTime(e.target.value)}
+                    className="min-h-[44px]"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-[var(--fantasy-muted)]">
+                    Range
+                  </span>
+                  <Input
+                    type="text"
+                    value={customSpellRange}
+                    onChange={(e) => setCustomSpellRange(e.target.value)}
+                    className="min-h-[44px]"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-[var(--fantasy-muted)]">
+                    Duration
+                  </span>
+                  <Input
+                    type="text"
+                    value={customSpellDuration}
+                    onChange={(e) => setCustomSpellDuration(e.target.value)}
+                    className="min-h-[44px]"
+                  />
+                </label>
+              </div>
+
+              <div className="flex flex-wrap gap-4 text-xs">
+                <label className="flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={customSpellConc}
+                    onChange={(e) => setCustomSpellConc(e.target.checked)}
+                    className="h-4 w-4 accent-[var(--fantasy-accent)]"
+                  />
+                  <span>Concentration</span>
+                </label>
+                <label className="flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={customSpellRitual}
+                    onChange={(e) => setCustomSpellRitual(e.target.checked)}
+                    className="h-4 w-4 accent-[var(--fantasy-accent)]"
+                  />
+                  <span>Ritual</span>
+                </label>
+              </div>
+
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold uppercase tracking-wider text-[var(--fantasy-muted)]">
+                  Description
+                </span>
+                <textarea
+                  rows={4}
+                  value={customSpellDesc}
+                  onChange={(e) => setCustomSpellDesc(e.target.value)}
+                  placeholder="Effect, damage dice, saving throw, higher level scaling..."
+                  className="w-full rounded-[2px] border border-[var(--fantasy-border-outer)] bg-black/35 px-2.5 py-2 text-sm text-foreground"
+                />
+              </label>
+
+              <Button
+                type="submit"
+                disabled={customSpellName.trim().length === 0}
+                className="fantasy-btn-primary min-h-[44px] w-full font-bold"
+              >
+                Create Custom Spell
+              </Button>
+            </DrawerBody>
+          </form>
         </DrawerContent>
       </Drawer>
     </div>

@@ -727,3 +727,55 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* Ink-friendly Print / PDF character sheet layout */
+@media print {
+  html,
+  body,
+  #root {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #111111 !important;
+  }
+
+  .fantasy-backdrop {
+    background: #ffffff !important;
+    overflow: visible !important;
+    height: auto !important;
+  }
+
+  header,
+  nav[aria-label='Primary Navigation'],
+  footer,
+  [role='status'],
+  [data-vaul-drawer],
+  [data-vaul-overlay] {
+    display: none !important;
+  }
+
+  main {
+    overflow: visible !important;
+    height: auto !important;
+  }
+
+  .fantasy-card,
+  .fantasy-notched {
+    background: #ffffff !important;
+    color: #111111 !important;
+    border: 1px solid #999999 !important;
+    box-shadow: none !important;
+    break-inside: avoid;
+  }
+
+  .fantasy-card::before,
+  .fantasy-card::after {
+    display: none !important;
+  }
+
+  * {
+    color: #111111 !important;
+    text-shadow: none !important;
+  }
+}

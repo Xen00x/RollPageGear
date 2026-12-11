@@ -49,7 +49,7 @@ export function createFighter2024Preset(): CharacterRecord {
         'species:originFeat': ['tough_xphb'],
         'class:skills:fighter_xphb': ['athletics', 'perception'],
         fighter_xphb_fighting_style: ['Dueling'],
-        fighter_xphb_weapon_mastery_1: ['Longsword', 'Greatsword', 'Longbow'],
+        fighter_xphb_weapon_mastery_1: ['Longsword', 'Greatsword', 'Longbow', 'Dagger'],
         'asi:fighter_xphb:4': ['str:1', 'con:1'],
       },
       preparedSpellIds: [],

@@ -12,6 +12,7 @@ export interface RawCompendiumBundle {
   subraces: Record<string, unknown>[];
   backgrounds: Record<string, unknown>[];
   feats: Record<string, unknown>[];
+  optionalFeatures?: Record<string, unknown>[];
   items: Record<string, unknown>[];
   rules: Record<string, unknown>[];
 }
@@ -243,6 +244,7 @@ export async function loadRawCompendium(
     subraces: [],
     backgrounds: [],
     feats: [],
+    optionalFeatures: [],
     items: [],
     rules: [],
   };
@@ -272,6 +274,7 @@ export async function loadRawCompendium(
     bundle.subraces.push(...asRecordArray(parsed.subrace));
     bundle.backgrounds.push(...asRecordArray(parsed.background));
     bundle.feats.push(...asRecordArray(parsed.feat));
+    bundle.optionalFeatures!.push(...asRecordArray(parsed.optionalfeature));
     bundle.items.push(...asRecordArray(parsed.baseitem));
     bundle.items.push(...asRecordArray(parsed.item));
 

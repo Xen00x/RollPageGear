@@ -449,6 +449,70 @@ export function EntryRenderer({
       );
     }
 
+    if (node.type === 'cell') {
+      const cellNode = node as {
+        entry?: EntryNode;
+        entries?: EntryNode[];
+        roll?: { exact?: number; min?: number; max?: number; pad?: boolean };
+      };
+      if (cellNode.entry !== undefined) {
+        return <span key={key}>{renderNode(cellNode.entry, `${key}-ce`, depth + 1)}</span>;
+      }
+      if (Array.isArray(cellNode.entries) && cellNode.entries.length > 0) {
+        return (
+          <div key={key} className="space-y-1">
+            {cellNode.entries.map((child, idx) =>
+              renderNode(child, `${key}-ces-${idx}`, depth + 1),
+            )}
+          </div>
+        );
+      }
+      if (cellNode.roll && typeof cellNode.roll === 'object') {
+        const fmt = (n: number): string => {
+          if (cellNode.roll?.pad) {
+            if (n === 100) return '00';
+            return String(n).padStart(2, '0');
+          }
+          return String(n);
+        };
+        if (typeof cellNode.roll.exact === 'number') {
+          return <span key={key}>{fmt(cellNode.roll.exact)}</span>;
+        }
+        if (
+          typeof cellNode.roll.min === 'number' &&
+          typeof cellNode.roll.max === 'number'
+        ) {
+          return (
+            <span key={key}>
+              {fmt(cellNode.roll.min)}–{fmt(cellNode.roll.max)}
+            </span>
+          );
+        }
+      }
+      return null;
+    }
+
+    if (
+      node.type === 'refOptionalfeature' ||
+      node.type === 'refSubclassFeature' ||
+      node.type === 'refClassFeature' ||
+      node.type === 'refFeat'
+    ) {
+      const rawRef =
+        (typeof node.optionalfeature === 'string' && node.optionalfeature) ||
+        (typeof node.subclassFeature === 'string' && node.subclassFeature) ||
+        (typeof node.classFeature === 'string' && node.classFeature) ||
+        (typeof node.feat === 'string' && node.feat) ||
+        '';
+      const label = rawRef.split('|')[0]?.trim();
+      if (!label) return null;
+      return (
+        <div key={key} className="text-sm font-medium text-amber-300">
+          {label}
+        </div>
+      );
+    }
+
     return (
       <div key={key} className="space-y-1.5">
         {node.name ? (
@@ -498,6 +562,12 @@ function selectBestCandidate(
   if (candidates.length === 0) return null;
 
   const targetSource = ref.source?.trim().toUpperCase();
+  const targetEditionFromSource: Edition | undefined =
+    targetSource === 'XPHB' || targetSource === 'XDMG' || targetSource === 'XMM'
+      ? '2024'
+      : targetSource === 'PHB' || targetSource === 'DMG' || targetSource === 'MM'
+        ? '2014'
+        : undefined;
   let best: CandidateMatch | null = null;
   let bestScore = -1;
 
@@ -505,6 +575,12 @@ function selectBestCandidate(
     let score = 0;
     if (targetSource && candidate.source.toUpperCase() === targetSource) {
       score += 100;
+    } else if (
+      targetEditionFromSource &&
+      candidate.edition === targetEditionFromSource &&
+      /^SRD\s+5\./i.test(candidate.source)
+    ) {
+      score += 80;
     }
     if (preferredEdition && candidate.edition === preferredEdition) {
       score += 20;

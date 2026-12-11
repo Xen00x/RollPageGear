@@ -5,7 +5,13 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { compendiumClient } from '@/db/compendiumClient';
-import type { CompendiumEntityType, ItemType, SearchResultItem } from '@/db/schemas';
+import { compendiumDb } from '@/db/compendiumDb';
+import type {
+  CompendiumEntityType,
+  ItemRarity,
+  ItemType,
+  SearchResultItem,
+} from '@/db/schemas';
 import { cn } from '@/lib/utils';
 import { useAppStore, type EditionFilter } from '@/store/appStore';
 
@@ -58,6 +64,27 @@ const ITEM_TYPE_CHIPS: { value: ItemType | undefined; label: string }[] = [
   { value: 'gear', label: 'Gear' },
 ];
 
+const ITEM_RARITY_CHIPS: { value: ItemRarity | undefined; label: string }[] = [
+  { value: undefined, label: 'Any Rarity' },
+  { value: 'common', label: 'Common' },
+  { value: 'uncommon', label: 'Uncommon' },
+  { value: 'rare', label: 'Rare' },
+  { value: 'veryRare', label: 'Very Rare' },
+  { value: 'legendary', label: 'Legendary' },
+  { value: 'artifact', label: 'Artifact' },
+];
+
+const BASE_SPELL_CLASSES = [
+  'Bard',
+  'Cleric',
+  'Druid',
+  'Paladin',
+  'Ranger',
+  'Sorcerer',
+  'Warlock',
+  'Wizard',
+] as const;
+
 const TYPE_LABEL_MAP: Record<CompendiumEntityType, string> = {
   spell: 'Spell',
   class: 'Class',
@@ -88,9 +115,53 @@ export function CompendiumShellView(): React.JSX.Element {
   const [query, setQuery] = React.useState('');
   const [debouncedQuery, setDebouncedQuery] = React.useState('');
   const [selectedCategory, setSelectedCategory] = React.useState<'all' | CompendiumEntityType>('all');
+  const [sourceFilter, setSourceFilter] = React.useState<string>('');
+  const [availableSources, setAvailableSources] = React.useState<string[]>([]);
+  const [availableSpellClasses, setAvailableSpellClasses] = React.useState<string[]>([
+    ...BASE_SPELL_CLASSES,
+  ]);
   const [spellLevelFilter, setSpellLevelFilter] = React.useState<number | undefined>(undefined);
+  const [spellClassFilter, setSpellClassFilter] = React.useState<string>('');
   const [itemTypeFilter, setItemTypeFilter] = React.useState<ItemType | undefined>(undefined);
+  const [itemRarityFilter, setItemRarityFilter] = React.useState<ItemRarity | undefined>(undefined);
   const [visibleLimit, setVisibleLimit] = React.useState<number>(PAGE_SIZE);
+
+  React.useEffect(() => {
+    if (syncStatus === 'syncing' || syncStatus === 'idle') return;
+    let cancelled = false;
+    void Promise.all([
+      compendiumDb.spells.toArray(),
+      compendiumDb.classes.toArray(),
+      compendiumDb.subclasses.toArray(),
+      compendiumDb.items.toArray(),
+      compendiumDb.feats.toArray(),
+    ])
+      .then(([spells, classes, subclasses, items, feats]) => {
+        if (cancelled) return;
+        const srcSet = new Set<string>();
+        const spellClsSet = new Set<string>(BASE_SPELL_CLASSES);
+        for (const list of [spells, classes, subclasses, items, feats]) {
+          for (const rec of list) {
+            if (rec.source && rec.source.trim().length > 0) {
+              srcSet.add(rec.source.trim());
+            }
+          }
+        }
+        for (const sp of spells) {
+          for (const cls of sp.classes) {
+            if (cls.trim().length > 0) spellClsSet.add(cls.trim());
+          }
+        }
+        const sortedSources = Array.from(srcSet).sort((a, b) => a.localeCompare(b));
+        setAvailableSources(sortedSources);
+        setAvailableSpellClasses(Array.from(spellClsSet).sort((a, b) => a.localeCompare(b)));
+        setSourceFilter((prev) => (prev && !srcSet.has(prev) ? '' : prev));
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [compendiumRevision, syncStatus]);
 
   const [snapshot, setSnapshot] = React.useState<SearchSnapshot | null>(null);
   const [isFetchingMore, setIsFetchingMore] = React.useState(false);
@@ -109,7 +180,16 @@ export function CompendiumShellView(): React.JSX.Element {
   // Reset pagination whenever structured filters change
   React.useEffect(() => {
     setVisibleLimit(PAGE_SIZE);
-  }, [compendiumRevision, editionFilter, selectedCategory, spellLevelFilter, itemTypeFilter]);
+  }, [
+    compendiumRevision,
+    editionFilter,
+    itemRarityFilter,
+    itemTypeFilter,
+    selectedCategory,
+    sourceFilter,
+    spellClassFilter,
+    spellLevelFilter,
+  ]);
 
   const activeFilterBaseKey = React.useMemo(
     () =>
@@ -117,17 +197,23 @@ export function CompendiumShellView(): React.JSX.Element {
         compendiumRevision,
         debouncedQuery,
         editionFilter,
+        sourceFilter,
         selectedCategory,
         selectedCategory === 'spell' ? String(spellLevelFilter ?? '') : '',
+        selectedCategory === 'spell' ? spellClassFilter : '',
         selectedCategory === 'item' ? String(itemTypeFilter ?? '') : '',
+        selectedCategory === 'item' ? String(itemRarityFilter ?? '') : '',
       ].join('|'),
     [
       compendiumRevision,
       debouncedQuery,
       editionFilter,
-      selectedCategory,
-      spellLevelFilter,
+      itemRarityFilter,
       itemTypeFilter,
+      selectedCategory,
+      sourceFilter,
+      spellClassFilter,
+      spellLevelFilter,
     ],
   );
 
@@ -143,9 +229,12 @@ export function CompendiumShellView(): React.JSX.Element {
     compendiumClient
       .search(debouncedQuery, {
         edition: editionFilter,
+        source: sourceFilter || undefined,
         entityTypes: selectedCategory === 'all' ? undefined : [selectedCategory],
         spellLevel: selectedCategory === 'spell' ? spellLevelFilter : undefined,
+        className: selectedCategory === 'spell' && spellClassFilter ? spellClassFilter : undefined,
         itemType: selectedCategory === 'item' ? itemTypeFilter : undefined,
+        rarity: selectedCategory === 'item' ? itemRarityFilter : undefined,
         limit: visibleLimit,
       })
       .then((response) => {
@@ -175,8 +264,11 @@ export function CompendiumShellView(): React.JSX.Element {
     activeFilterBaseKey,
     debouncedQuery,
     editionFilter,
+    itemRarityFilter,
     itemTypeFilter,
     selectedCategory,
+    sourceFilter,
+    spellClassFilter,
     spellLevelFilter,
     syncStatus,
     visibleLimit,
@@ -284,66 +376,126 @@ export function CompendiumShellView(): React.JSX.Element {
         </div>
 
         {selectedCategory === 'spell' ? (
-          <div className="relative -mx-3">
-            <div
-              role="group"
-              aria-label="Filter by spell level"
-              className="no-scrollbar flex gap-1.5 overflow-x-auto px-3 pr-8 pb-0.5"
-            >
-              {SPELL_LEVEL_CHIPS.map((chip) => {
-                const active = spellLevelFilter === chip.value;
-                return (
-                  <button
-                    key={chip.label}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => setSpellLevelFilter(chip.value)}
-                    className="fantasy-chip min-h-[38px] shrink-0 px-3 py-1 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fantasy-accent)] touch-manipulation"
-                  >
-                    {chip.label}
-                  </button>
-                );
-              })}
+          <div className="space-y-2">
+            <div className="relative -mx-3">
+              <div
+                role="group"
+                aria-label="Filter by spell level"
+                className="no-scrollbar flex gap-1.5 overflow-x-auto px-3 pr-8 pb-0.5"
+              >
+                {SPELL_LEVEL_CHIPS.map((chip) => {
+                  const active = spellLevelFilter === chip.value;
+                  return (
+                    <button
+                      key={chip.label}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setSpellLevelFilter(chip.value)}
+                      className="fantasy-chip min-h-[38px] shrink-0 px-3 py-1 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fantasy-accent)] touch-manipulation"
+                    >
+                      {chip.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-gradient-to-l from-[var(--dnd-bg)] to-transparent"
+              />
             </div>
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-gradient-to-l from-[var(--dnd-bg)] to-transparent"
-            />
+            <div className="relative -mx-3">
+              <div
+                role="group"
+                aria-label="Filter by spell class"
+                className="no-scrollbar flex gap-1.5 overflow-x-auto px-3 pr-8 pb-0.5"
+              >
+                <button
+                  type="button"
+                  aria-pressed={spellClassFilter === ''}
+                  onClick={() => setSpellClassFilter('')}
+                  className="fantasy-chip min-h-[34px] shrink-0 px-2.5 py-1 text-[11px] touch-manipulation"
+                >
+                  All Classes
+                </button>
+                {availableSpellClasses.map((clsName) => (
+                  <button
+                    key={clsName}
+                    type="button"
+                    aria-pressed={spellClassFilter === clsName}
+                    onClick={() =>
+                      setSpellClassFilter((prev) => (prev === clsName ? '' : clsName))
+                    }
+                    className="fantasy-chip min-h-[34px] shrink-0 px-2.5 py-1 text-[11px] touch-manipulation"
+                  >
+                    {clsName}
+                  </button>
+                ))}
+              </div>
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-gradient-to-l from-[var(--dnd-bg)] to-transparent"
+              />
+            </div>
           </div>
         ) : null}
 
         {selectedCategory === 'item' ? (
-          <div className="relative -mx-3">
-            <div
-              role="group"
-              aria-label="Filter by item type"
-              className="no-scrollbar flex gap-1.5 overflow-x-auto px-3 pr-8 pb-0.5"
-            >
-              {ITEM_TYPE_CHIPS.map((chip) => {
-                const active = itemTypeFilter === chip.value;
-                return (
+          <div className="space-y-2">
+            <div className="relative -mx-3">
+              <div
+                role="group"
+                aria-label="Filter by item type"
+                className="no-scrollbar flex gap-1.5 overflow-x-auto px-3 pr-8 pb-0.5"
+              >
+                {ITEM_TYPE_CHIPS.map((chip) => {
+                  const active = itemTypeFilter === chip.value;
+                  return (
+                    <button
+                      key={chip.label}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setItemTypeFilter(chip.value)}
+                      className="fantasy-chip min-h-[38px] shrink-0 px-3 py-1 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fantasy-accent)] touch-manipulation"
+                    >
+                      {chip.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-gradient-to-l from-[var(--dnd-bg)] to-transparent"
+              />
+            </div>
+            <div className="relative -mx-3">
+              <div
+                role="group"
+                aria-label="Filter by item rarity"
+                className="no-scrollbar flex gap-1.5 overflow-x-auto px-3 pr-8 pb-0.5"
+              >
+                {ITEM_RARITY_CHIPS.map((chip) => (
                   <button
                     key={chip.label}
                     type="button"
-                    aria-pressed={active}
-                    onClick={() => setItemTypeFilter(chip.value)}
-                    className="fantasy-chip min-h-[38px] shrink-0 px-3 py-1 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fantasy-accent)] touch-manipulation"
+                    aria-pressed={itemRarityFilter === chip.value}
+                    onClick={() => setItemRarityFilter(chip.value)}
+                    className="fantasy-chip min-h-[34px] shrink-0 px-2.5 py-1 text-[11px] touch-manipulation"
                   >
                     {chip.label}
                   </button>
-                );
-              })}
+                ))}
+              </div>
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-gradient-to-l from-[var(--dnd-bg)] to-transparent"
+              />
             </div>
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-gradient-to-l from-[var(--dnd-bg)] to-transparent"
-            />
           </div>
         ) : null}
       </div>
 
-      <div className="flex items-center justify-between gap-2 text-xs text-[var(--fantasy-muted)]">
-        <div role="status" aria-live="polite" className="flex min-w-0 items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--fantasy-muted)]">
+        <div role="status" aria-live="polite" className="flex min-w-0 flex-1 items-center gap-2">
           {syncStatus === 'syncing' ? (
             <span className="inline-flex items-center gap-1.5 text-[var(--fantasy-gold)]">
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -364,14 +516,31 @@ export function CompendiumShellView(): React.JSX.Element {
             </span>
           )}
         </div>
-        <button
-          type="button"
-          onClick={() => setCompendiumSourceOpen(true)}
-          className="fantasy-btn-iron inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-[2px] px-2.5 text-[11px] font-bold touch-manipulation"
-        >
-          <Database className="h-3.5 w-3.5 text-[var(--fantasy-gold)]" />
-          <span>Sources</span>
-        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {availableSources.length > 1 ? (
+            <select
+              aria-label="Filter by source book"
+              value={sourceFilter}
+              onChange={(e) => setSourceFilter(e.target.value)}
+              className="h-[36px] max-w-[140px] rounded-[2px] border border-[var(--fantasy-border-outer)] bg-[var(--fantasy-surface)] px-2 text-[11px] font-semibold text-foreground"
+            >
+              <option value="">All Books</option>
+              {availableSources.map((src) => (
+                <option key={src} value={src}>
+                  {src}
+                </option>
+              ))}
+            </select>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => setCompendiumSourceOpen(true)}
+            className="fantasy-btn-iron inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-[2px] px-2.5 text-[11px] font-bold touch-manipulation"
+          >
+            <Database className="h-3.5 w-3.5 text-[var(--fantasy-gold)]" />
+            <span>Sources</span>
+          </button>
+        </div>
       </div>
 
       {syncStatus === 'error' ? (

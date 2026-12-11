@@ -42,13 +42,33 @@ async function persistRollToHistory(
   }
 }
 
+export type LastRollRequest =
+  | {
+      kind: 'formula';
+      label: string;
+      formula: string;
+      critical?: boolean;
+      characterId?: string | null;
+    }
+  | {
+      kind: 'check';
+      label: string;
+      bonus: number;
+      advantageMode?: AdvantageMode;
+      minRoll?: number;
+      critThreshold?: number;
+      characterId?: string | null;
+    };
+
 export interface RollStoreState {
   isTrayOpen: boolean;
   advantageMode: AdvantageMode;
+  advantageOneShot: boolean;
   lastRoll: DiceRollResult | null;
+  lastRollRequest: LastRollRequest | null;
   toastVisible: boolean;
   setTrayOpen: (open: boolean) => void;
-  setAdvantageMode: (mode: AdvantageMode) => void;
+  setAdvantageMode: (mode: AdvantageMode, options?: { oneShot?: boolean }) => void;
   dismissToast: () => void;
   rollFormulaAction: (options: {
     label: string;
@@ -61,19 +81,30 @@ export interface RollStoreState {
     bonus: number;
     advantageMode?: AdvantageMode;
     minRoll?: number;
+    critThreshold?: number;
     characterId?: string | null;
   }) => DiceRollResult;
+  rerollLastAction: () => DiceRollResult | null;
 }
 
 export const useRollStore = create<RollStoreState>((set, get) => {
   const recordRoll = (
     result: DiceRollResult,
     characterId: string | null,
+    request: LastRollRequest,
   ): DiceRollResult => {
     clearToastTimer();
+    const shouldResetOneShot =
+      request.kind === 'check' &&
+      get().advantageOneShot &&
+      get().advantageMode !== 'normal';
     set({
       lastRoll: result,
+      lastRollRequest: request,
       toastVisible: true,
+      ...(shouldResetOneShot
+        ? { advantageMode: 'normal' as AdvantageMode, advantageOneShot: false }
+        : {}),
     });
     toastDismissTimer = setTimeout(() => {
       toastDismissTimer = null;
@@ -87,15 +118,20 @@ export const useRollStore = create<RollStoreState>((set, get) => {
   return {
     isTrayOpen: false,
     advantageMode: 'normal',
+    advantageOneShot: false,
     lastRoll: null,
+    lastRollRequest: null,
     toastVisible: false,
 
     setTrayOpen: (open) => {
       set({ isTrayOpen: open });
     },
 
-    setAdvantageMode: (mode) => {
-      set({ advantageMode: mode });
+    setAdvantageMode: (mode, options) => {
+      set({
+        advantageMode: mode,
+        advantageOneShot: mode === 'normal' ? false : Boolean(options?.oneShot),
+      });
     },
 
     dismissToast: () => {
@@ -109,18 +145,62 @@ export const useRollStore = create<RollStoreState>((set, get) => {
         formula: options.formula,
         critical: options.critical,
       });
-      return recordRoll(result, options.characterId ?? null);
+      return recordRoll(result, options.characterId ?? null, {
+        kind: 'formula',
+        label: options.label,
+        formula: options.formula,
+        critical: options.critical,
+        characterId: options.characterId ?? null,
+      });
     },
 
     rollCheckAction: (options) => {
-      const effectiveMode = options.advantageMode ?? get().advantageMode;
+      const storeMode = get().advantageMode;
+      const effectiveMode = options.advantageMode ?? storeMode;
       const result = rollD20Check({
         label: options.label,
         bonus: options.bonus,
         advantageMode: effectiveMode,
         minRoll: options.minRoll,
+        critThreshold: options.critThreshold,
       });
-      return recordRoll(result, options.characterId ?? null);
+      return recordRoll(result, options.characterId ?? null, {
+        kind: 'check',
+        label: options.label,
+        bonus: options.bonus,
+        advantageMode: options.advantageMode,
+        minRoll: options.minRoll,
+        critThreshold: options.critThreshold,
+        characterId: options.characterId ?? null,
+      });
+    },
+
+    rerollLastAction: () => {
+      const req = get().lastRollRequest;
+      if (req) {
+        if (req.kind === 'check') {
+          return get().rollCheckAction({
+            label: req.label,
+            bonus: req.bonus,
+            advantageMode: req.advantageMode,
+            minRoll: req.minRoll,
+            critThreshold: req.critThreshold,
+            characterId: req.characterId,
+          });
+        }
+        return get().rollFormulaAction({
+          label: req.label,
+          formula: req.formula,
+          critical: req.critical,
+          characterId: req.characterId,
+        });
+      }
+      const last = get().lastRoll;
+      if (!last) return null;
+      return get().rollFormulaAction({
+        label: last.label,
+        formula: last.formula,
+      });
     },
   };
 });
