@@ -410,9 +410,18 @@ function firstEntrySnippet(entries: CompendiumClass['entries'] | undefined): str
   for (const node of entries) {
     if (typeof node === 'string') {
       return node.replace(
-        /\{@[a-zA-Z]+\s+([^|}]+)(?:\|([^|}]*))?(?:\|([^}]*))?\}/g,
-        (_m, first: string, _second?: string, third?: string) =>
-          third && third.trim().length > 0 ? third.trim() : first,
+        /\{@([a-zA-Z0-9]+)\s+([^|}]+)(?:\|([^|}]*))?(?:\|([^}]*))?\}/g,
+        (_m, rawTag: string, first: string, _second?: string, third?: string) => {
+          const tag = rawTag.toLowerCase();
+          if (tag === 'filter' || tag === 'book' || tag === 'adventure' || tag === 'link') {
+            return first.trim();
+          }
+          const cleanThird = third?.trim() ?? '';
+          if (cleanThird.length > 0 && !cleanThird.includes('=') && !/^\d+$/.test(cleanThird)) {
+            return cleanThird;
+          }
+          return first.trim();
+        },
       );
     }
   }

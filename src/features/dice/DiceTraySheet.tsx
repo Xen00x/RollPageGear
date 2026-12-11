@@ -98,14 +98,14 @@ function useIsDesktopViewport(): boolean {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
       return false;
     }
-    return window.matchMedia('(min-width: 1024px)').matches;
+    return window.matchMedia('(min-width: 768px)').matches;
   });
 
   React.useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
       return;
     }
-    const mq = window.matchMedia('(min-width: 1024px)');
+    const mq = window.matchMedia('(min-width: 768px)');
     const onChange = (event: MediaQueryListEvent): void => {
       setIsDesktop(event.matches);
     };
@@ -184,9 +184,12 @@ export function DiceTraySheet(): React.JSX.Element {
     });
   };
 
+  const drawerDirection = isDesktop ? 'right' : 'bottom';
+
   return (
     <Drawer
-      direction={isDesktop ? 'right' : 'bottom'}
+      key={drawerDirection}
+      direction={drawerDirection}
       open={isTrayOpen}
       onOpenChange={setTrayOpen}
     >

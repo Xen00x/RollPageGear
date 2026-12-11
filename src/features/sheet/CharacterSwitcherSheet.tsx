@@ -370,23 +370,24 @@ export function CharacterSwitcherSheet({
             </DrawerBody>
 
             <DrawerFooter>
-              <div className="flex items-center gap-2">
+              <div className="grid grid-cols-2 gap-2">
                 <Button
                   type="button"
                   onClick={() => setView('create')}
-                  className="fantasy-btn-primary min-h-[44px] flex-1 gap-2 rounded-[2px] font-bold"
+                  className="fantasy-btn-primary min-h-[44px] min-w-0 gap-1.5 rounded-[2px] px-2 text-[10px] font-bold tracking-normal sm:gap-2 sm:px-3.5 sm:text-xs sm:tracking-wider"
                 >
-                  <Plus className="h-4 w-4 shrink-0" />
-                  <span>New Character</span>
+                  <Plus className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+                  <span className="truncate">New Character</span>
                 </Button>
                 <Button
                   type="button"
                   variant="secondary"
+                  aria-label="Import Character"
                   onClick={() => { onOpenChange(false); useAppStore.getState().setImportMenuOpen(true); }}
-                  className="fantasy-btn-iron min-h-[44px] shrink-0 gap-1.5 rounded-[2px] px-3.5"
+                  className="fantasy-btn-iron min-h-[44px] min-w-0 gap-1.5 rounded-[2px] px-2 text-[10px] font-bold tracking-normal sm:gap-2 sm:px-3.5 sm:text-xs sm:tracking-wider"
                 >
-                  <HardDriveDownload className="h-4 w-4 shrink-0 text-[var(--fantasy-gold)]" />
-                  <span>Import Character</span>
+                  <HardDriveDownload className="h-3.5 w-3.5 shrink-0 text-[var(--fantasy-gold)] sm:h-4 sm:w-4" />
+                  <span className="truncate">Import Character</span>
                 </Button>
               </div>
             </DrawerFooter>
