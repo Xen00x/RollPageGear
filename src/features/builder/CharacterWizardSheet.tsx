@@ -1091,13 +1091,8 @@ export function CharacterWizardSheet({
             </DrawerClose>
           </div>
 
-          {/* Compact mobile step summary (< sm) — prevents "ABILIT..." truncation at 390px */}
-          <div className="space-y-1.5 sm:hidden">
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="font-fantasy font-bold uppercase tracking-wider text-[var(--fantasy-gold)]">
-                Step {draft.step + 1} of {STEP_META.length} · {currentStepMeta.title}
-              </span>
-            </div>
+          {/* Compact mobile step selector (< sm) — prevents "ABILIT..." truncation at 390px */}
+          <div className="sm:hidden">
             <div
               role="tablist"
               aria-label="Character Creator steps"
@@ -3014,6 +3009,34 @@ export function CharacterWizardSheet({
                 </CardContent>
               </Card>
 
+              {/* Starting Class Required Guard */}
+              {!draft.classId && (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-[3px] border border-red-500/45 bg-red-950/40 p-3 text-xs text-red-100"
+                >
+                  <div className="flex min-w-0 flex-1 items-start gap-2">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-300" />
+                    <div className="space-y-0.5">
+                      <div className="font-semibold text-red-200">
+                        Starting Class Required
+                      </div>
+                      <p className="text-red-100/85">
+                        Choose a starting Class on Step 3 so your hero has Hit Points, Hit Dice, and class proficiencies.
+                      </p>
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => setStep(2)}
+                    className="fantasy-btn-iron min-h-[40px] shrink-0 px-3 text-xs font-bold"
+                  >
+                    Choose Class
+                  </Button>
+                </div>
+              )}
+
               {/* Pending Choices Banner */}
               {pendingChoices.length > 0 && (
                 <div className="space-y-2 rounded-[3px] border border-amber-500/40 bg-amber-500/10 p-3">
@@ -3101,12 +3124,16 @@ export function CharacterWizardSheet({
           ) : (
             <Button
               type="button"
-              disabled={isSubmitting}
+              disabled={isSubmitting || !draft.classId}
               onClick={() => void handleFinish()}
-              className="min-h-[44px] flex-1 !bg-none !bg-emerald-600 !border-emerald-500 !text-white hover:!bg-emerald-500"
+              className="min-h-[44px] flex-1 !bg-none !bg-emerald-600 !border-emerald-500 !text-white hover:!bg-emerald-500 disabled:opacity-50"
             >
               <Check className="h-4 w-4" />
-              {isSubmitting ? 'Saving...' : 'Create Character'}
+              {isSubmitting
+                ? 'Saving...'
+                : !draft.classId
+                  ? 'Select a Class First'
+                  : 'Create Character'}
             </Button>
           )}
         </DrawerFooter>

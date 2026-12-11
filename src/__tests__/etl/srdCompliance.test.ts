@@ -13,16 +13,12 @@ const COMPENDIUM_FILES = [
   'rules.json',
 ];
 
-const SRD_CORE_CLASSES = new Set([
-  'Barbarian',
+const SRD_SPELL_CLASSES = new Set([
   'Bard',
   'Cleric',
   'Druid',
-  'Fighter',
-  'Monk',
   'Paladin',
   'Ranger',
-  'Rogue',
   'Sorcerer',
   'Warlock',
   'Wizard',
@@ -32,6 +28,8 @@ const FORBIDDEN_SRD_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = 
   { label: 'Apparatus of Kwalish', regex: /\bApparatus of Kwalish\b/i },
   { label: "Heward's Handy Haversack", regex: /\bHeward's Handy Haversack\b/i },
   { label: "Lolth's Sting", regex: /\bLolth's Sting\b/i },
+  { label: 'Planescape/Sigil/Lady of Pain', regex: /\b(?:City of Sigil|Lady of Pain|Planescape)\b/i },
+  { label: 'Non-SRD Slaad', regex: /\bSlaad\b/i },
   { label: 'Dragonlance/Krynn', regex: /\b(?:Dragonlance|Krynn|Towers of High Sorcery)\b/i },
   { label: 'Non-SRD sidebars', regex: /A Question of Enmity|A Bard's Repertoire|Honor and Sanity|Dungeon Master's Workshop|Oathbreaker/i },
   { label: 'TCE references', regex: /\|TCE(?:\||"|\})/i },
@@ -49,7 +47,7 @@ describe('Built-in SRD 5.1 & 5.2 compendium compliance', () => {
     }
   });
 
-  it('lists only the 12 core SRD classes on every spell in spells.json', () => {
+  it('lists only the 8 core SRD spellcasting classes on every spell in spells.json', () => {
     const spells = JSON.parse(
       readFileSync(path.join(COMPENDIUM_DIR, 'spells.json'), 'utf8'),
     ) as Array<{ id: string; classes: string[] }>;
@@ -58,10 +56,20 @@ describe('Built-in SRD 5.1 & 5.2 compendium compliance', () => {
     for (const sp of spells) {
       for (const clsName of sp.classes) {
         expect(
-          SRD_CORE_CLASSES.has(clsName),
-          `Spell ${sp.id} contains non-SRD class "${clsName}"`,
+          SRD_SPELL_CLASSES.has(clsName),
+          `Spell ${sp.id} contains non-SRD spellcasting class "${clsName}"`,
         ).toBe(true);
       }
     }
+  });
+
+  it('bundles complete verified license texts without placeholders in public/licenses.txt', () => {
+    const licensesTxt = readFileSync(
+      path.resolve(process.cwd(), 'public', 'licenses.txt'),
+      'utf8',
+    );
+    expect(licensesTxt).not.toMatch(/no standalone LICENSE file shipped/i);
+    expect(licensesTxt).toContain('react-remove-scroll-bar@2.3.8');
+    expect(licensesTxt).toContain('Copyright (c) 2017 Anton Korzunov');
   });
 });

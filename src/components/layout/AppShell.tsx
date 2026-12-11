@@ -19,6 +19,7 @@ import {
   Leaf,
   Music2,
   Palette,
+  Scale,
   ShieldCheck,
   Skull,
   Sparkles,
@@ -88,6 +89,7 @@ export function AppShell({
   const setThemeConfig = useAppStore((s) => s.setThemeConfig);
   const isThemeSettingsOpen = useAppStore((s) => s.isThemeSettingsOpen);
   const setThemeSettingsOpen = useAppStore((s) => s.setThemeSettingsOpen);
+  const setLicensesOpen = useAppStore((s) => s.setLicensesOpen);
 
   const totalCompendiumCount = React.useMemo(() => {
     if (!manifest) return 0;
@@ -167,14 +169,13 @@ export function AppShell({
             <button
               type="button"
               onClick={onOpenCharacterSwitcher}
-              aria-label={`Switch character: ${characterSummary.name}`}
               className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2.5 rounded-[3px] px-1.5 py-1 text-left transition-colors touch-manipulation hover:bg-white/5 active:translate-y-[1px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fantasy-accent)]"
             >
               <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-[2px] border border-[var(--fantasy-accent)]/70 bg-[var(--fantasy-accent-glow)] text-[var(--fantasy-gold)] shadow-[inset_0_1px_0_rgba(255,244,214,0.2),inset_0_-1px_0_rgba(0,0,0,0.6)]">
                 <ClassIcon aria-hidden="true" className="h-5 w-5" />
                 {characterSummary.pendingCount > 0 ? (
                   <span
-                    aria-label={`Pending choices: ${characterSummary.pendingCount}`}
+                    aria-hidden="true"
                     className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-[1px] border border-[var(--fantasy-surface)] bg-[var(--fantasy-accent)] shadow-[0_0_6px_var(--fantasy-accent)]"
                   />
                 ) : null}
@@ -196,6 +197,7 @@ export function AppShell({
                     {characterSummary.edition}
                   </Badge>
                   <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--fantasy-muted)]" />
+                  <span className="sr-only"> — Switch character</span>
                 </div>
 
                 <div className="flex items-center gap-1.5 text-[11px] leading-tight text-[var(--fantasy-muted)]">
@@ -219,13 +221,18 @@ export function AppShell({
               </div>
             </button>
           ) : (
-            <button type="button" onClick={onOpenCharacterSwitcher} aria-label="Open Characters" className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2.5 rounded-[3px] px-1.5 py-1 text-left transition-colors touch-manipulation hover:bg-white/5 active:translate-y-[1px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fantasy-accent)]">
+            <button
+              type="button"
+              onClick={onOpenCharacterSwitcher}
+              className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2.5 rounded-[3px] px-1.5 py-1 text-left transition-colors touch-manipulation hover:bg-white/5 active:translate-y-[1px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fantasy-accent)]"
+            >
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[2px] border border-[var(--fantasy-accent)]/70 bg-[var(--fantasy-accent-glow)] text-[var(--fantasy-gold)] shadow-[inset_0_1px_0_rgba(255,244,214,0.2),inset_0_-1px_0_rgba(0,0,0,0.6)]">
                 <UsersRound aria-hidden="true" className="h-5 w-5" />
               </div>
               <div className="min-w-0 flex-1">
                 <h1 className="font-display truncate text-sm font-bold tracking-wide text-[var(--fantasy-gold)]">
                   RollPageGear <ChevronDown className="inline h-4 w-4" />
+                  <span className="sr-only"> — Open Characters</span>
                 </h1>
                 <div className="flex items-center gap-1.5 text-[11px] leading-tight text-[var(--fantasy-muted)]">
                   {syncStatus === 'syncing' ? (
@@ -287,12 +294,12 @@ export function AppShell({
               <span className="hidden text-xs font-bold md:inline">Backup</span>
               {cloudSync?.evaluation.shouldShowHeaderDot === 'emerald' ? (
                 <span
-                  aria-label="Cloud auto-sync active"
+                  aria-hidden="true"
                   className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border border-[var(--fantasy-surface)] bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.75)]"
                 />
               ) : cloudSync?.evaluation.shouldShowHeaderDot === 'amber' ? (
                 <span
-                  aria-label="Backup recommended"
+                  aria-hidden="true"
                   className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border border-[var(--fantasy-surface)] bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.8)]"
                 />
               ) : null}
@@ -361,7 +368,32 @@ export function AppShell({
               </div>
             </div>
           ) : null}
-          {!isLegacyWorkersDomain && cloudSync?.evaluation.shouldShowBanner ? (
+          {cloudSync?.pendingPull ? (
+            <div
+              role="alert"
+              className="mb-3 flex flex-col gap-2.5 rounded-[3px] border border-red-500/50 bg-red-950/45 px-3 py-2.5 text-xs text-red-100 sm:flex-row sm:items-center sm:justify-between"
+            >
+              <div className="flex min-w-0 items-start gap-2 leading-snug sm:flex-1">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-300" />
+                <span>
+                  <strong className="font-semibold text-red-200">
+                    Sync conflict detected — Auto-Sync paused.
+                  </strong>{' '}
+                  {cloudSync.pendingPull.notice}
+                </span>
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setBackupOpen(true)}
+                  className="fantasy-btn-primary inline-flex min-h-[36px] items-center gap-1.5 rounded-[2px] px-2.5 text-[11px] font-bold touch-manipulation"
+                >
+                  <span>Resolve Conflict</span>
+                </button>
+              </div>
+            </div>
+          ) : null}
+          {!isLegacyWorkersDomain && !cloudSync?.pendingPull && cloudSync?.evaluation.shouldShowBanner ? (
             <div
               role="status"
               className="mb-3 flex flex-col gap-2.5 rounded-[3px] border border-amber-500/40 bg-amber-950/35 px-3 py-2.5 text-xs text-amber-100 sm:flex-row sm:items-center sm:justify-between"
@@ -424,6 +456,19 @@ export function AppShell({
             </div>
           ) : null}
           {children}
+          <footer className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--fantasy-border-outer)]/50 pt-3 text-[11px] text-[var(--fantasy-muted)]">
+            <span>
+              RollPageGear (RPG) · 5E Compatible · SRD 5.1 &amp; 5.2 (CC BY 4.0)
+            </span>
+            <button
+              type="button"
+              onClick={() => setLicensesOpen(true)}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-[2px] px-2 text-[11px] font-semibold text-[var(--fantasy-gold)] hover:underline touch-manipulation"
+            >
+              <Scale className="h-3.5 w-3.5" />
+              <span>Licenses &amp; Credits</span>
+            </button>
+          </footer>
         </div>
       </main>
 

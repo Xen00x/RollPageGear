@@ -27,6 +27,36 @@ const BUNDLED_SW_PACKAGES = new Set([
   'workbox-strategies',
 ]);
 
+// Verified upstream license texts for packages whose npm tarball omits its LICENSE file.
+// react-remove-scroll-bar@2.3.8 is authored by Anton Korzunov under MIT (same upstream license
+// as sibling packages react-remove-scroll and react-style-singleton in the same repository).
+const VERIFIED_UPSTREAM_LICENSES: Record<string, { file: string; content: string }> = {
+  'react-remove-scroll-bar': {
+    file: 'LICENSE (verified upstream MIT — github.com/theKashey/react-remove-scroll-bar)',
+    content: `MIT License
+
+Copyright (c) 2017 Anton Korzunov
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.`,
+  },
+};
+
 const prodPackages = Object.entries(lock.packages)
   .filter(([key, pkg]) => {
     if (!key.startsWith('node_modules/')) return false;
@@ -50,6 +80,9 @@ const prodPackages = Object.entries(lock.packages)
         texts.push({ file: f, content: fs.readFileSync(full, 'utf8').trim() });
       }
     }
+    if (texts.length === 0 && VERIFIED_UPSTREAM_LICENSES[name]) {
+      texts.push(VERIFIED_UPSTREAM_LICENSES[name]!);
+    }
     return {
       name,
       version: pkg.version ?? 'unknown',
@@ -60,7 +93,7 @@ const prodPackages = Object.entries(lock.packages)
   .filter((p) => !p.name.startsWith('@types/'))
   .sort((a, b) => a.name.localeCompare(b.name));
 
-const SRD_AND_PROJECT_HEADER = `ROLLPAGEGEAR (RPG) — LICENSES, CREDITS & LEGAL NOTICES
+const SRD_AND_PROJECT_HEADER = `ROLLPAGEGEAR (RPG) -- LICENSES, CREDITS & LEGAL NOTICES
 ========================================================================
 Website: https://rollpagegear.com/
 Source:  https://github.com/Xen00x/RollPageGear
@@ -76,10 +109,10 @@ The RollPageGear ("RPG") emblem icon (icon-192.png, icon-512.png,
 apple-touch-icon.png) and all ornamental SVG card border frames were originally
 created for RollPageGear and are distributed under the MIT License above.
 
-2. BUILT-IN RULES COMPENDIUM — CREATIVE COMMONS ATTRIBUTION 4.0 (CC BY 4.0)
+2. BUILT-IN RULES COMPENDIUM -- CREATIVE COMMONS ATTRIBUTION 4.0 (CC BY 4.0)
 ------------------------------------------------------------------------
-The built-in compendium bundled under /compendium/ contains material taken
-from the System Reference Document 5.1 ("SRD 5.1") and the System Reference
+The built-in compendium bundled under /compendium/ contains material from
+the System Reference Document 5.1 ("SRD 5.1") and the System Reference
 Document 5.2 ("SRD 5.2"):
 
   This work includes material taken from the System Reference Document 5.1
@@ -116,21 +149,29 @@ Full verbatim third-party license texts and copyright notices are bundled in:
   /licenses.txt
 `;
 
+const missingLicensePkgs = prodPackages.filter((p) => p.texts.length === 0);
+if (missingLicensePkgs.length > 0) {
+  console.error(
+    'ERROR: Missing verbatim license text for bundled runtime package(s):',
+    missingLicensePkgs.map((p) => `${p.name}@${p.version}`).join(', '),
+  );
+  process.exit(1);
+}
+
 const fullLicenseSections = prodPackages.map((p) => {
   const header = `========================================================================
 Package: ${p.name}@${p.version}
 License: ${p.license}
 ========================================================================`;
-  if (p.texts.length === 0) {
-    return `${header}\n(Declared "${p.license}" in package.json; no standalone LICENSE file shipped in npm tarball.)`;
-  }
   const body = p.texts
     .map((t) => `--- ${t.file} ---\n${t.content}`)
     .join('\n\n');
   return `${header}\n${body}`;
 });
 
-const fullLicensesTxt = `${SRD_AND_PROJECT_HEADER}${summaryLines.join('\n')}
+const UTF8_BOM = '\uFEFF';
+
+const fullLicensesTxt = `${UTF8_BOM}${SRD_AND_PROJECT_HEADER}${summaryLines.join('\n')}
 
 4. FULL THIRD-PARTY LICENSE TEXTS & COPYRIGHT NOTICES
 ------------------------------------------------------------------------
@@ -141,10 +182,10 @@ ${fullLicenseSections.join('\n\n')}
 `;
 
 fs.writeFileSync(path.join(ROOT, 'public', 'licenses.txt'), fullLicensesTxt, 'utf8');
-fs.writeFileSync(path.join(ROOT, 'public', 'NOTICE'), noticeBody, 'utf8');
+fs.writeFileSync(path.join(ROOT, 'public', 'NOTICE'), `${UTF8_BOM}${noticeBody}`, 'utf8');
 fs.writeFileSync(
   path.join(ROOT, 'public', 'compendium', 'NOTICE.txt'),
-  noticeBody,
+  `${UTF8_BOM}${noticeBody}`,
   'utf8',
 );
 

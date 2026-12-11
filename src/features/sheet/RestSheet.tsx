@@ -11,13 +11,19 @@ import {
   DrawerHeader,
   DrawerTitle,
 } from '@/components/ui/drawer';
+import type { Edition } from '@/db/schemas';
 import type { ComputedHitDicePool, ComputedResource } from '@/engine/modifierPipeline';
-import type { LongRestResult, ShortRestResult } from '@/features/sheet/restAndHp';
+import {
+  computeShortRestResourceRecovery,
+  type LongRestResult,
+  type ShortRestResult,
+} from '@/features/sheet/restAndHp';
 import { cn } from '@/lib/utils';
 
 export interface RestSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  edition?: Edition;
   hitDice: ComputedHitDicePool[];
   conModifier: number;
   hasPactSlots: boolean;
@@ -34,6 +40,7 @@ type RestTab = 'short' | 'long';
 export function RestSheet({
   open,
   onOpenChange,
+  edition = '2024',
   hitDice,
   conModifier,
   hasPactSlots,
@@ -81,7 +88,11 @@ export function RestSheet({
     [hitDice, spendByDie],
   );
   const longRestHitDiceRecover =
-    totalHitDice > 0 ? Math.max(1, Math.floor(totalHitDice / 2)) : 0;
+    totalHitDice > 0
+      ? edition === '2024'
+        ? totalHitDice
+        : Math.max(1, Math.floor(totalHitDice / 2))
+      : 0;
 
   const adjustDieSpend = (die: 6 | 8 | 10 | 12, delta: number, max: number): void => {
     setSpendByDie((prev) => {
@@ -198,17 +209,27 @@ export function RestSheet({
                   </div>
                   {shortRestResources.length > 0 ? (
                     <ul className="space-y-1">
-                      {shortRestResources.map((res) => (
-                        <li
-                          key={res.id}
-                          className="flex items-center justify-between gap-2 text-xs"
-                        >
-                          <span className="text-foreground">{res.name}</span>
-                          <Badge variant="default" className="font-mono">
-                            {res.remaining}/{res.max} → {res.max}/{res.max}
-                          </Badge>
-                        </li>
-                      ))}
+                      {shortRestResources.map((res) => {
+                        const { nextRemaining } = computeShortRestResourceRecovery(res);
+                        return (
+                          <li
+                            key={res.id}
+                            className="flex items-center justify-between gap-2 text-xs"
+                          >
+                            <span className="text-foreground">
+                              {res.name}
+                              {res.shortRestRecover !== undefined ? (
+                                <span className="ml-1 text-[var(--fantasy-muted)]">
+                                  (+{res.shortRestRecover} / Short Rest)
+                                </span>
+                              ) : null}
+                            </span>
+                            <Badge variant="default" className="font-mono">
+                              {res.remaining}/{res.max} → {nextRemaining}/{res.max}
+                            </Badge>
+                          </li>
+                        );
+                      })}
                     </ul>
                   ) : (
                     <p className="text-xs text-[var(--fantasy-muted)]">
@@ -331,11 +352,23 @@ export function RestSheet({
                   <li>Full HP restored to maximum (Temporary HP cleared).</li>
                   <li>All spell slots and Pact Magic slots restored.</li>
                   <li>
-                    Half of total Hit Dice recovered: up to{' '}
-                    <span className="font-mono font-semibold text-[var(--fantasy-gold)]">
-                      {longRestHitDiceRecover}
-                    </span>{' '}
-                    (minimum 1, largest dice first).
+                    {edition === '2024' ? (
+                      <>
+                        All spent Hit Dice recovered: up to{' '}
+                        <span className="font-mono font-semibold text-[var(--fantasy-gold)]">
+                          {longRestHitDiceRecover}
+                        </span>{' '}
+                        (2024 rules).
+                      </>
+                    ) : (
+                      <>
+                        Half of total Hit Dice recovered: up to{' '}
+                        <span className="font-mono font-semibold text-[var(--fantasy-gold)]">
+                          {longRestHitDiceRecover}
+                        </span>{' '}
+                        (minimum 1, largest dice first).
+                      </>
+                    )}
                   </li>
                   <li>Death Saves reset.</li>
                   <li>

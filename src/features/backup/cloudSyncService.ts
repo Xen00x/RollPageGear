@@ -58,6 +58,8 @@ export type ReminderIntervalHours = 0 | 6 | 24 | 72 | 168;
 export interface BackupMetadata {
   lastBackupAt: number | null;
   lastBackupFingerprint: string | null;
+  /** Fingerprint of the linked sync file as last read or written by this browser. */
+  lastKnownCloudFingerprint: string | null;
   reminderSnoozedUntil: number | null;
   /** 0 = reminders disabled. Default 24h (daily) when auto-sync is not active. */
   reminderIntervalHours: ReminderIntervalHours;
@@ -70,6 +72,7 @@ export interface BackupMetadata {
 export const DEFAULT_BACKUP_METADATA: BackupMetadata = {
   lastBackupAt: null,
   lastBackupFingerprint: null,
+  lastKnownCloudFingerprint: null,
   reminderSnoozedUntil: null,
   reminderIntervalHours: 24,
   autoSyncEnabled: false,
@@ -115,6 +118,10 @@ export function normalizeBackupMetadata(raw: unknown): BackupMetadata {
     lastBackupFingerprint:
       typeof obj.lastBackupFingerprint === 'string'
         ? obj.lastBackupFingerprint
+        : null,
+    lastKnownCloudFingerprint:
+      typeof obj.lastKnownCloudFingerprint === 'string'
+        ? obj.lastKnownCloudFingerprint
         : null,
     reminderSnoozedUntil:
       typeof obj.reminderSnoozedUntil === 'number' &&
@@ -340,15 +347,41 @@ export async function withCloudSyncLock<T>(task: () => Promise<T>): Promise<T> {
   return next;
 }
 
+export interface CloudSyncConflictDetails {
+  fileName: string;
+  rawJson: string;
+  newerCount: number;
+  missingLocallyCount: number;
+  homebrewDiffCount: number;
+  reason: 'external-edit' | 'cloud-ahead' | 'unparseable-remote';
+}
+
+export class CloudSyncConflictError extends Error {
+  readonly details: CloudSyncConflictDetails;
+
+  constructor(message: string, details: CloudSyncConflictDetails) {
+    super(message);
+    this.name = 'CloudSyncConflictError';
+    this.details = details;
+  }
+}
+
 /**
- * Checks whether a linked cloud backup file contains characters that are missing
- * locally or have a higher revision / newer updatedAt than the local copy.
- * Used before overwriting a cloud file on Reconnect to prevent data loss across devices.
+ * Checks whether a linked cloud backup file contains characters or homebrew entries
+ * that are missing locally or have a higher revision / newer updatedAt than the local copy.
+ * Used before overwriting a cloud file on Reconnect or Auto-Sync to prevent data loss.
  */
 export function detectCloudAheadOfLocal(
   remoteCharacters: readonly CharacterRecord[],
   localCharacters: readonly CharacterRecord[],
-): { isAhead: boolean; newerCount: number; missingLocallyCount: number } {
+  remoteHomebrew: readonly HomebrewRecord[] = [],
+  localHomebrew: readonly HomebrewRecord[] = [],
+): {
+  isAhead: boolean;
+  newerCount: number;
+  missingLocallyCount: number;
+  homebrewDiffCount: number;
+} {
   const localById = new Map(localCharacters.map((c) => [c.id, c]));
   let newerCount = 0;
   let missingLocallyCount = 0;
@@ -365,10 +398,20 @@ export function detectCloudAheadOfLocal(
     }
   }
 
+  const localHbById = new Map(localHomebrew.map((h) => [h.id, h]));
+  let homebrewDiffCount = 0;
+  for (const remoteHb of remoteHomebrew) {
+    const localHb = localHbById.get(remoteHb.id);
+    if (!localHb || remoteHb.updatedAt > localHb.updatedAt) {
+      homebrewDiffCount += 1;
+    }
+  }
+
   return {
-    isAhead: newerCount > 0 || missingLocallyCount > 0,
+    isAhead: newerCount > 0 || missingLocallyCount > 0 || homebrewDiffCount > 0,
     newerCount,
     missingLocallyCount,
+    homebrewDiffCount,
   };
 }
 
@@ -450,12 +493,88 @@ export async function pickSyncFile(
 export async function writeBackupToLinkedFile(
   handle: SyncFileHandle,
   db: UserDataDB = userDb,
+  options?: { forceOverwrite?: boolean },
 ): Promise<{ characterCount: number; syncedAt: number; fingerprint: string }> {
   return withCloudSyncLock(async () => {
-    const [characters, homebrew] = await Promise.all([
+    const [characters, homebrew, meta] = await Promise.all([
       db.characters.toArray(),
       db.homebrew.toArray(),
+      loadBackupMetadata(db),
     ]);
+
+    if (!options?.forceOverwrite) {
+      let existingFile: { fileName: string; rawJson: string; parsed: ParseBackupResult } | null =
+        null;
+      try {
+        existingFile = await readBackupFromLinkedFile(handle);
+      } catch {
+        // Brand-new or unreadable empty file — proceed with write
+      }
+
+      if (existingFile && existingFile.rawJson.trim().length > 0) {
+        if (!existingFile.parsed.ok) {
+          const message = `Linked file "${existingFile.fileName}" was modified outside RollPageGear and could not be parsed safely. Auto-Sync was paused so your file is not overwritten.`;
+          await updateBackupMetadata(
+            { autoSyncEnabled: false, lastSyncError: message },
+            db,
+          );
+          throw new CloudSyncConflictError(message, {
+            fileName: existingFile.fileName,
+            rawJson: existingFile.rawJson,
+            newerCount: 0,
+            missingLocallyCount: 0,
+            homebrewDiffCount: 0,
+            reason: 'unparseable-remote',
+          });
+        }
+
+        const remoteFingerprint = computeDataFingerprint(
+          existingFile.parsed.characters,
+          existingFile.parsed.homebrew,
+        );
+        const diff = detectCloudAheadOfLocal(
+          existingFile.parsed.characters,
+          characters,
+          existingFile.parsed.homebrew,
+          homebrew,
+        );
+        const changedExternally =
+          meta.lastKnownCloudFingerprint !== null &&
+          remoteFingerprint !== meta.lastKnownCloudFingerprint;
+        const unknownFileHasChanges =
+          meta.lastKnownCloudFingerprint === null && diff.isAhead;
+
+        if (changedExternally || unknownFileHasChanges) {
+          const parts: string[] = [];
+          if (diff.newerCount > 0) parts.push(`${diff.newerCount} newer character(s)`);
+          if (diff.missingLocallyCount > 0) {
+            parts.push(`${diff.missingLocallyCount} additional character(s)`);
+          }
+          if (diff.homebrewDiffCount > 0) {
+            parts.push(`${diff.homebrewDiffCount} homebrew entry/entries`);
+          }
+          const detail =
+            parts.length > 0
+              ? `has ${parts.join(' and ')} from another device or external edit`
+              : 'was modified outside this browser session';
+          const message = `Linked file "${existingFile.fileName}" ${detail}. Auto-Sync was paused — review and import below first, or click Overwrite Cloud File to replace it with local data.`;
+
+          await updateBackupMetadata(
+            { autoSyncEnabled: false, lastSyncError: message },
+            db,
+          );
+          throw new CloudSyncConflictError(message, {
+            fileName: existingFile.fileName,
+            rawJson: existingFile.rawJson,
+            newerCount: diff.newerCount,
+            missingLocallyCount: diff.missingLocallyCount,
+            homebrewDiffCount: diff.homebrewDiffCount,
+            reason: changedExternally ? 'external-edit' : 'cloud-ahead',
+          });
+        }
+      }
+    }
+
     const bundle = buildBackupBundle(characters, homebrew);
     const json = serializeBackupBundle(bundle);
     const fingerprint = computeDataFingerprint(characters, homebrew);
@@ -474,6 +593,7 @@ export async function writeBackupToLinkedFile(
       {
         lastBackupAt: syncedAt,
         lastBackupFingerprint: fingerprint,
+        lastKnownCloudFingerprint: fingerprint,
         lastSyncAt: syncedAt,
         lastSyncError: null,
         reminderSnoozedUntil: null,
@@ -523,6 +643,7 @@ export async function unlinkSyncFile(
     {
       autoSyncEnabled: false,
       syncFileName: null,
+      lastKnownCloudFingerprint: null,
       lastSyncError: null,
     },
     db,

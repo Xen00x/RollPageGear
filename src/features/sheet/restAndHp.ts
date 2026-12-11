@@ -1,6 +1,36 @@
 import type { CharacterRecord } from '@/db/schemas';
-import type { ComputedCharacterSheet } from '@/engine/modifierPipeline';
+import type { ComputedCharacterSheet, ComputedResource } from '@/engine/modifierPipeline';
 import { secureRandomDie, type DieRng } from '@/features/dice/diceEngine';
+
+/**
+ * Computes the next used/remaining count for a class resource after a Short Rest.
+ * Respects partial Short Rest recovery (e.g. 2024 SRD 5.2 Fighter Second Wind regains 1 use).
+ */
+export function computeShortRestResourceRecovery(
+  res: ComputedResource,
+  currentUsedOverride?: number,
+): { nextUsed: number; nextRemaining: number; recovered: number } {
+  const currentUsed = clampNonNegativeInt(currentUsedOverride ?? res.used);
+  const clampedUsed = Math.min(res.max, currentUsed);
+  if (res.recharge !== 'short') {
+    return {
+      nextUsed: clampedUsed,
+      nextRemaining: Math.max(0, res.max - clampedUsed),
+      recovered: 0,
+    };
+  }
+  const recoverCap =
+    res.shortRestRecover !== undefined
+      ? clampNonNegativeInt(res.shortRestRecover)
+      : clampedUsed;
+  const recovered = Math.min(clampedUsed, recoverCap);
+  const nextUsed = Math.max(0, clampedUsed - recovered);
+  return {
+    nextUsed,
+    nextRemaining: Math.max(0, res.max - nextUsed),
+    recovered,
+  };
+}
 
 export interface HitDieRollSummary {
   die: 6 | 8 | 10 | 12;
@@ -172,7 +202,9 @@ export function applyShortRestToState(
   const nextResourceUses: Record<string, number> = { ...(state.resourceUses ?? {}) };
   for (const res of sheet.resources) {
     if (res.recharge === 'short') {
-      nextResourceUses[res.id] = 0;
+      const currentUsed = nextResourceUses[res.id] ?? res.used;
+      const { nextUsed } = computeShortRestResourceRecovery(res, currentUsed);
+      nextResourceUses[res.id] = nextUsed;
     }
   }
 

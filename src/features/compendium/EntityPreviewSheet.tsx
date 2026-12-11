@@ -81,6 +81,37 @@ const ITEM_RARITY_LABELS: Record<CompendiumItem['rarity'], string> = {
   artifact: 'Artifact',
 };
 
+function formatFeatCategory(category: string): string {
+  switch (category) {
+    case 'origin':
+      return 'Origin';
+    case 'general':
+      return 'General';
+    case 'fightingStyle':
+      return 'Fighting Style';
+    case 'epicBoon':
+      return 'Epic Boon';
+    default:
+      return category
+        .replace(/([a-z])([A-Z])/g, '$1 $2')
+        .replace(/^./, (c) => c.toUpperCase());
+  }
+}
+
+function formatSlugLabel(id: string): string {
+  return id
+    .replace(/_(?:[a-z0-9-]+_)?(x?phb|dmg|xdmg|tce|xge|srd)$/i, '')
+    .replace(/[-_]+/g, ' ')
+    .trim()
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function formatItemType(type: string): string {
+  return type
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/^./, (c) => c.toUpperCase());
+}
+
 function formatCoins(valueCp: number): string {
   if (valueCp <= 0) return '—';
   if (valueCp >= 100 && valueCp % 100 === 0) return `${valueCp / 100} gp`;
@@ -277,7 +308,9 @@ function renderMetadata(record: LoadedPreviewRecord): React.JSX.Element {
             },
             {
               label: 'Origin Feat',
-              value: bg.originFeatId ?? bg.featureName ?? '—',
+              value: bg.originFeatId
+                ? formatSlugLabel(bg.originFeatId)
+                : bg.featureName ?? '—',
             },
             {
               label: 'Ability Scores (2024)',
@@ -294,7 +327,7 @@ function renderMetadata(record: LoadedPreviewRecord): React.JSX.Element {
       return (
         <StatGrid
           rows={[
-            { label: 'Category', value: feat.category },
+            { label: 'Category', value: formatFeatCategory(feat.category) },
             { label: 'Prerequisite', value: feat.prerequisite ?? 'None' },
             { label: 'Repeatable', value: feat.repeatable ? 'Yes' : 'No' },
           ]}
@@ -304,7 +337,7 @@ function renderMetadata(record: LoadedPreviewRecord): React.JSX.Element {
     case 'item': {
       const item = record.entity;
       const rows: { label: string; value: string }[] = [
-        { label: 'Type', value: item.type },
+        { label: 'Type', value: formatItemType(item.type) },
         { label: 'Rarity', value: ITEM_RARITY_LABELS[item.rarity] },
         { label: 'Weight', value: `${item.weight} lb.` },
         { label: 'Cost', value: formatCoins(item.valueCp) },

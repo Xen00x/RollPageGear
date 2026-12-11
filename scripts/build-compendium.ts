@@ -4,9 +4,17 @@ import { buildCompendium } from '@/etl/buildPipeline';
 async function main(): Promise<void> {
   const args = new Set(process.argv.slice(2));
   const fullMode = args.has('--full');
+  const demoMode = args.has('--demo');
   const srdOnly = !fullMode;
-  const outDir = path.resolve(process.cwd(), 'public', 'compendium');
-  const manifest = await buildCompendium({ outDir, srdOnly });
+  // Never write non-SRD --full output into public/compendium (which is deployed publicly)
+  const outDir = fullMode
+    ? path.resolve(process.cwd(), 'local-exports', 'full-compendium')
+    : path.resolve(process.cwd(), 'public', 'compendium');
+  const manifest = await buildCompendium({
+    outDir,
+    srdOnly,
+    allowDemoFallback: demoMode,
+  });
 
   console.log('Compendium ETL complete:');
   console.log(

@@ -27,6 +27,7 @@ import {
 import type { BreakdownItem } from '@/engine/modifierPipeline';
 import { useRollStore } from '@/features/dice/rollStore';
 import { ConditionsSheet } from '@/features/sheet/ConditionsSheet';
+import { ClassResourceTracker } from '@/features/sheet/ClassResourceTracker';
 import { EmptyCharacterState } from '@/features/sheet/EmptyCharacterState';
 import { HpManagerSheet } from '@/features/sheet/HpManagerSheet';
 import { RestSheet } from '@/features/sheet/RestSheet';
@@ -111,7 +112,7 @@ function ProficiencyDot({
   if (level === 'expertise') {
     return (
       <span
-        aria-label="Expertise"
+        aria-hidden="true"
         className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 border-[var(--fantasy-gold)] bg-[var(--fantasy-accent-glow)]"
       >
         <span className="h-2 w-2 rounded-full bg-[var(--fantasy-gold)]" />
@@ -121,7 +122,7 @@ function ProficiencyDot({
   if (level === 'proficient') {
     return (
       <span
-        aria-label="Proficient"
+        aria-hidden="true"
         className="h-3.5 w-3.5 shrink-0 rounded-full border border-[var(--fantasy-gold)] bg-[var(--fantasy-accent)] shadow-[0_0_6px_var(--fantasy-accent-glow)]"
       />
     );
@@ -129,7 +130,7 @@ function ProficiencyDot({
   if (level === 'half') {
     return (
       <span
-        aria-label="Half Proficiency"
+        aria-hidden="true"
         className="relative h-3.5 w-3.5 shrink-0 overflow-hidden rounded-full border border-[var(--fantasy-gold)]/85 bg-black/50"
       >
         <span className="absolute inset-y-0 left-0 w-1/2 bg-[var(--fantasy-gold)]" />
@@ -138,7 +139,7 @@ function ProficiencyDot({
   }
   return (
     <span
-      aria-label="Not Proficient"
+      aria-hidden="true"
       className="h-3.5 w-3.5 shrink-0 rounded-full border border-[var(--fantasy-border-outer)] bg-transparent"
     />
   );
@@ -157,7 +158,7 @@ function ShieldAcEmblem({
     <button
       type="button"
       onClick={onClick}
-      aria-label={`Armor Class ${ac}${stealthDisadvantage ? ' (Stealth Disadvantage)' : ''}. View breakdown`}
+      aria-label={`AC ${ac}${stealthDisadvantage ? ' Stealth Dis.' : ''} — View Armor Class breakdown`}
       className="group flex min-h-[100px] w-[88px] shrink-0 flex-col items-center justify-center gap-1 transition-transform active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fantasy-accent)] touch-manipulation"
     >
       <div className="relative flex items-center justify-center">
@@ -395,14 +396,15 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
             <button
               type="button"
               onClick={() => setQuickEditOpen(true)}
-              aria-label={`Pending choices: ${pendingChoices.length}. Open Quick Edit`}
               className="flex w-full items-center justify-between gap-2 rounded-[2px] border border-red-500/45 bg-red-950/45 px-2.5 py-1.5 text-xs font-semibold text-red-200 transition-colors hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fantasy-accent)] touch-manipulation"
             >
               <span className="inline-flex items-center gap-1.5">
                 <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-red-300" />
                 <span>Pending choices: {pendingChoices.length}</span>
               </span>
-              <span className="text-[11px] text-red-300/90">Resolve →</span>
+              <span className="text-[11px] text-red-300/90">
+                Resolve →<span className="sr-only"> Open Quick Edit</span>
+              </span>
             </button>
           ) : null}
         </CardContent>
@@ -432,7 +434,6 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
                 <button
                   type="button"
                   onClick={() => setHpSheetOpen(true)}
-                  aria-label={`Hit Points: ${currentHp} of ${maxHp}. Open HP Manager`}
                   className="min-w-0 flex-1 rounded-[2px] px-1 py-0.5 text-left transition-colors hover:bg-white/5 touch-manipulation"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -456,6 +457,7 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
                           / {maxHp}
                         </span>
                       </span>
+                      <span className="sr-only"> — Open HP Manager</span>
                     </div>
                   </div>
 
@@ -479,7 +481,7 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
                       sources: sheet.maxHp.sources,
                     })
                   }
-                  className="h-9 w-9 min-h-[36px] min-w-[36px] shrink-0 text-[var(--fantasy-muted)] hover:text-[var(--fantasy-gold)]"
+                  className="h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 text-[var(--fantasy-muted)] hover:text-[var(--fantasy-gold)]"
                 >
                   <Info className="h-4 w-4" />
                 </Button>
@@ -525,7 +527,6 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
             <button
               type="button"
               onClick={handleRollInitiative}
-              aria-label={`Initiative ${formatMod(sheet.initiative.bonus)}. Roll Initiative`}
               className="flex min-h-[56px] flex-col items-center justify-center gap-0.5 rounded-[2px] border border-[var(--fantasy-border-outer)] bg-black/30 px-1 py-1.5 text-center transition-colors hover:border-[var(--fantasy-accent)] active:scale-[0.97] touch-manipulation"
             >
               <span className="flex items-center gap-0.5 text-[10px] font-bold uppercase tracking-wider text-[var(--fantasy-muted)]">
@@ -535,6 +536,7 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
               <span className="font-fantasy text-base font-extrabold leading-none text-[var(--fantasy-gold)]">
                 {formatMod(sheet.initiative.bonus)}
               </span>
+              <span className="sr-only"> — Roll Initiative</span>
             </button>
 
             <button
@@ -546,7 +548,6 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
                   sources: sheet.speed.sources,
                 })
               }
-              aria-label={`Speed ${sheet.speed.walk} feet. View breakdown`}
               className="flex min-h-[56px] flex-col items-center justify-center gap-0.5 rounded-[2px] border border-[var(--fantasy-border-outer)] bg-black/30 px-1 py-1.5 text-center transition-colors hover:border-[var(--fantasy-accent)] active:scale-[0.97] touch-manipulation"
             >
               <span className="flex items-center gap-0.5 text-[10px] font-bold uppercase tracking-wider text-[var(--fantasy-muted)]">
@@ -557,6 +558,7 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
                 {sheet.speed.walk}
                 <span className="text-[10px] font-normal text-[var(--fantasy-muted)]">ft</span>
               </span>
+              <span className="sr-only"> — View breakdown</span>
             </button>
 
             <div className="flex min-h-[56px] flex-col items-center justify-center gap-0.5 rounded-[2px] border border-[var(--fantasy-border-outer)] bg-black/30 px-1 py-1.5 text-center">
@@ -572,7 +574,6 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
               type="button"
               aria-pressed={character.state.heroicInspiration}
               onClick={() => void api.toggleHeroicInspiration?.()}
-              aria-label={`Heroic Inspiration: ${character.state.heroicInspiration ? 'Active' : 'Inactive'}`}
               className={cn(
                 'flex min-h-[56px] flex-col items-center justify-center gap-0.5 rounded-[2px] border px-1 py-1.5 text-center transition-all active:scale-[0.97] touch-manipulation',
                 character.state.heroicInspiration
@@ -589,16 +590,14 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
                 )}
               />
               <span className="text-[10px] font-bold uppercase tracking-wider">Insp</span>
+              <span className="sr-only">
+                {' '}— Heroic Inspiration: {character.state.heroicInspiration ? 'Active' : 'Inactive'}
+              </span>
             </button>
 
             <button
               type="button"
               onClick={() => setRestSheetOpen(true)}
-              aria-label={
-                hasRecoverableOnRest
-                  ? 'Open Short or Long Rest (recovery available)'
-                  : 'Open Short or Long Rest'
-              }
               title={
                 hasRecoverableOnRest
                   ? 'Rest to recover HP, spell slots, or class resources'
@@ -628,70 +627,21 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
               >
                 Rest
               </span>
+              <span className="sr-only">
+                {' '}— Open Short or Long Rest{hasRecoverableOnRest ? ' (recovery available)' : ''}
+              </span>
             </button>
           </div>
         </div>
       </section>
 
       {/* Class Resources Card */}
-      {sheet.resources.length > 0 ? (
-        <section aria-label="Class Resources" className="space-y-2">
-          <h3 className="font-fantasy px-0.5 text-xs font-semibold uppercase tracking-widest text-[var(--fantasy-gold)]">
-            Class Resources
-          </h3>
-          <div className="fantasy-card divide-y divide-[var(--fantasy-border-outer)]/60 rounded-[3px]">
-            {sheet.resources.map((res) => (
-              <div
-                key={res.id}
-                className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5"
-              >
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-fantasy text-sm font-bold text-foreground">
-                      {res.name}
-                      {res.die ? (
-                        <span className="ml-1.5 text-[var(--fantasy-gold)]">
-                          · {res.die}
-                        </span>
-                      ) : null}
-                    </span>
-                    <Badge variant="outline" className="text-[10px]">
-                      {res.recharge === 'short' ? 'Short Rest' : 'Long Rest'}
-                    </Badge>
-                  </div>
-                  <p className="text-[11px] text-[var(--fantasy-muted)]">
-                    {res.sourceLabel} ({res.remaining}/{res.max} remaining)
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-0.5">
-                  {Array.from({ length: res.max }).map((_, idx) => {
-                    const isUsed = idx >= res.remaining;
-                    return (
-                      <button
-                        key={`${res.id}-pip-${idx}`}
-                        type="button"
-                        aria-label={`${res.name} use ${idx + 1} of ${res.max}: ${isUsed ? 'expended' : 'available'}`}
-                        aria-pressed={!isUsed}
-                        onClick={() => void api.toggleResourceUse?.(res.id, idx, res.max)}
-                        className="flex h-11 w-9 items-center justify-center rounded-[2px] transition-transform active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fantasy-accent)] touch-manipulation"
-                      >
-                        <span
-                          aria-hidden="true"
-                          className={cn(
-                            'fantasy-orb h-[22px] w-[22px]',
-                            isUsed ? 'fantasy-orb-empty' : 'fantasy-orb-filled',
-                          )}
-                        />
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-      ) : null}
+      <ClassResourceTracker
+        resources={sheet.resources}
+        keyPrefix="overview"
+        onTogglePip={api.toggleResourceUse}
+        onAdjustRemaining={api.adjustResourceRemaining}
+      />
 
       {/* 6 Ability Score Cartouches (3x2 grid) */}
       <section aria-label="Ability Scores" className="space-y-2">
@@ -730,10 +680,10 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
 
                 <button
                   type="button"
-                  aria-label={`Roll ${ABILITY_LABELS[ab]} check (${formatMod(ability.modifier)})`}
                   onClick={() => handleRollAbility(ab)}
                   className="flex min-h-[64px] w-full flex-col items-center justify-center gap-1.5 px-2 transition-colors hover:bg-white/5 active:scale-[0.97] touch-manipulation"
                 >
+                  <span className="sr-only">Roll {ABILITY_LABELS[ab]} check </span>
                   <span className="font-fantasy text-2xl font-extrabold leading-none text-[var(--fantasy-gold)]">
                     {formatMod(ability.modifier)}
                   </span>
@@ -759,7 +709,6 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
               <button
                 key={`save-${ab}`}
                 type="button"
-                aria-label={`${ABILITY_LABELS[ab]} Save (${formatMod(save.bonus)})`}
                 onClick={() => handleRollSave(ab)}
                 className={cn(
                   'fantasy-card flex min-h-[44px] items-center justify-between gap-2 rounded-[3px] px-3 py-2 text-left transition-all active:scale-[0.98] touch-manipulation',
@@ -772,6 +721,7 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
                   <ProficiencyDot level={save.proficient ? 'proficient' : 'none'} />
                   <span className="truncate text-xs font-semibold text-foreground">
                     {ABILITY_LABELS[ab]}
+                    <span className="sr-only"> Save</span>
                   </span>
                 </div>
 
@@ -963,13 +913,13 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
                 <button
                   key={sk}
                   type="button"
-                  aria-label={`Skill: ${SKILL_LABELS[sk]} (${formatMod(skill.bonus)})`}
                   onClick={() => handleRollSkill(sk)}
                   className="flex min-h-[44px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left transition-colors hover:bg-white/5 active:bg-white/10 touch-manipulation"
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
                     <ProficiencyDot level={skill.proficiencyLevel} />
                     <span className="truncate text-sm font-medium text-foreground">
+                      <span className="sr-only">Skill: </span>
                       {SKILL_LABELS[sk]}
                     </span>
                     <span className="shrink-0 text-[11px] font-semibold uppercase text-[var(--fantasy-muted)]">
@@ -1073,6 +1023,7 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
       <RestSheet
         open={restSheetOpen}
         onOpenChange={setRestSheetOpen}
+        edition={character.edition}
         hitDice={sheet.hitDice}
         conModifier={sheet.abilities.con.modifier}
         hasPactSlots={sheet.spellcasting.pactSlots !== null}

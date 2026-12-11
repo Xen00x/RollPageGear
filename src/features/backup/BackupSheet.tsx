@@ -157,6 +157,7 @@ export function BackupSheet({
   const [isExporting, setIsExporting] = React.useState(false);
   const [exportNotice, setExportNotice] = React.useState<StatusNotice | null>(null);
   const [syncNotice, setSyncNotice] = React.useState<StatusNotice | null>(null);
+  const [hasSyncConflict, setHasSyncConflict] = React.useState(false);
   const [isLinkingSync, setIsLinkingSync] = React.useState(false);
   const isIosTab = React.useMemo(() => isIosNonStandaloneBrowser(), []);
 
@@ -187,20 +188,25 @@ export function BackupSheet({
         }
       });
 
-    if (cloudSync?.pendingPull) {
-      setRawJson(cloudSync.pendingPull.rawJson);
-      setSelectedFileName(cloudSync.pendingPull.fileName);
-      setSyncNotice({
-        tone: 'error',
-        message: cloudSync.pendingPull.notice,
-      });
-      cloudSync.clearPendingPull();
-    }
-
     return () => {
       cancelled = true;
     };
-  }, [cloudSync, open]);
+  }, [open]);
+
+  const pendingPull = cloudSync?.pendingPull ?? null;
+  const clearPendingPull = cloudSync?.clearPendingPull;
+
+  React.useEffect(() => {
+    if (!open || !pendingPull) return;
+    setRawJson(pendingPull.rawJson);
+    setSelectedFileName(pendingPull.fileName);
+    setHasSyncConflict(true);
+    setSyncNotice({
+      tone: 'error',
+      message: pendingPull.notice,
+    });
+    clearPendingPull?.();
+  }, [open, pendingPull, clearPendingPull]);
 
   const isExternal = React.useMemo(() => {
     try { return isDndBeyondCharacterJson(JSON.parse(rawJson)); } catch { return false; }
@@ -595,9 +601,36 @@ export function BackupSheet({
                     </div>
 
                     {cloudSync.meta.lastSyncError ? (
-                      <p className="text-[11px] text-red-300">
-                        {cloudSync.meta.lastSyncError}
-                      </p>
+                      <div className="space-y-2 rounded-[2px] border border-red-500/40 bg-red-950/35 p-2.5 text-[11px] text-red-200">
+                        <p>{cloudSync.meta.lastSyncError}</p>
+                        {hasSyncConflict ? (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            disabled={cloudSync.isSyncing || allCharacters.length === 0}
+                            onClick={async () => {
+                              setSyncNotice(null);
+                              const res = await cloudSync.syncNow(true);
+                              if (res.ok) {
+                                setHasSyncConflict(false);
+                                setSyncNotice({
+                                  tone: 'success',
+                                  message:
+                                    'Overwrote linked file with local data. You can re-enable Auto-Sync above.',
+                                });
+                              } else {
+                                setSyncNotice({
+                                  tone: 'error',
+                                  message: res.error ?? 'Failed to overwrite linked file.',
+                                });
+                              }
+                            }}
+                            className="fantasy-btn-danger min-h-[36px] w-full rounded-[2px] text-[11px] font-bold"
+                          >
+                            Overwrite Cloud File with Local Data
+                          </Button>
+                        ) : null}
+                      </div>
                     ) : null}
 
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
@@ -611,15 +644,19 @@ export function BackupSheet({
                               ? await cloudSync.reconnectAndSync()
                               : await cloudSync.syncNow();
                           if (res.conflict) {
+                            setHasSyncConflict(true);
                             setRawJson(res.conflict.rawJson);
                             setSelectedFileName(res.conflict.fileName);
                             setSyncNotice({
                               tone: 'error',
                               message:
                                 res.error ??
-                                'Cloud file has newer heroes — review Import Preview below before overwriting.',
+                                'Linked file changed externally — review Import Preview below before overwriting.',
                             });
                             return;
+                          }
+                          if (res.ok) {
+                            setHasSyncConflict(false);
                           }
                           setSyncNotice(
                             res.ok
@@ -691,10 +728,11 @@ export function BackupSheet({
                 ) : (
                   <div className="space-y-2.5">
                     <p className="text-xs leading-relaxed text-muted-foreground">
-                      Link a <code className="font-mono text-foreground">.json</code> file inside
-                      your <strong>Google Drive</strong>, <strong>iCloud Drive</strong>,{' '}
-                      <strong>OneDrive</strong>, <strong>Dropbox</strong>, or local folder.
-                      Changes auto-save automatically with zero accounts or servers.
+                      Automatically save a local <code className="font-mono text-foreground">.json</code>{' '}
+                      backup file on your device. Place it inside your desktop{' '}
+                      <strong>Google Drive</strong>, <strong>iCloud Drive</strong>,{' '}
+                      <strong>OneDrive</strong>, or <strong>Dropbox</strong> folder so your cloud drive
+                      app syncs it across devices — with zero accounts or RollPageGear servers.
                     </p>
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                       <Button

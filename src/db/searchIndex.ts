@@ -368,8 +368,17 @@ function backgroundToDoc(bg: CompendiumBackground): IndexedDocument {
   };
 }
 
+function formatEnumLabel(value: string): string {
+  return value
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/[-_]+/g, ' ')
+    .trim()
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
 function featToDoc(feat: CompendiumFeat): IndexedDocument {
-  const subtitle = `Feat • ${feat.category}`;
+  const categoryLabel = formatEnumLabel(feat.category);
+  const subtitle = `Feat • ${categoryLabel}`;
   const searchText = extractEntryText(feat.entries);
 
   return {
@@ -381,15 +390,15 @@ function featToDoc(feat: CompendiumFeat): IndexedDocument {
     source: feat.source,
     subtitle,
     searchText,
-    tagsText: [feat.category, feat.prerequisite ?? ''].filter(Boolean).join(' '),
+    tagsText: [feat.category, categoryLabel, feat.prerequisite ?? ''].filter(Boolean).join(' '),
     snippet: buildSnippet(searchText),
     category: feat.category,
   };
 }
 
 function itemToDoc(item: CompendiumItem): IndexedDocument {
-  const raritySuffix = item.rarity !== 'none' ? ` • ${capitalize(item.rarity)}` : '';
-  const subtitle = `${capitalize(item.type)}${raritySuffix}`;
+  const raritySuffix = item.rarity !== 'none' ? ` • ${formatEnumLabel(item.rarity)}` : '';
+  const subtitle = `${formatEnumLabel(item.type)}${raritySuffix}`;
   const searchText = extractEntryText(item.entries);
 
   return {

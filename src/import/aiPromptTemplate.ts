@@ -190,26 +190,27 @@ function formatZodIssue(issue: z.ZodIssue): string {
   const pathStr = issue.path.length > 0 ? `${issue.path.join('.')}: ` : '';
 
   switch (issue.code) {
-    case z.ZodIssueCode.invalid_type: {
-      if (issue.received === 'undefined') {
+    case 'invalid_type': {
+      if (issue.message.includes('received undefined')) {
         return `${pathStr}Required field is missing`;
       }
-      return `${pathStr}Expected ${issue.expected}, received ${issue.received}`;
+      return `${pathStr}${issue.message}`;
     }
-    case z.ZodIssueCode.too_small: {
-      if (issue.type === 'array') {
+    case 'too_small': {
+      if (issue.origin === 'array') {
         return `${pathStr}Array must contain at least ${issue.minimum} item(s)`;
       }
-      if (issue.type === 'string') {
+      if (issue.origin === 'string') {
         return `${pathStr}String cannot be empty (min length: ${issue.minimum})`;
       }
       return `${pathStr}Value is too small (minimum: ${issue.minimum})`;
     }
-    case z.ZodIssueCode.too_big: {
+    case 'too_big': {
       return `${pathStr}Value is too large (maximum: ${issue.maximum})`;
     }
-    case z.ZodIssueCode.invalid_enum_value: {
-      return `${pathStr}Invalid value "${String(issue.received)}". Allowed: ${issue.options.join(', ')}`;
+    case 'invalid_value': {
+      const allowed = issue.values.map((v) => String(v)).join(', ');
+      return `${pathStr}Invalid value. Allowed: ${allowed}`;
     }
     default:
       return `${pathStr}${issue.message}`;

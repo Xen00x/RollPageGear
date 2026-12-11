@@ -24,7 +24,7 @@ it.each(['Sheet', 'Actions', 'Spells', 'Gear'])('offers both import formats from
 it('carries v5 JSON from backup into the external converter', async () => {
   vi.spyOn(compendiumClient, 'sync').mockImplementation(() => new Promise(() => {}));
   render(<App />);
-  const roster = screen.getByRole('button', { name: 'Open Characters' });
+  const roster = screen.getByRole('button', { name: /Open Characters/i });
   roster.focus();
   expect(roster).toHaveFocus();
   fireEvent.click(roster);

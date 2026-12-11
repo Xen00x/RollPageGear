@@ -62,6 +62,13 @@ export interface ComputedResource {
   used: number;
   remaining: number;
   recharge: 'short' | 'long';
+  /**
+   * Optional cap on how many expended uses are recovered on a Short Rest
+   * (e.g. 2024 SRD 5.2 Fighter Second Wind, Cleric/Paladin Channel Divinity,
+   * Druid Wild Shape, and Barbarian Rage regain 1 expended use on Short Rest,
+   * and all uses on Long Rest). When omitted, Short Rest restores all uses.
+   */
+  shortRestRecover?: number;
   die?: string;
   sourceLabel: string;
 }
@@ -1943,6 +1950,7 @@ export function computeCharacterSheet(
     recharge: 'short' | 'long',
     sourceLabel: string,
     die?: string,
+    shortRestRecover?: number,
   ): void => {
     if (seenResourceIds.has(id) || max <= 0) return;
     seenResourceIds.add(id);
@@ -1956,6 +1964,7 @@ export function computeCharacterSheet(
       used,
       remaining,
       recharge,
+      ...(shortRestRecover !== undefined ? { shortRestRecover } : {}),
       ...(die !== undefined ? { die } : {}),
       sourceLabel,
     });
@@ -2003,7 +2012,15 @@ export function computeCharacterSheet(
               ? 3
               : 2
           : 1;
-      pushResource('second_wind', 'Second Wind', swMax, 'short', 'Fighter');
+      pushResource(
+        'second_wind',
+        'Second Wind',
+        swMax,
+        'short',
+        'Fighter',
+        undefined,
+        edition === '2024' ? 1 : undefined,
+      );
 
       if (cls.level >= 2) {
         pushResource(
@@ -2017,12 +2034,26 @@ export function computeCharacterSheet(
     }
 
     if ((classNameLower === 'cleric' || cls.classId.startsWith('cleric_')) && cls.level >= 2) {
+      const cdMax =
+        edition === '2024'
+          ? cls.level >= 18
+            ? 4
+            : cls.level >= 6
+              ? 3
+              : 2
+          : cls.level >= 18
+            ? 3
+            : cls.level >= 6
+              ? 2
+              : 1;
       pushResource(
         'channel_divinity',
         'Channel Divinity',
-        cls.level >= 18 ? 3 : cls.level >= 6 ? 2 : 1,
+        cdMax,
         'short',
         'Cleric',
+        undefined,
+        edition === '2024' ? 1 : undefined,
       );
     }
 
@@ -2039,7 +2070,15 @@ export function computeCharacterSheet(
                 : cls.level >= 3
                   ? 3
                   : 2;
-      pushResource('rage', 'Rage', rageMax, 'long', 'Barbarian');
+      pushResource(
+        'rage',
+        'Rage',
+        rageMax,
+        edition === '2024' ? 'short' : 'long',
+        'Barbarian',
+        undefined,
+        edition === '2024' ? 1 : undefined,
+      );
     }
 
     if ((classNameLower === 'monk' || cls.classId.startsWith('monk_')) && cls.level >= 2) {
@@ -2065,14 +2104,30 @@ export function computeCharacterSheet(
               ? 3
               : 2
           : 2;
-      pushResource('wild_shape', 'Wild Shape', wsMax, 'short', 'Druid');
+      pushResource(
+        'wild_shape',
+        'Wild Shape',
+        wsMax,
+        'short',
+        'Druid',
+        undefined,
+        edition === '2024' ? 1 : undefined,
+      );
     }
 
     if (classNameLower === 'paladin' || cls.classId.startsWith('paladin_')) {
       pushResource('lay_on_hands', 'Lay on Hands Pool', cls.level * 5, 'long', 'Paladin');
       if (cls.level >= 3) {
         const cdMax = edition === '2024' ? (cls.level >= 11 ? 3 : 2) : 1;
-        pushResource('paladin_channel_divinity', 'Channel Divinity', cdMax, 'short', 'Paladin');
+        pushResource(
+          'paladin_channel_divinity',
+          'Channel Divinity',
+          cdMax,
+          'short',
+          'Paladin',
+          undefined,
+          edition === '2024' ? 1 : undefined,
+        );
       }
     }
 

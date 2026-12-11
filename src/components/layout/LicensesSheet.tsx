@@ -27,7 +27,7 @@ const RUNTIME_LIBRARIES: ReadonlyArray<{
   { name: 'dexie (4.4.7) & dexie-react-hooks (1.1.7)', license: 'Apache-2.0', author: 'David Fahlander' },
   { name: 'minisearch (7.2.0)', license: 'MIT', author: 'Luca Ongaro' },
   { name: 'zustand (5.1.0)', license: 'MIT', author: 'Poimandres' },
-  { name: 'zod (3.25.76)', license: 'MIT', author: 'Colin McDonnell' },
+  { name: 'zod (4.6.7)', license: 'MIT', author: 'Colin McDonnell' },
   { name: 'vaul (1.1.2)', license: 'MIT', author: 'Emil Kowalski' },
   { name: '@radix-ui/react-slot (1.5.3)', license: 'MIT', author: 'WorkOS / Radix UI' },
   { name: 'class-variance-authority (0.7.1)', license: 'Apache-2.0', author: 'Joe Bell' },

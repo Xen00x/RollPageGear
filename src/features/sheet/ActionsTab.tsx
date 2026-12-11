@@ -15,6 +15,7 @@ import { TOGGLE_DEFINITIONS } from '@/engine/constants';
 import { EntryRenderer, resolveCompendiumReference } from '@/engine/entryRenderer';
 import { useRollStore } from '@/features/dice/rollStore';
 import { EmptyCharacterState } from '@/features/sheet/EmptyCharacterState';
+import { ClassResourceTracker } from '@/features/sheet/ClassResourceTracker';
 import type { ActiveCharacterApi } from '@/features/sheet/useActiveCharacter';
 import { cn } from '@/lib/utils';
 import { useAppStore } from '@/store/appStore';
@@ -439,65 +440,13 @@ export function ActionsTab({ api }: ActionsTabProps): React.JSX.Element {
         </div>
       </section>
 
-      {/* Class Resources Interactive Pip Section */}
-      {sheet.resources.length > 0 ? (
-        <section aria-label="Class Resources" className="space-y-2">
-          <h3 className="font-fantasy text-xs font-semibold uppercase tracking-widest text-[var(--fantasy-gold)]">
-            Class Resources
-          </h3>
-          <div className="fantasy-card divide-y divide-[var(--fantasy-border-outer)]/60 rounded-[3px]">
-            {sheet.resources.map((res) => (
-              <div
-                key={res.id}
-                className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5"
-              >
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-fantasy text-sm font-bold text-foreground">
-                      {res.name}
-                      {res.die ? (
-                        <span className="ml-1.5 text-[var(--fantasy-gold)]">
-                          · {res.die}
-                        </span>
-                      ) : null}
-                    </span>
-                    <Badge variant="outline" className="text-[10px]">
-                      {res.recharge === 'short' ? 'Short Rest' : 'Long Rest'}
-                    </Badge>
-                  </div>
-                  <p className="text-[11px] text-[var(--fantasy-muted)]">
-                    {res.sourceLabel} ({res.remaining}/{res.max} remaining)
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-0.5">
-                  {Array.from({ length: res.max }).map((_, idx) => {
-                    const isUsed = idx >= res.remaining;
-                    return (
-                      <button
-                        key={`${res.id}-act-pip-${idx}`}
-                        type="button"
-                        aria-label={`${res.name} use ${idx + 1} of ${res.max}: ${isUsed ? 'expended' : 'available'}`}
-                        aria-pressed={!isUsed}
-                        onClick={() => void api.toggleResourceUse?.(res.id, idx, res.max)}
-                        className="flex h-11 w-9 items-center justify-center rounded-[2px] transition-transform active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fantasy-accent)] touch-manipulation"
-                      >
-                        <span
-                          aria-hidden="true"
-                          className={cn(
-                            'fantasy-orb h-[22px] w-[22px]',
-                            isUsed ? 'fantasy-orb-empty' : 'fantasy-orb-filled',
-                          )}
-                        />
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-      ) : null}
+      {/* Class Resources Interactive Section */}
+      <ClassResourceTracker
+        resources={sheet.resources}
+        keyPrefix="actions"
+        onTogglePip={api.toggleResourceUse}
+        onAdjustRemaining={api.adjustResourceRemaining}
+      />
 
       {/* Active Combat Toggles */}
       <section aria-label="Combat Toggles" className="space-y-2">

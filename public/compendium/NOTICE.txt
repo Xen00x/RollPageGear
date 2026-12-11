@@ -1,4 +1,4 @@
-ROLLPAGEGEAR (RPG) — LICENSES, CREDITS & LEGAL NOTICES
+﻿ROLLPAGEGEAR (RPG) -- LICENSES, CREDITS & LEGAL NOTICES
 ========================================================================
 Website: https://rollpagegear.com/
 Source:  https://github.com/Xen00x/RollPageGear
@@ -34,10 +34,10 @@ The RollPageGear ("RPG") emblem icon (icon-192.png, icon-512.png,
 apple-touch-icon.png) and all ornamental SVG card border frames were originally
 created for RollPageGear and are distributed under the MIT License above.
 
-2. BUILT-IN RULES COMPENDIUM — CREATIVE COMMONS ATTRIBUTION 4.0 (CC BY 4.0)
+2. BUILT-IN RULES COMPENDIUM -- CREATIVE COMMONS ATTRIBUTION 4.0 (CC BY 4.0)
 ------------------------------------------------------------------------
-The built-in compendium bundled under /compendium/ contains material taken
-from the System Reference Document 5.1 ("SRD 5.1") and the System Reference
+The built-in compendium bundled under /compendium/ contains material from
+the System Reference Document 5.1 ("SRD 5.1") and the System Reference
 Document 5.2 ("SRD 5.2"):
 
   This work includes material taken from the System Reference Document 5.1
@@ -105,7 +105,7 @@ All versions below match package-lock.json exactly:
 - workbox-precaching@7.4.1 (MIT)
 - workbox-routing@7.4.1 (MIT)
 - workbox-strategies@7.4.1 (MIT)
-- zod@3.25.76 (MIT)
+- zod@4.6.7 (MIT)
 - zustand@5.1.0 (MIT)
 
 Full verbatim third-party license texts and copyright notices are bundled in:

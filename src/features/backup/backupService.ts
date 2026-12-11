@@ -179,10 +179,23 @@ function formatZodIssues(error: z.ZodError, contextLabel: string): string[] {
   return messages;
 }
 
+const MAX_BACKUP_JSON_BYTES = 50 * 1024 * 1024;
+const MAX_BACKUP_CHARACTERS = 500;
+const MAX_BACKUP_HOMEBREW = 2000;
+
 /**
  * Parses raw JSON text as either a full `BackupBundle` or a single `CharacterRecord`.
  */
 export function parseBackupJson(rawText: string): ParseBackupResult {
+  if (rawText.length > MAX_BACKUP_JSON_BYTES) {
+    return {
+      ok: false,
+      errors: [
+        `Backup file is too large (${Math.round(rawText.length / (1024 * 1024))} MB). Maximum supported size is 50 MB.`,
+      ],
+    };
+  }
+
   const trimmed = rawText.trim();
   if (trimmed.length === 0) {
     return {
@@ -208,6 +221,24 @@ export function parseBackupJson(rawText: string): ParseBackupResult {
       ok: false,
       errors: [
         'Invalid backup format: expected a JSON object (BackupBundle or CharacterRecord).',
+      ],
+    };
+  }
+
+  if (Array.isArray(parsed.characters) && parsed.characters.length > MAX_BACKUP_CHARACTERS) {
+    return {
+      ok: false,
+      errors: [
+        `Backup contains too many characters (${parsed.characters.length}; maximum ${MAX_BACKUP_CHARACTERS}).`,
+      ],
+    };
+  }
+
+  if (Array.isArray(parsed.homebrew) && parsed.homebrew.length > MAX_BACKUP_HOMEBREW) {
+    return {
+      ok: false,
+      errors: [
+        `Backup contains too many homebrew entries (${parsed.homebrew.length}; maximum ${MAX_BACKUP_HOMEBREW}).`,
       ],
     };
   }

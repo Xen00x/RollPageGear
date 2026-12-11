@@ -230,6 +230,64 @@ describe('restAndHp', () => {
       expect(result.nextState.usedSpellSlots['1']).toBe(2);
     });
 
+    it('recovers only 1 expended use on Short Rest for 2024 Fighter Second Wind (0/2 -> 1/2 -> 2/2) and all on Long Rest', () => {
+      const state0 = makeState({
+        resourceUses: { second_wind: 2, action_surge: 1 },
+      });
+      const sheet0 = makeSheet({
+        edition: '2024',
+        resources: [
+          {
+            id: 'second_wind',
+            name: 'Second Wind',
+            max: 2,
+            used: 2,
+            remaining: 0,
+            recharge: 'short',
+            shortRestRecover: 1,
+            sourceLabel: 'Fighter',
+          },
+          {
+            id: 'action_surge',
+            name: 'Action Surge',
+            max: 1,
+            used: 1,
+            remaining: 0,
+            recharge: 'short',
+            sourceLabel: 'Fighter',
+          },
+        ],
+      });
+
+      // First Short Rest: Second Wind 0/2 -> 1/2 (used: 2 -> 1), Action Surge 0/1 -> 1/1
+      const afterShort1 = applyShortRestToState(state0, sheet0, {});
+      expect(afterShort1.nextState.resourceUses?.second_wind).toBe(1);
+      expect(afterShort1.nextState.resourceUses?.action_surge).toBe(0);
+
+      // Second Short Rest: Second Wind 1/2 -> 2/2 (used: 1 -> 0)
+      const sheet1 = makeSheet({
+        edition: '2024',
+        resources: [
+          {
+            id: 'second_wind',
+            name: 'Second Wind',
+            max: 2,
+            used: 1,
+            remaining: 1,
+            recharge: 'short',
+            shortRestRecover: 1,
+            sourceLabel: 'Fighter',
+          },
+        ],
+      });
+      const afterShort2 = applyShortRestToState(afterShort1.nextState, sheet1, {});
+      expect(afterShort2.nextState.resourceUses?.second_wind).toBe(0);
+
+      // Long Rest from 0/2 recovers all expended uses (used -> 0)
+      const afterLong = applyLongRestToState(state0, sheet0);
+      expect(afterLong.nextState.resourceUses).toEqual({});
+    });
+
     it('resets short-rest resources while preserving long-rest resources', () => {
       const state = makeState({
         resourceUses: {

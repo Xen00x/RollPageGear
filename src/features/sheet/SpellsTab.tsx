@@ -1174,7 +1174,7 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                                 type="button"
                                 onClick={() => void api.togglePreparedSpell(spell.id)}
                                 aria-pressed={true}
-                                aria-label={`Unprepare ${spell.name}`}
+                                aria-label={`Prepared — Unprepare ${spell.name}`}
                                 className="fantasy-btn-primary inline-flex min-h-[44px] items-center gap-1 rounded-[2px] px-3 text-xs font-bold transition-all touch-manipulation active:scale-[0.97]"
                               >
                                 <Check className="h-3.5 w-3.5" />
@@ -1194,7 +1194,7 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                               <button
                                 type="button"
                                 onClick={() => void api.toggleKnownSpell?.(spell.id)}
-                                aria-label={`Remove ${spell.name} (${spell.source}) from ${knownTabLabel}`}
+                                aria-label={`${inBookLabel} — Remove ${spell.name} (${spell.source}) from ${knownTabLabel}`}
                                 title={`Remove from ${knownTabLabel}`}
                                 className="fantasy-btn-iron inline-flex min-h-[44px] items-center px-2.5 text-xs text-[var(--fantasy-gold)] transition-colors touch-manipulation"
                               >
@@ -1218,7 +1218,7 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                                   spell.id,
                                 )
                               }
-                              aria-label={`Replace ${spell.name} (${existingVariant.source}) with ${spell.source} version`}
+                              aria-label={`Use ${spell.source} — Replace ${spell.name} (${existingVariant.source})`}
                               className="fantasy-btn-iron inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-[2px] px-2.5 text-[11px] font-semibold text-[var(--fantasy-gold)] transition-all touch-manipulation active:scale-[0.97]"
                             >
                               <span>Use {spell.source}</span>
@@ -1227,7 +1227,7 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                             <button
                               type="button"
                               disabled
-                              aria-label={`Cannot learn ${spell.name} (${spell.source}): ${isCantrip ? 'cantrip' : 'known spell'} limit reached`}
+                              aria-label={`Limit Full — Cannot learn ${spell.name} (${spell.source}): ${isCantrip ? 'cantrip' : 'known spell'} limit reached`}
                               className="fantasy-btn-iron inline-flex min-h-[44px] shrink-0 items-center px-2.5 text-[11px] opacity-45"
                             >
                               Limit Full

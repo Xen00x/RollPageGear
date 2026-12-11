@@ -53,6 +53,11 @@ export interface BuildCompendiumOptions {
    * Optional path to write a single self-contained importable pack JSON file.
    */
   packOutFile?: string;
+  /**
+   * Whether to fall back to the small built-in demo dataset when `rawDir` is missing.
+   * Defaults to true for programmatic/unit-test callers; CLI sets this to false unless `--demo` is passed.
+   */
+  allowDemoFallback?: boolean;
 }
 
 const SRD_CORE_SOURCES = new Set(['PHB', 'XPHB', 'DMG', 'XDMG', 'MM', 'XMM']);
@@ -139,6 +144,14 @@ const SRD_PI_REPLACEMENTS: ReadonlyArray<readonly [RegExp, string]> = [
     /,\s*or perhaps to take the Oathbreaker paladin option that appears in the Dungeon Master's Guide/gi,
     '',
   ],
+  // Replace XPHB Wish flavor ("City of Sigil" / "Lady of Pain") with official SRD 5.2 wording
+  [
+    /If your wish would undo the multiverse itself,\s*threaten the City of Sigil,\s*or affect the Lady of Pain in any way,\s*you see an image of her in your mind for a moment;\s*she shakes her head,\s*and your wish fails\./gi,
+    'If your wish would undo the multiverse itself, the spell fails.',
+  ],
+  // Replace non-SRD Slaad references in Iron Flask tables
+  [/\{@creature\s+Red Slaad(?:\|[^}]*)?\}/gi, 'Planar Outsider'],
+  [/\bSlaad\s*\(any\)/gi, 'Planar Outsider (any)'],
 ];
 
 function isNonSrdEntryNode(node: unknown): boolean {
@@ -602,16 +615,12 @@ function buildDatasetFromRaw(
   const featIdResolver = (featName: string, edition: Edition): string | undefined =>
     featLookup.get(`${featName.toLowerCase()}|${edition}`);
 
-  const SRD_CORE_CLASSES = new Set([
-    'Barbarian',
+  const SRD_SPELL_CLASSES = new Set([
     'Bard',
     'Cleric',
     'Druid',
-    'Fighter',
-    'Monk',
     'Paladin',
     'Ranger',
-    'Rogue',
     'Sorcerer',
     'Warlock',
     'Wizard',
@@ -623,7 +632,7 @@ function buildDatasetFromRaw(
     srdOnly
       ? {
           ...sp,
-          classes: sp.classes.filter((clsName) => SRD_CORE_CLASSES.has(clsName)),
+          classes: sp.classes.filter((clsName) => SRD_SPELL_CLASSES.has(clsName)),
         }
       : sp,
   );
@@ -690,7 +699,13 @@ export async function buildCompendium(
   const filterOfficialOnly = options.filterOfficialOnly ?? false;
   const srdOnly = options.srdOnly ?? false;
 
+  const allowDemoFallback = options.allowDemoFallback ?? true;
   const rawBundle = await loadRawCompendium(rawDir);
+  if (!rawBundle && !allowDemoFallback) {
+    throw new Error(
+      `Raw compendium directory not found or empty at "${rawDir}". Aborting to protect existing "${outDir}". Pass --demo if you explicitly want to generate the fallback demo dataset.`,
+    );
+  }
   const rawDataset = rawBundle
     ? buildDatasetFromRaw(rawBundle, filterOfficialOnly, srdOnly)
     : createDemoDataset();

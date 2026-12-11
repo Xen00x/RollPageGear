@@ -63,6 +63,7 @@ export interface ActiveCharacterApi {
   updateCurrency: (currency: CharacterRecord['state']['currency']) => Promise<void>;
   toggleHeroicInspiration?: () => Promise<void>;
   toggleResourceUse?: (resourceId: string, pipIndex: number, max: number) => Promise<void>;
+  adjustResourceRemaining?: (resourceId: string, delta: number, max: number) => Promise<void>;
   deleteCharacter: (id: string) => Promise<void>;
 }
 
@@ -661,6 +662,33 @@ export function useActiveCharacter(): ActiveCharacterApi {
     [updateState],
   );
 
+  const adjustResourceRemaining = React.useCallback(
+    async (resourceId: string, delta: number, max: number) => {
+      const safeMax = Math.max(0, Math.floor(max));
+      await updateState((prev) => {
+        const prevUses = prev.resourceUses ?? {};
+        const currentUsed = Math.min(
+          safeMax,
+          Math.max(0, prevUses[resourceId] ?? 0),
+        );
+        const currentRemaining = safeMax - currentUsed;
+        const nextRemaining = Math.min(
+          safeMax,
+          Math.max(0, currentRemaining + Math.trunc(delta)),
+        );
+        const nextUsed = safeMax - nextRemaining;
+        return {
+          ...prev,
+          resourceUses: {
+            ...prevUses,
+            [resourceId]: nextUsed,
+          },
+        };
+      });
+    },
+    [updateState],
+  );
+
   const deleteCharacter = React.useCallback(
     async (id: string) => {
       await userDb.characters.delete(id);
@@ -716,6 +744,7 @@ export function useActiveCharacter(): ActiveCharacterApi {
     updateCurrency,
     toggleHeroicInspiration,
     toggleResourceUse,
+    adjustResourceRemaining,
     deleteCharacter,
   };
 }
