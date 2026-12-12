@@ -11,6 +11,7 @@ import {
   DrawerHeader,
   DrawerTitle,
 } from '@/components/ui/drawer';
+import { GENERATED_RUNTIME_LICENSES } from '@/generated/runtimeLicenses';
 
 declare const __APP_BUILD_SHA__: string | undefined;
 declare const __APP_VERSION__: string | undefined;
@@ -21,28 +22,31 @@ export interface LicensesSheetProps {
   onOpenChange: (open: boolean) => void;
 }
 
-const RUNTIME_LIBRARIES: ReadonlyArray<{
-  name: string;
-  license: string;
-  author: string;
-}> = [
-  { name: 'react & react-dom (19.3.1)', license: 'MIT', author: 'Meta Platforms, Inc.' },
-  { name: 'lucide-react (0.483.0)', license: 'ISC', author: 'Lucide Contributors' },
-  { name: 'dexie (4.4.7) & dexie-react-hooks (1.1.7)', license: 'Apache-2.0', author: 'David Fahlander' },
-  { name: 'minisearch (7.2.0)', license: 'MIT', author: 'Luca Ongaro' },
-  { name: 'zustand (5.1.0)', license: 'MIT', author: 'Poimandres' },
-  { name: 'zod (4.6.7)', license: 'MIT', author: 'Colin McDonnell' },
-  { name: 'vaul (1.1.2)', license: 'MIT', author: 'Emil Kowalski' },
-  { name: '@radix-ui/react-slot (1.5.3)', license: 'MIT', author: 'WorkOS / Radix UI' },
-  { name: 'class-variance-authority (0.7.1)', license: 'Apache-2.0', author: 'Joe Bell' },
-  { name: 'clsx (2.1.1)', license: 'MIT', author: 'Luke Edwards' },
-  { name: 'tailwind-merge (3.7.3)', license: 'MIT', author: 'Dany Castillo' },
-  {
-    name: 'Workbox (core, precaching, routing, strategies 7.4.1)',
-    license: 'MIT',
-    author: 'Google LLC',
-  },
-];
+const PACKAGE_AUTHORS: Readonly<Record<string, string>> = {
+  react: 'Meta Platforms, Inc.',
+  'react-dom': 'Meta Platforms, Inc.',
+  'lucide-react': 'Lucide Contributors',
+  dexie: 'David Fahlander',
+  'dexie-react-hooks': 'David Fahlander',
+  minisearch: 'Luca Ongaro',
+  zustand: 'Poimandres',
+  zod: 'Colin McDonnell',
+  vaul: 'Emil Kowalski',
+  '@radix-ui/react-slot': 'WorkOS / Radix UI',
+  'class-variance-authority': 'Joe Bell',
+  clsx: 'Luke Edwards',
+  'tailwind-merge': 'Dany Castillo',
+  'workbox-core': 'Google LLC',
+  'workbox-precaching': 'Google LLC',
+  'workbox-routing': 'Google LLC',
+  'workbox-strategies': 'Google LLC',
+};
+
+const RUNTIME_LIBRARIES = GENERATED_RUNTIME_LICENSES.map((entry) => ({
+  name: `${entry.name} (${entry.version})`,
+  license: entry.license,
+  author: PACKAGE_AUTHORS[entry.name] ?? 'Open-Source Contributors',
+}));
 
 export function LicensesSheet({
   open,

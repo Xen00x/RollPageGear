@@ -322,8 +322,16 @@ export async function convertUserLibraryFiles(
 
     if (lowerName.endsWith('.zip') || isZipBuffer(input.bytes)) {
       onProgress?.(`Extracting ${input.name}`, 10);
+      const remainingUncompressedBytes = Math.max(
+        0,
+        limits.maxTotalUncompressedBytes - cumulativeBytes,
+      );
       const extracted = await readZipEntriesSafely(input.bytes, {
-        limits,
+        limits: {
+          ...limits,
+          maxTotalUncompressedBytes: remainingUncompressedBytes,
+          maxSingleFileBytes: Math.min(limits.maxSingleFileBytes, remainingUncompressedBytes),
+        },
         signal,
         shouldExtract: (entryPath) => {
           const isJson = entryPath.toLowerCase().endsWith('.json');
@@ -417,6 +425,7 @@ export async function convertUserLibraryFiles(
     } catch (err) {
       throw new Error(
         `Invalid JSON syntax in "${entry.path}": ${err instanceof Error ? err.message : 'parse error'}.`,
+        { cause: err },
       );
     }
 

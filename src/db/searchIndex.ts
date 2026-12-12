@@ -117,7 +117,13 @@ function stripInlineTags(text: string): string {
   });
 }
 
-function collectEntryStrings(node: EntryNode, out: string[]): void {
+const MAX_ENTRY_DEPTH = 24;
+
+function collectEntryStrings(node: EntryNode, out: string[], depth = 0): void {
+  if (depth >= MAX_ENTRY_DEPTH) {
+    return;
+  }
+
   if (typeof node === 'string') {
     const cleaned = stripInlineTags(node).trim();
     if (cleaned) {
@@ -140,33 +146,33 @@ function collectEntryStrings(node: EntryNode, out: string[]): void {
   }
 
   if ('entry' in node && node.entry !== undefined) {
-    collectEntryStrings(node.entry, out);
+    collectEntryStrings(node.entry, out, depth + 1);
   }
 
   if ('entries' in node && Array.isArray(node.entries)) {
     for (const child of node.entries) {
-      collectEntryStrings(child, out);
+      collectEntryStrings(child, out, depth + 1);
     }
   }
 
   if (node.type === 'list' && 'items' in node && Array.isArray(node.items)) {
     for (const item of node.items) {
       if (typeof item === 'string') {
-        collectEntryStrings(item, out);
+        collectEntryStrings(item, out, depth + 1);
       } else if (typeof item === 'object' && item !== null) {
         if (typeof item.name === 'string' && item.name.trim()) {
           out.push(stripInlineTags(item.name).trim());
         }
         if ('entry' in item && item.entry !== undefined) {
-          collectEntryStrings(item.entry as EntryNode, out);
+          collectEntryStrings(item.entry as EntryNode, out, depth + 1);
         }
         if ('entries' in item && Array.isArray(item.entries)) {
           for (const sub of item.entries as EntryNode[]) {
-            collectEntryStrings(sub, out);
+            collectEntryStrings(sub, out, depth + 1);
           }
         }
         if ('type' in item && item.type !== 'item') {
-          collectEntryStrings(item as EntryNode, out);
+          collectEntryStrings(item as EntryNode, out, depth + 1);
         }
       }
     }
@@ -180,7 +186,7 @@ function collectEntryStrings(node: EntryNode, out: string[]): void {
       const cells = Array.isArray(row) ? row : row.row;
       if (Array.isArray(cells)) {
         for (const cell of cells) {
-          collectEntryStrings(cell, out);
+          collectEntryStrings(cell, out, depth + 1);
         }
       }
     }

@@ -131,6 +131,131 @@ function clampInt(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, Math.floor(value)));
 }
 
+const CONCENTRATION_BREAKING_CONDITIONS = new Set([
+  'incapacitated',
+  'unconscious',
+  'paralyzed',
+  'petrified',
+  'stunned',
+]);
+
+const KNOWN_ATTUNEMENT_CLASS_PATTERNS: ReadonlyArray<{
+  name: string;
+  regex: RegExp;
+}> = [
+  'barbarian',
+  'bard',
+  'cleric',
+  'druid',
+  'fighter',
+  'monk',
+  'paladin',
+  'ranger',
+  'rogue',
+  'sorcerer',
+  'warlock',
+  'wizard',
+  'artificer',
+].map((name) => ({ name, regex: new RegExp(`\\b${name}\\b`, 'i') }));
+
+function meetsItemAttunementPrereq(
+  item: CompendiumItem,
+  character: CharacterRecord,
+  ctx: CompendiumContext,
+  sheet: ComputedCharacterSheet | null,
+): boolean {
+  if (typeof item.attunement !== 'string' || item.attunement.trim().length === 0) {
+    return true;
+  }
+  const req = item.attunement.trim().toLowerCase();
+  const requiredClasses = KNOWN_ATTUNEMENT_CLASS_PATTERNS.filter((entry) =>
+    entry.regex.test(req),
+  ).map((entry) => entry.name);
+  if (requiredClasses.length > 0) {
+    const charClasses = new Set(
+      character.choices.classes.map(
+        (c) => (ctx.classes[c.classId]?.name ?? c.classId.split('_')[0] ?? '').trim().toLowerCase(),
+      ),
+    );
+    return requiredClasses.some((cls) => charClasses.has(cls));
+  }
+  if (/\bspellcaster\b/i.test(req)) {
+    return (sheet?.spellcasting.classes.length ?? 0) > 0;
+  }
+  return true;
+}
+
+function buildCompendiumContextKey(character: CharacterRecord | null): string {
+  if (!character) return '';
+  return JSON.stringify({
+    id: character.id,
+    edition: character.edition,
+    rulesMode: character.rulesConfig.rulesMode ?? 'strict',
+    speciesId: character.choices.speciesId,
+    backgroundId: character.choices.backgroundId,
+    classes: character.choices.classes.map((c) => [c.classId, c.subclassId ?? '', c.level]),
+    itemIds: character.choices.inventory.map((e) => e.itemId ?? ''),
+    selections: character.choices.selections,
+    preparedSpellIds: character.choices.preparedSpellIds,
+    knownSpellIds: character.choices.knownSpellIds ?? null,
+  });
+}
+
+function applyStrictEquipConflicts(
+  inventory: readonly InventoryEntry[],
+  targetId: string,
+  targetEquipped: boolean,
+  isStrict: boolean,
+  itemsById: Readonly<Record<string, CompendiumItem>>,
+): { nextInventory: InventoryEntry[]; unequippedNames: string[] } {
+  const targetEntry = inventory.find((e) => e.id === targetId);
+  if (!targetEntry) {
+    return { nextInventory: [...inventory], unequippedNames: [] };
+  }
+  const targetComp = targetEntry.itemId ? itemsById[targetEntry.itemId] : undefined;
+  const targetIsArmor = targetComp?.type === 'armor';
+  const targetIsShield =
+    targetComp?.type === 'shield' || targetComp?.armor?.category === 'shield';
+  const targetIsTwoHanded =
+    targetComp?.type === 'weapon' &&
+    Boolean(targetComp.weapon?.properties.some((p) => p.toLowerCase() === 'two-handed'));
+
+  const unequippedNames: string[] = [];
+  const nextInventory = inventory.map((entry) => {
+    if (entry.id === targetId) {
+      return { ...entry, equipped: targetEquipped };
+    }
+    if (!targetEquipped || !isStrict || !entry.equipped) return entry;
+    const otherItem = entry.itemId ? itemsById[entry.itemId] : undefined;
+    if (!otherItem) return entry;
+    // RAW: Cannot wear multiple suits of armor, multiple shields, or Shield + Two-Handed weapon
+    if (targetIsArmor && otherItem.type === 'armor') {
+      unequippedNames.push(entry.name);
+      return { ...entry, equipped: false };
+    }
+    if (
+      targetIsShield &&
+      (otherItem.type === 'shield' ||
+        otherItem.armor?.category === 'shield' ||
+        (otherItem.type === 'weapon' &&
+          otherItem.weapon?.properties.some((p) => p.toLowerCase() === 'two-handed')))
+    ) {
+      unequippedNames.push(entry.name);
+      return { ...entry, equipped: false };
+    }
+    if (
+      targetIsTwoHanded &&
+      (otherItem.type === 'shield' || otherItem.armor?.category === 'shield')
+    ) {
+      unequippedNames.push(entry.name);
+      return { ...entry, equipped: false };
+    }
+    return entry;
+  });
+
+  return { nextInventory, unequippedNames };
+}
+
 /**
  * React hook managing the active character from `dnd_user_data`,
  * loading its read-only `CompendiumContext` from `dnd_compendium`,
@@ -141,6 +266,7 @@ export function useActiveCharacter(): ActiveCharacterApi {
   const setActiveCharacterId = useAppStore((s) => s.setActiveCharacterId);
   const manifestHash = useAppStore((s) => s.manifest?.contentHash ?? '');
   const syncStatus = useAppStore((s) => s.syncStatus);
+  const compendiumRevision = useAppStore((s) => s.compendiumRevision);
 
   const liveCharacters = useLiveQuery(
     () => userDb.characters.orderBy('updatedAt').reverse().toArray(),
@@ -186,8 +312,16 @@ export function useActiveCharacter(): ActiveCharacterApi {
   }>({ characterId: null, ctx: EMPTY_COMPENDIUM_CONTEXT });
   const [isCtxLoading, setIsCtxLoading] = React.useState<boolean>(false);
 
+  const compendiumContextKey = React.useMemo(
+    () => buildCompendiumContextKey(character),
+    [character],
+  );
+  const latestCharacterRef = React.useRef<CharacterRecord | null>(character);
+  latestCharacterRef.current = character;
+
   React.useEffect(() => {
-    if (!character) {
+    const currentCharacter = latestCharacterRef.current;
+    if (!currentCharacter || !compendiumContextKey) {
       setCtxState({ characterId: null, ctx: EMPTY_COMPENDIUM_CONTEXT });
       setIsCtxLoading(false);
       return;
@@ -195,9 +329,9 @@ export function useActiveCharacter(): ActiveCharacterApi {
 
     let cancelled = false;
     setIsCtxLoading(true);
-    const targetId = character.id;
+    const targetId = currentCharacter.id;
 
-    void loadCompendiumContext(character, compendiumDb)
+    void loadCompendiumContext(currentCharacter, compendiumDb)
       .then((loaded) => {
         if (!cancelled) {
           setCtxState({ characterId: targetId, ctx: loaded });
@@ -214,7 +348,7 @@ export function useActiveCharacter(): ActiveCharacterApi {
     return () => {
       cancelled = true;
     };
-  }, [character, manifestHash, syncStatus]);
+  }, [compendiumContextKey, manifestHash, syncStatus, compendiumRevision]);
 
   // Never pair a newly selected character with the previous character's CompendiumContext
   const ctx =
@@ -256,6 +390,7 @@ export function useActiveCharacter(): ActiveCharacterApi {
         const latest = await userDb.characters.get(characterId);
         if (!latest) return null;
         const next = mutator(latest);
+        if (next === latest) return latest;
         const stamped: CharacterRecord = {
           ...next,
           updatedAt: Date.now(),
@@ -519,57 +654,6 @@ export function useActiveCharacter(): ActiveCharacterApi {
     [updateChoices],
   );
 
-const CONCENTRATION_BREAKING_CONDITIONS = new Set([
-  'incapacitated',
-  'unconscious',
-  'paralyzed',
-  'petrified',
-  'stunned',
-]);
-
-const KNOWN_ATTUNEMENT_CLASSES = [
-  'barbarian',
-  'bard',
-  'cleric',
-  'druid',
-  'fighter',
-  'monk',
-  'paladin',
-  'ranger',
-  'rogue',
-  'sorcerer',
-  'warlock',
-  'wizard',
-  'artificer',
-] as const;
-
-function meetsItemAttunementPrereq(
-  item: CompendiumItem,
-  character: CharacterRecord,
-  ctx: CompendiumContext,
-  sheet: ComputedCharacterSheet | null,
-): boolean {
-  if (typeof item.attunement !== 'string' || item.attunement.trim().length === 0) {
-    return true;
-  }
-  const req = item.attunement.trim().toLowerCase();
-  const requiredClasses = KNOWN_ATTUNEMENT_CLASSES.filter((cls) =>
-    new RegExp(`\\b${cls}\\b`, 'i').test(req),
-  );
-  if (requiredClasses.length > 0) {
-    const charClasses = new Set(
-      character.choices.classes.map(
-        (c) => (ctx.classes[c.classId]?.name ?? c.classId.split('_')[0] ?? '').trim().toLowerCase(),
-      ),
-    );
-    return requiredClasses.some((cls) => charClasses.has(cls));
-  }
-  if (/\bspellcaster\b/i.test(req)) {
-    return (sheet?.spellcasting.classes.length ?? 0) > 0;
-  }
-  return true;
-}
-
   const toggleCondition = React.useCallback(
     async (conditionKey: string) => {
       const normalized = conditionKey.trim().toLowerCase();
@@ -765,47 +849,14 @@ function meetsItemAttunementPrereq(
         didEquip = willEquip;
         equippedItemName = targetEntry.name;
         const isStrict = getRulesMode(prev) === 'strict';
-        const targetItem = targetEntry.itemId ? ctx.items[targetEntry.itemId] : undefined;
-        const targetIsArmor = targetItem?.type === 'armor';
-        const targetIsShield =
-          targetItem?.type === 'shield' || targetItem?.armor?.category === 'shield';
-        const targetIsTwoHanded =
-          targetItem?.type === 'weapon' &&
-          Boolean(
-            targetItem.weapon?.properties.some((p) => p.toLowerCase() === 'two-handed'),
-          );
-
-        const nextInventory = prev.choices.inventory.map((entry) => {
-          if (entry.id === inventoryEntryId) {
-            return { ...entry, equipped: willEquip };
-          }
-          if (!willEquip || !isStrict || !entry.equipped) return entry;
-          const otherItem = entry.itemId ? ctx.items[entry.itemId] : undefined;
-          if (!otherItem) return entry;
-          // RAW: Cannot wear multiple suits of armor, multiple shields, or Shield + Two-Handed weapon
-          if (targetIsArmor && otherItem.type === 'armor') {
-            unequippedNames.push(entry.name);
-            return { ...entry, equipped: false };
-          }
-          if (
-            targetIsShield &&
-            (otherItem.type === 'shield' ||
-              otherItem.armor?.category === 'shield' ||
-              (otherItem.type === 'weapon' &&
-                otherItem.weapon?.properties.some((p) => p.toLowerCase() === 'two-handed')))
-          ) {
-            unequippedNames.push(entry.name);
-            return { ...entry, equipped: false };
-          }
-          if (
-            targetIsTwoHanded &&
-            (otherItem.type === 'shield' || otherItem.armor?.category === 'shield')
-          ) {
-            unequippedNames.push(entry.name);
-            return { ...entry, equipped: false };
-          }
-          return entry;
-        });
+        const { nextInventory, unequippedNames: removed } = applyStrictEquipConflicts(
+          prev.choices.inventory,
+          inventoryEntryId,
+          willEquip,
+          isStrict,
+          ctx.items,
+        );
+        unequippedNames.push(...removed);
 
         return {
           ...prev,
@@ -934,51 +985,19 @@ function meetsItemAttunementPrereq(
         let workingList = [...list];
         if (equipChanged) {
           const isStrict = getRulesMode(prev) === 'strict';
-          const targetComp = sourceEntry.itemId ? ctx.items[sourceEntry.itemId] : undefined;
-          const targetIsArmor = targetComp?.type === 'armor';
-          const targetIsShield =
-            targetComp?.type === 'shield' || targetComp?.armor?.category === 'shield';
-          const targetIsTwoHanded =
-            targetComp?.type === 'weapon' &&
-            targetComp.weapon?.properties.some((p) => p.toLowerCase() === 'two-handed');
-
           if (desiredEquipped) {
             didEquip = true;
             equippedItemName = sourceEntry.name;
           }
-
-          workingList = workingList.map((entry) => {
-            if (entry.id === sourceId) {
-              return { ...entry, equipped: desiredEquipped };
-            }
-            if (!desiredEquipped || !isStrict || !entry.equipped) return entry;
-            const otherItem = entry.itemId ? ctx.items[entry.itemId] : undefined;
-            if (!otherItem) return entry;
-            if (targetIsArmor && otherItem.type === 'armor') {
-              unequippedNames.push(entry.name);
-              return { ...entry, equipped: false };
-            }
-            if (
-              targetIsShield &&
-              (otherItem.type === 'shield' ||
-                otherItem.armor?.category === 'shield' ||
-                (otherItem.type === 'weapon' &&
-                  otherItem.weapon?.properties.some(
-                    (p) => p.toLowerCase() === 'two-handed',
-                  )))
-            ) {
-              unequippedNames.push(entry.name);
-              return { ...entry, equipped: false };
-            }
-            if (
-              targetIsTwoHanded &&
-              (otherItem.type === 'shield' || otherItem.armor?.category === 'shield')
-            ) {
-              unequippedNames.push(entry.name);
-              return { ...entry, equipped: false };
-            }
-            return entry;
-          });
+          const { nextInventory, unequippedNames: removed } = applyStrictEquipConflicts(
+            workingList,
+            sourceId,
+            desiredEquipped,
+            isStrict,
+            ctx.items,
+          );
+          unequippedNames.push(...removed);
+          workingList = nextInventory;
         }
 
         const currentIdx = workingList.findIndex((e) => e.id === sourceId);
@@ -1297,8 +1316,12 @@ function meetsItemAttunementPrereq(
     async (id: string): Promise<CharacterRecord | null> => {
       const source = await userDb.characters.get(id);
       if (!source) return null;
+      const baseClone: CharacterRecord =
+        typeof structuredClone === 'function'
+          ? structuredClone(source)
+          : (JSON.parse(JSON.stringify(source)) as CharacterRecord);
       const cloned: CharacterRecord = {
-        ...(JSON.parse(JSON.stringify(source)) as CharacterRecord),
+        ...baseClone,
         id: generateInventoryEntryId(),
         name: `${source.name} (Copy)`,
         updatedAt: Date.now(),
@@ -1314,6 +1337,11 @@ function meetsItemAttunementPrereq(
   const deleteCharacter = React.useCallback(
     async (id: string) => {
       await userDb.characters.delete(id);
+      await userDb.rollHistory
+        .where('characterId')
+        .equals(id)
+        .delete()
+        .catch(() => undefined);
       const remaining = await userDb.characters
         .orderBy('updatedAt')
         .reverse()
@@ -1334,55 +1362,108 @@ function meetsItemAttunementPrereq(
   const isLoading =
     liveCharacters === undefined || (character !== null && isCtxLoading);
 
-  return {
-    character,
-    characters,
-    ctx,
-    sheet,
-    pendingChoices,
-    validation,
-    isLoading,
-    selectCharacter,
-    updateState,
-    updateChoices,
-    applyDamage,
-    applyHeal,
-    setTempHp,
-    setWeaponAbilityOverride,
-    updateTurnState,
-    resetTurnState,
-    setRulesMode,
-    updateRulesConfig,
-    toggleSpellSlot,
-    expendSpellSlot,
-    togglePreparedSpell,
-    toggleKnownSpell,
-    replaceKnownSpellVariant,
-    toggleCondition,
-    setExhaustionLevel,
-    toggleActiveToggle,
-    setDeathSaves,
-    performShortRest,
-    performLongRest,
-    toggleEquipItem,
-    toggleAttuneItem,
-    setItemQuantity,
-    removeInventoryItem,
-    reorderInventoryItem,
-    addCompendiumItem,
-    addCustomItem,
-    toggleEquipCustomItem,
-    setCustomItemQuantity,
-    removeCustomItem,
-    reorderCustomItem,
-    addCustomSpell,
-    removeCustomSpell,
-    updateNotes,
-    updateCurrency,
-    toggleHeroicInspiration,
-    toggleResourceUse,
-    adjustResourceRemaining,
-    duplicateCharacter,
-    deleteCharacter,
-  };
+  return React.useMemo(
+    () => ({
+      character,
+      characters,
+      ctx,
+      sheet,
+      pendingChoices,
+      validation,
+      isLoading,
+      selectCharacter,
+      updateState,
+      updateChoices,
+      applyDamage,
+      applyHeal,
+      setTempHp,
+      setWeaponAbilityOverride,
+      updateTurnState,
+      resetTurnState,
+      setRulesMode,
+      updateRulesConfig,
+      toggleSpellSlot,
+      expendSpellSlot,
+      togglePreparedSpell,
+      toggleKnownSpell,
+      replaceKnownSpellVariant,
+      toggleCondition,
+      setExhaustionLevel,
+      toggleActiveToggle,
+      setDeathSaves,
+      performShortRest,
+      performLongRest,
+      toggleEquipItem,
+      toggleAttuneItem,
+      setItemQuantity,
+      removeInventoryItem,
+      reorderInventoryItem,
+      addCompendiumItem,
+      addCustomItem,
+      toggleEquipCustomItem,
+      setCustomItemQuantity,
+      removeCustomItem,
+      reorderCustomItem,
+      addCustomSpell,
+      removeCustomSpell,
+      updateNotes,
+      updateCurrency,
+      toggleHeroicInspiration,
+      toggleResourceUse,
+      adjustResourceRemaining,
+      duplicateCharacter,
+      deleteCharacter,
+    }),
+    [
+      character,
+      characters,
+      ctx,
+      sheet,
+      pendingChoices,
+      validation,
+      isLoading,
+      selectCharacter,
+      updateState,
+      updateChoices,
+      applyDamage,
+      applyHeal,
+      setTempHp,
+      setWeaponAbilityOverride,
+      updateTurnState,
+      resetTurnState,
+      setRulesMode,
+      updateRulesConfig,
+      toggleSpellSlot,
+      expendSpellSlot,
+      togglePreparedSpell,
+      toggleKnownSpell,
+      replaceKnownSpellVariant,
+      toggleCondition,
+      setExhaustionLevel,
+      toggleActiveToggle,
+      setDeathSaves,
+      performShortRest,
+      performLongRest,
+      toggleEquipItem,
+      toggleAttuneItem,
+      setItemQuantity,
+      removeInventoryItem,
+      reorderInventoryItem,
+      addCompendiumItem,
+      addCustomItem,
+      toggleEquipCustomItem,
+      setCustomItemQuantity,
+      removeCustomItem,
+      reorderCustomItem,
+      addCustomSpell,
+      removeCustomSpell,
+      updateNotes,
+      updateCurrency,
+      toggleHeroicInspiration,
+      toggleResourceUse,
+      adjustResourceRemaining,
+      duplicateCharacter,
+      deleteCharacter,
+    ],
+  );
 }

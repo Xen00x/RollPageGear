@@ -65,7 +65,7 @@ function makeTestCharacter(overrides?: Partial<CharacterRecord>): CharacterRecor
 }
 
 describe('UI/UX and Full-Pack ETL regressions', () => {
-  it('renders CharacterSwitcherSheet as a top drawer with max HP and Duplicate button', () => {
+  it('renders CharacterSwitcherSheet as a top drawer with max HP and Duplicate button', async () => {
     const hero = makeTestCharacter();
     const onDuplicate = vi.fn();
 
@@ -86,7 +86,10 @@ describe('UI/UX and Full-Pack ETL regressions', () => {
     expect(screen.getByText('20/28 HP')).toBeTruthy();
 
     const dupBtn = screen.getByRole('button', { name: 'Duplicate Aldric' });
-    fireEvent.click(dupBtn);
+    await act(async () => {
+      fireEvent.click(dupBtn);
+      await Promise.resolve();
+    });
     expect(onDuplicate).toHaveBeenCalledWith('hero-1');
   });
 
@@ -135,7 +138,7 @@ describe('UI/UX and Full-Pack ETL regressions', () => {
     expect(screen.getByText('Critical (19)!')).toBeTruthy();
   });
 
-  it('supports Resist (1/2) damage and Roll Death Save button in HpManagerSheet', () => {
+  it('supports Resist (1/2) damage and Roll Death Save button in HpManagerSheet', async () => {
     const onDamage = vi.fn();
     const onHeal = vi.fn();
     const onSetDeathSaves = vi.fn();
@@ -159,7 +162,10 @@ describe('UI/UX and Full-Pack ETL regressions', () => {
 
     const input = screen.getByLabelText(/Damage Amount/i);
     fireEvent.change(input, { target: { value: '15' } });
-    fireEvent.click(screen.getByRole('button', { name: /½ Resist \(7\)/i }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /½ Resist \(7\)/i }));
+      await Promise.resolve();
+    });
     expect(onDamage).toHaveBeenCalledWith(7, { isCriticalHit: false });
 
     rerender(
@@ -179,7 +185,10 @@ describe('UI/UX and Full-Pack ETL regressions', () => {
     );
 
     const rollDeathBtn = screen.getByRole('button', { name: /Roll Death Save/i });
-    fireEvent.click(rollDeathBtn);
+    await act(async () => {
+      fireEvent.click(rollDeathBtn);
+      await Promise.resolve();
+    });
     expect(onSetDeathSaves.mock.calls.length + onHeal.mock.calls.length).toBeGreaterThanOrEqual(1);
   });
 

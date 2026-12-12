@@ -1,22 +1,12 @@
-import { compendiumDb } from '@/db/compendiumDb';
-import {
-  importCompendiumFromRemoteUrl,
-  importCompendiumPackJson,
-  installCompendiumPack,
-  restorePreviousCompendiumLibrary,
-  syncCompendiumDatabase,
-  type CompendiumPackFile,
-} from '@/db/compendiumImporter';
+import type { CompendiumPackFile } from '@/db/compendiumImporter';
 import type {
   CompendiumManifest,
   SearchFilters,
   SearchResultItem,
 } from '@/db/schemas';
-import { CompendiumSearchIndex } from '@/db/searchIndex';
-import {
-  convertUserLibraryFiles,
-  type UserLibraryInputFile,
-  type UserLibraryPreview,
+import type {
+  UserLibraryInputFile,
+  UserLibraryPreview,
 } from '@/features/compendium/userLibraryConverter';
 import type {
   CompendiumWorkerRequest,
@@ -422,31 +412,29 @@ class WorkerCompendiumClient implements CompendiumClient {
   }
 }
 
-class InProcessCompendiumClient implements CompendiumClient {
-  private readonly searchIndex = new CompendiumSearchIndex();
-  private indexBuilt = false;
+class LazyInProcessCompendiumClient implements CompendiumClient {
+  private instancePromise: Promise<CompendiumClient> | null = null;
   private disposed = false;
+
+  private async getClient(): Promise<CompendiumClient> {
+    if (this.disposed) {
+      throw new Error('CompendiumClient has been disposed');
+    }
+    if (!this.instancePromise) {
+      this.instancePromise = import('@/db/inProcessCompendiumClient').then(
+        (m) => new m.InProcessCompendiumClient(),
+      );
+    }
+    return this.instancePromise;
+  }
 
   async sync(options?: {
     baseUrl?: string;
     force?: boolean;
     onProgress?: (progress: SyncProgress) => void;
   }): Promise<SyncResult> {
-    if (this.disposed) {
-      throw new Error('CompendiumClient has been disposed');
-    }
-
-    const result = await syncCompendiumDatabase(compendiumDb, {
-      baseUrl: options?.baseUrl,
-      force: options?.force,
-      onProgress: (stage, percent) => {
-        options?.onProgress?.({ stage, percent });
-      },
-    });
-
-    await this.searchIndex.buildFromDatabase(compendiumDb);
-    this.indexBuilt = true;
-    return result;
+    const client = await this.getClient();
+    return client.sync(options);
   }
 
   async importPack(
@@ -456,22 +444,8 @@ class InProcessCompendiumClient implements CompendiumClient {
       onProgress?: (progress: SyncProgress) => void;
     },
   ): Promise<SyncResult> {
-    if (this.disposed) {
-      throw new Error('CompendiumClient has been disposed');
-    }
-
-    const result = await importCompendiumPackJson(compendiumDb, rawJson, {
-      sourceMeta: options?.label
-        ? { kind: 'local-file', label: options.label }
-        : { kind: 'local-file' },
-      onProgress: (stage, percent) => {
-        options?.onProgress?.({ stage, percent });
-      },
-    });
-
-    await this.searchIndex.buildFromDatabase(compendiumDb);
-    this.indexBuilt = true;
-    return result;
+    const client = await this.getClient();
+    return client.importPack(rawJson, options);
   }
 
   async convertUserFiles(
@@ -482,16 +456,8 @@ class InProcessCompendiumClient implements CompendiumClient {
       onProgress?: (progress: SyncProgress) => void;
     },
   ): Promise<UserLibraryPreview> {
-    if (this.disposed) {
-      throw new Error('CompendiumClient has been disposed');
-    }
-    return convertUserLibraryFiles(files, {
-      label: options?.label,
-      signal: options?.signal,
-      onProgress: (stage, percent) => {
-        options?.onProgress?.({ stage, percent });
-      },
-    });
+    const client = await this.getClient();
+    return client.convertUserFiles(files, options);
   }
 
   async installPreparedPack(
@@ -501,39 +467,16 @@ class InProcessCompendiumClient implements CompendiumClient {
       onProgress?: (progress: SyncProgress) => void;
     },
   ): Promise<SyncResult> {
-    if (this.disposed) {
-      throw new Error('CompendiumClient has been disposed');
-    }
-    const result = await installCompendiumPack(compendiumDb, pack, {
-      sourceMeta: {
-        kind: 'local-file',
-        label: options?.label ?? pack.label ?? 'Custom Local Library',
-      },
-      onProgress: (stage, percent) => {
-        options?.onProgress?.({ stage, percent });
-      },
-    });
-    await this.searchIndex.buildFromDatabase(compendiumDb);
-    this.indexBuilt = true;
-    return result;
+    const client = await this.getClient();
+    return client.installPreparedPack(pack, options);
   }
 
   async restorePreviousLibrary(options?: {
     baseUrl?: string;
     onProgress?: (progress: SyncProgress) => void;
   }): Promise<SyncResult> {
-    if (this.disposed) {
-      throw new Error('CompendiumClient has been disposed');
-    }
-    const result = await restorePreviousCompendiumLibrary(compendiumDb, {
-      baseUrl: options?.baseUrl,
-      onProgress: (stage, percent) => {
-        options?.onProgress?.({ stage, percent });
-      },
-    });
-    await this.searchIndex.buildFromDatabase(compendiumDb);
-    this.indexBuilt = true;
-    return result;
+    const client = await this.getClient();
+    return client.restorePreviousLibrary(options);
   }
 
   async importFromUrl(
@@ -542,42 +485,25 @@ class InProcessCompendiumClient implements CompendiumClient {
       onProgress?: (progress: SyncProgress) => void;
     },
   ): Promise<SyncResult> {
-    if (this.disposed) {
-      throw new Error('CompendiumClient has been disposed');
-    }
-
-    const result = await importCompendiumFromRemoteUrl(compendiumDb, url, {
-      onProgress: (stage, percent) => {
-        options?.onProgress?.({ stage, percent });
-      },
-    });
-
-    await this.searchIndex.buildFromDatabase(compendiumDb);
-    this.indexBuilt = true;
-    return result;
+    const client = await this.getClient();
+    return client.importFromUrl(url, options);
   }
 
   async search(query: string, filters?: SearchFilters): Promise<SearchResponse> {
-    if (this.disposed) {
-      throw new Error('CompendiumClient has been disposed');
-    }
-
-    if (!this.indexBuilt) {
-      await this.searchIndex.buildFromDatabase(compendiumDb);
-      this.indexBuilt = true;
-    }
-
-    return this.searchIndex.search(query, filters);
+    const client = await this.getClient();
+    return client.search(query, filters);
   }
 
   dispose(): void {
     this.disposed = true;
+    void this.instancePromise?.then((client) => client.dispose());
   }
 }
 
 /**
  * Creates a CompendiumClient backed by a Web Worker when available,
- * falling back to an in-process implementation in non-Worker environments (e.g., jsdom tests).
+ * falling back to a lazily imported in-process implementation in non-Worker
+ * environments (e.g., jsdom tests).
  */
 export function createCompendiumClient(): CompendiumClient {
   if (typeof Worker !== 'undefined') {
@@ -587,7 +513,7 @@ export function createCompendiumClient(): CompendiumClient {
     );
     return new WorkerCompendiumClient(worker);
   }
-  return new InProcessCompendiumClient();
+  return new LazyInProcessCompendiumClient();
 }
 
 export const compendiumClient: CompendiumClient = createCompendiumClient();

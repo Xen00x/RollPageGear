@@ -14,6 +14,13 @@ export interface ResolveCopiesOptions {
   allowMissingTarget?: boolean;
 }
 
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const MAX_CLONE_DEPTH = 32;
+const MAX_MODS_PER_FIELD = 64;
+const MAX_MOD_STRING_LENGTH = 512_000;
+const MAX_MOD_ARRAY_LENGTH = 10_000;
+const SAFE_REGEX_FLAGS = new Set(['i', 'm', 's', 'u']);
+
 const SKIP_COPY_METADATA_KEYS = new Set([
   'srd',
   'basicRules',
@@ -32,14 +39,18 @@ function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === 'string');
 }
 
-function deepClone<T>(value: T): T {
+function deepClone<T>(value: T, depth = 0): T {
+  if (depth >= MAX_CLONE_DEPTH) {
+    throw new Error(`Maximum nesting depth (${MAX_CLONE_DEPTH}) exceeded while resolving _copy.`);
+  }
   if (Array.isArray(value)) {
-    return value.map((item) => deepClone(item)) as unknown as T;
+    return value.map((item) => deepClone(item, depth + 1)) as unknown as T;
   }
   if (isRecord(value)) {
     const out: JsonRecord = {};
     for (const [key, val] of Object.entries(value)) {
-      out[key] = deepClone(val);
+      if (FORBIDDEN_KEYS.has(key)) continue;
+      out[key] = deepClone(val, depth + 1);
     }
     return out as T;
   }
@@ -93,21 +104,52 @@ function replaceTextInNode(
   node: unknown,
   pattern: RegExp,
   replacement: string,
+  depth = 0,
 ): unknown {
+  if (depth >= MAX_CLONE_DEPTH) {
+    return node;
+  }
   if (typeof node === 'string') {
-    return node.replace(pattern, replacement);
+    const next = node.replace(pattern, () => replacement);
+    if (next.length > MAX_MOD_STRING_LENGTH) {
+      throw new Error(
+        `Text modification exceeded the safety length limit (${MAX_MOD_STRING_LENGTH} characters).`,
+      );
+    }
+    return next;
   }
   if (Array.isArray(node)) {
-    return node.map((item) => replaceTextInNode(item, pattern, replacement));
+    return node.map((item) => replaceTextInNode(item, pattern, replacement, depth + 1));
   }
   if (isRecord(node)) {
     const updated: JsonRecord = {};
     for (const [key, value] of Object.entries(node)) {
-      updated[key] = replaceTextInNode(value, pattern, replacement);
+      if (FORBIDDEN_KEYS.has(key)) continue;
+      updated[key] = replaceTextInNode(value, pattern, replacement, depth + 1);
     }
     return updated;
   }
   return node;
+}
+
+function sanitizeRegexFlags(rawFlags: unknown): string {
+  const input = typeof rawFlags === 'string' ? rawFlags : '';
+  const deduped = new Set<string>(['g']);
+  for (const ch of input) {
+    if (SAFE_REGEX_FLAGS.has(ch)) {
+      deduped.add(ch);
+    }
+  }
+  return Array.from(deduped).join('');
+}
+
+function assertSafeArrayLength(arr: unknown[]): unknown[] {
+  if (arr.length > MAX_MOD_ARRAY_LENGTH) {
+    throw new Error(
+      `Array modification exceeded the safety length limit (${MAX_MOD_ARRAY_LENGTH} items).`,
+    );
+  }
+  return arr;
 }
 
 function applySingleMod(currentValue: unknown, mod: JsonRecord): unknown {
@@ -130,7 +172,7 @@ function applySingleMod(currentValue: unknown, mod: JsonRecord): unknown {
           next.push(element);
         }
       }
-      return next;
+      return assertSafeArrayLength(next);
     }
 
     case 'appendArr':
@@ -138,13 +180,13 @@ function applySingleMod(currentValue: unknown, mod: JsonRecord): unknown {
       const baseArray = Array.isArray(currentValue) ? [...currentValue] : [];
       const payload = mod.items !== undefined ? mod.items : mod.entries;
       baseArray.push(...toArrayOfItems(payload));
-      return baseArray;
+      return assertSafeArrayLength(baseArray);
     }
 
     case 'prependArr': {
       const baseArray = Array.isArray(currentValue) ? [...currentValue] : [];
       const itemsToPrepend = toArrayOfItems(mod.items);
-      return [...itemsToPrepend, ...baseArray];
+      return assertSafeArrayLength([...itemsToPrepend, ...baseArray]);
     }
 
     case 'removeArr': {
@@ -172,8 +214,7 @@ function applySingleMod(currentValue: unknown, mod: JsonRecord): unknown {
       if (search.length === 0) {
         return currentValue;
       }
-      const rawFlags = typeof mod.flags === 'string' ? mod.flags : 'g';
-      const flags = rawFlags.includes('g') ? rawFlags : `${rawFlags}g`;
+      const flags = sanitizeRegexFlags(mod.flags);
       const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const regex = new RegExp(escaped, flags);
       return replaceTextInNode(currentValue, regex, replacement);
@@ -186,9 +227,11 @@ function applySingleMod(currentValue: unknown, mod: JsonRecord): unknown {
 
 function applyMods(target: JsonRecord, mods: JsonRecord): void {
   for (const [fieldKey, instruction] of Object.entries(mods)) {
-    const instructionList = Array.isArray(instruction)
+    if (FORBIDDEN_KEYS.has(fieldKey)) continue;
+    const rawList = Array.isArray(instruction)
       ? instruction
       : [instruction];
+    const instructionList = rawList.slice(0, MAX_MODS_PER_FIELD);
     let current = target[fieldKey];
     for (const singleMod of instructionList) {
       if (isRecord(singleMod)) {
@@ -211,6 +254,7 @@ function parseCopyReference(rawCopy: unknown): CopyReference | null {
   const preserve: Record<string, boolean> = {};
   if (isRecord(rawCopy._preserve)) {
     for (const [k, v] of Object.entries(rawCopy._preserve)) {
+      if (FORBIDDEN_KEYS.has(k)) continue;
       if (typeof v === 'boolean') {
         preserve[k] = v;
       }
@@ -310,6 +354,7 @@ export function resolveCopies(
 
     const merged: JsonRecord = {};
     for (const [k, v] of Object.entries(resolvedParent)) {
+      if (FORBIDDEN_KEYS.has(k)) continue;
       if (SKIP_COPY_METADATA_KEYS.has(k) && copyRef._preserve?.[k] !== true) {
         continue;
       }
@@ -317,7 +362,7 @@ export function resolveCopies(
     }
 
     for (const [k, v] of Object.entries(record)) {
-      if (k === '_copy') {
+      if (k === '_copy' || FORBIDDEN_KEYS.has(k)) {
         continue;
       }
       merged[k] = deepClone(v);

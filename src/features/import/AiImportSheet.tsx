@@ -106,7 +106,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
   textarea.focus();
   textarea.select();
 
-  let copied = false;
+  let copied: boolean;
   try {
     copied = document.execCommand('copy');
   } catch {
@@ -129,11 +129,24 @@ function buildInitialSelections(items: MatchItem[]): Record<string, string | nul
   return map;
 }
 
+const MAX_AI_IMPORT_FILE_BYTES = 10 * 1024 * 1024;
+
 function tryParseRawJsonObject(rawText: string): unknown {
+  if (rawText.length > MAX_AI_IMPORT_FILE_BYTES) return undefined;
   const trimmed = rawText.trim();
   if (!trimmed) return undefined;
-  const fencedMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
-  const candidate = fencedMatch?.[1] !== undefined ? fencedMatch[1].trim() : trimmed;
+  let candidate = trimmed;
+  const fenceStart = trimmed.indexOf('```');
+  if (fenceStart !== -1) {
+    let bodyStart = fenceStart + 3;
+    if (trimmed.slice(bodyStart, bodyStart + 4).toLowerCase() === 'json') {
+      bodyStart += 4;
+    }
+    const fenceEnd = trimmed.indexOf('```', bodyStart);
+    if (fenceEnd !== -1) {
+      candidate = trimmed.slice(bodyStart, fenceEnd).trim();
+    }
+  }
   try {
     return JSON.parse(candidate) as unknown;
   } catch {
@@ -527,7 +540,12 @@ export function AiImportSheet({
               <label className="block space-y-1 text-sm">Open character JSON
                 <input className="block w-full text-sm" type="file" accept=".json,application/json" onChange={async (event) => {
                   const file = event.target.files?.[0];
+                  event.target.value = '';
                   if (!file) return;
+                  if (file.size > MAX_AI_IMPORT_FILE_BYTES) {
+                    setParseErrors(['Selected file exceeds the 10 MB safety limit.']);
+                    return;
+                  }
                   try { setRawJson(await file.text()); setParseErrors([]); }
                   catch { setParseErrors(['Could not read the selected file.']); }
                 }} />

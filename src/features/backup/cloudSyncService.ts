@@ -490,6 +490,17 @@ export async function pickSyncFile(
   return handle;
 }
 
+const MAX_SYNC_FILE_BYTES = 50 * 1024 * 1024;
+
+function isNotFoundError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'name' in error &&
+    error.name === 'NotFoundError'
+  );
+}
+
 export async function writeBackupToLinkedFile(
   handle: SyncFileHandle,
   db: UserDataDB = userDb,
@@ -507,8 +518,18 @@ export async function writeBackupToLinkedFile(
         null;
       try {
         existingFile = await readBackupFromLinkedFile(handle);
-      } catch {
-        // Brand-new or unreadable empty file — proceed with write
+      } catch (readError: unknown) {
+        if (!isNotFoundError(readError)) {
+          const detail =
+            readError instanceof Error ? readError.message : 'file could not be read';
+          const message = `Could not inspect linked file "${handle.name}" before writing (${detail}). Auto-Sync was paused so your file is not overwritten blindly.`;
+          await updateBackupMetadata(
+            { autoSyncEnabled: false, lastSyncError: message },
+            db,
+          );
+          throw new Error(message, { cause: readError });
+        }
+        // Brand-new file (NotFoundError) — safe to initialize
       }
 
       if (existingFile && existingFile.rawJson.trim().length > 0) {
@@ -626,6 +647,11 @@ export async function readBackupFromLinkedFile(
   handle: SyncFileHandle,
 ): Promise<{ fileName: string; rawJson: string; parsed: ParseBackupResult }> {
   const file = await handle.getFile();
+  if (file.size > MAX_SYNC_FILE_BYTES) {
+    throw new Error(
+      `Linked backup file "${file.name || handle.name}" exceeds the 50 MB safety limit.`,
+    );
+  }
   const rawJson = await readFileAsText(file);
   const parsed = parseBackupJson(rawJson);
   return {

@@ -91,6 +91,8 @@ interface StatusNotice {
   message: string;
 }
 
+const MAX_BACKUP_FILE_BYTES = 50 * 1024 * 1024;
+
 function formatStorageSize(bytes: number | null): string {
   if (bytes === null || !Number.isFinite(bytes) || bytes < 0) {
     return '—';
@@ -216,15 +218,23 @@ export function BackupSheet({
     clearPendingPull?.();
   }, [open, pendingPull, clearPendingPull]);
 
-  const isExternal = React.useMemo(() => {
-    try { return isDndBeyondCharacterJson(JSON.parse(rawJson)); } catch { return false; }
-  }, [rawJson]);
   const parsedBackup = React.useMemo(() => {
     if (rawJson.trim().length === 0) {
       return null;
     }
     return parseBackupJson(rawJson);
   }, [rawJson]);
+
+  const isExternal = React.useMemo(() => {
+    if (!parsedBackup || parsedBackup.ok || rawJson.length > MAX_BACKUP_FILE_BYTES) {
+      return false;
+    }
+    try {
+      return isDndBeyondCharacterJson(JSON.parse(rawJson));
+    } catch {
+      return false;
+    }
+  }, [parsedBackup, rawJson]);
 
   const [missingImportSummary, setMissingImportSummary] = React.useState<{
     spells: number;
@@ -414,6 +424,13 @@ export function BackupSheet({
     if (!file) return;
 
     setImportNotice(null);
+    if (file.size > MAX_BACKUP_FILE_BYTES) {
+      setImportNotice({
+        tone: 'error',
+        message: `Backup file is too large (${Math.round(file.size / (1024 * 1024))} MB). Maximum supported size is 50 MB.`,
+      });
+      return;
+    }
     try {
       const text = await file.text();
       setRawJson(text);

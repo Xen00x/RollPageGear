@@ -70,14 +70,20 @@ export function validateRemoteCompendiumUrlInput(raw: string): {
         'Enter a valid https:// URL pointing to a .json pack file or a folder with manifest.json.',
     };
   }
-  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+  if (parsed.username || parsed.password) {
     return {
       valid: false,
-      error: 'Only https:// or http:// URLs are supported.',
+      error: 'URLs containing embedded credentials are not supported.',
     };
   }
   const host = parsed.hostname.toLowerCase();
-  const isLocal = host === 'localhost' || host === '127.0.0.1';
+  const isLocal = host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
+  if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLocal)) {
+    return {
+      valid: false,
+      error: 'Only https:// URLs are supported (http:// is allowed only for localhost).',
+    };
+  }
   const hasDomainDot = /^[^.\s]+\.[^.\s]+/.test(host);
   if (!isLocal && !hasDomainDot) {
     return {

@@ -39,6 +39,7 @@ const SIG_EOCD = 0x06054b50;
 const SIG_CD_HEADER = 0x02014b50;
 const SIG_LOCAL_HEADER = 0x04034b50;
 const MIN_RATIO_CHECK_COMPRESSED_BYTES = 1024;
+const MIN_RATIO_CHECK_UNCOMPRESSED_BYTES = 64 * 1024;
 
 function checkAborted(signal?: AbortSignal): void {
   if (signal?.aborted) {
@@ -105,6 +106,12 @@ async function inflateRawWithLimit(
       // Handled when reader errors or aborts
     });
 
+  const onAbort = (): void => {
+    void reader.cancel().catch(() => undefined);
+    void writer.abort().catch(() => undefined);
+  };
+  signal?.addEventListener('abort', onAbort, { once: true });
+
   const chunks: Uint8Array[] = [];
   let totalRead = 0;
 
@@ -117,6 +124,7 @@ async function inflateRawWithLimit(
         totalRead += value.byteLength;
         if (totalRead > maxBytes) {
           await reader.cancel().catch(() => undefined);
+          await writer.abort().catch(() => undefined);
           throw new Error(
             `Archive entry exceeded the ${Math.round(maxBytes / (1024 * 1024))} MB uncompressed safety limit.`,
           );
@@ -125,6 +133,7 @@ async function inflateRawWithLimit(
       }
     }
   } finally {
+    signal?.removeEventListener('abort', onAbort);
     await writePromise;
   }
 
@@ -141,7 +150,10 @@ function findEocdOffset(view: DataView, byteLength: number): number {
   const minOffset = Math.max(0, byteLength - 65_557);
   for (let i = byteLength - 22; i >= minOffset; i -= 1) {
     if (view.getUint32(i, true) === SIG_EOCD) {
-      return i;
+      const commentLen = view.getUint16(i + 20, true);
+      if (i + 22 + commentLen === byteLength) {
+        return i;
+      }
     }
   }
   return -1;
@@ -200,17 +212,19 @@ export async function readZipEntriesSafely(
   const decoder = new TextDecoder('utf-8', { fatal: false });
   const extracted: ExtractedZipFile[] = [];
   let totalUncompressedBytes = 0;
+  const cdEnd = cdOffset + cdSize;
   let cursor = cdOffset;
 
   for (let i = 0; i < totalEntries; i += 1) {
     checkAborted(options.signal);
 
-    if (cursor + 46 > bytes.byteLength || view.getUint32(cursor, true) !== SIG_CD_HEADER) {
+    if (cursor + 46 > cdEnd || view.getUint32(cursor, true) !== SIG_CD_HEADER) {
       throw new Error('ZIP central directory header is malformed.');
     }
 
     const flags = view.getUint16(cursor + 8, true);
     const method = view.getUint16(cursor + 10, true);
+    const expectedCrc = view.getUint32(cursor + 16, true);
     const compressedSize = view.getUint32(cursor + 20, true);
     const uncompressedSize = view.getUint32(cursor + 24, true);
     const nameLen = view.getUint16(cursor + 28, true);
@@ -220,12 +234,13 @@ export async function readZipEntriesSafely(
 
     const nameStart = cursor + 46;
     const nameEnd = nameStart + nameLen;
-    if (nameEnd > bytes.byteLength) {
+    const nextCursor = nameEnd + extraLen + commentLen;
+    if (nameEnd > cdEnd || nextCursor > cdEnd) {
       throw new Error('ZIP entry filename extends past archive end.');
     }
 
     const rawName = decoder.decode(bytes.subarray(nameStart, nameEnd));
-    cursor = nameEnd + extraLen + commentLen;
+    cursor = nextCursor;
 
     const cleanPath = sanitizeArchiveEntryPath(rawName);
     if (!cleanPath) {
@@ -249,8 +264,9 @@ export async function readZipEntriesSafely(
     }
 
     if (
-      compressedSize >= MIN_RATIO_CHECK_COMPRESSED_BYTES &&
-      uncompressedSize / compressedSize > limits.maxCompressionRatio
+      (compressedSize >= MIN_RATIO_CHECK_COMPRESSED_BYTES ||
+        uncompressedSize > MIN_RATIO_CHECK_UNCOMPRESSED_BYTES) &&
+      (compressedSize === 0 || uncompressedSize / compressedSize > limits.maxCompressionRatio)
     ) {
       throw new Error(
         `Archive file "${cleanPath}" exceeded the maximum compression ratio safety guard (${limits.maxCompressionRatio}x).`,
@@ -294,8 +310,9 @@ export async function readZipEntriesSafely(
     } else if (method === 8) {
       fileBytes = await inflateRawWithLimit(slice, remainingBudget, options.signal);
       if (
-        compressedSize >= MIN_RATIO_CHECK_COMPRESSED_BYTES &&
-        fileBytes.byteLength / compressedSize > limits.maxCompressionRatio
+        (compressedSize >= MIN_RATIO_CHECK_COMPRESSED_BYTES ||
+          fileBytes.byteLength > MIN_RATIO_CHECK_UNCOMPRESSED_BYTES) &&
+        (compressedSize === 0 || fileBytes.byteLength / compressedSize > limits.maxCompressionRatio)
       ) {
         throw new Error(
           `Archive file "${cleanPath}" exceeded the maximum compression ratio safety guard (${limits.maxCompressionRatio}x).`,
@@ -305,6 +322,10 @@ export async function readZipEntriesSafely(
       throw new Error(
         `Unsupported ZIP compression method (${method}) for "${cleanPath}". Only Stored and Deflate entries are supported.`,
       );
+    }
+
+    if (crc32(fileBytes) !== expectedCrc) {
+      throw new Error(`ZIP entry "${cleanPath}" failed CRC-32 integrity verification.`);
     }
 
     totalUncompressedBytes += fileBytes.byteLength;

@@ -30,11 +30,21 @@ function stagingHtmlMetaPlugin(appEnv: string): Plugin {
     name: 'rollpagegear-staging-meta',
     transformIndexHtml(html) {
       if (appEnv !== 'staging') return html;
-      return html
-        .replace(
-          '<title>RollPageGear — Character Sheets for 5e 2014+2024</title>',
-          '<meta name="robots" content="noindex, nofollow" />\n    <title>[Staging] RollPageGear — Character Sheets for 5e 2014+2024</title>',
-        );
+      const prefixedHtml = html.replace(
+        /<title>([\s\S]*?)<\/title>/i,
+        (_match, title: string) =>
+          `<title>${title.startsWith('[Staging]') ? title : `[Staging] ${title}`}</title>`,
+      );
+      return {
+        html: prefixedHtml,
+        tags: [
+          {
+            tag: 'meta',
+            attrs: { name: 'robots', content: 'noindex, nofollow' },
+            injectTo: 'head-prepend',
+          },
+        ],
+      };
     },
   };
 }

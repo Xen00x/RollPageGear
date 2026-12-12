@@ -3,11 +3,13 @@ import { userDb } from '@/db/userDb';
 import {
   rollD20Check,
   rollFormula,
+  secureRandomDie,
   type AdvantageMode,
   type DiceRollResult,
 } from '@/features/dice/diceEngine';
 
 const TOAST_AUTO_DISMISS_MS = 5000;
+const MAX_ROLL_HISTORY_ENTRIES = 200;
 
 let toastDismissTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -35,11 +37,27 @@ async function persistRollToHistory(
       advantageMode: result.advantageMode,
       timestamp: result.timestamp,
     });
+    const totalCount = await userDb.rollHistory.count();
+    if (totalCount > MAX_ROLL_HISTORY_ENTRIES) {
+      const excess = totalCount - MAX_ROLL_HISTORY_ENTRIES;
+      const oldestKeys = await userDb.rollHistory
+        .orderBy('timestamp')
+        .limit(excess)
+        .primaryKeys();
+      if (oldestKeys.length > 0) {
+        await userDb.rollHistory.bulkDelete(oldestKeys);
+      }
+    }
   } catch (error) {
     if (typeof console !== 'undefined' && typeof console.warn === 'function') {
       console.warn('Unable to persist roll to IndexedDB rollHistory:', error);
     }
   }
+}
+
+export interface BonusDieSpec {
+  label: string;
+  sides: number;
 }
 
 export type LastRollRequest =
@@ -57,6 +75,7 @@ export type LastRollRequest =
       advantageMode?: AdvantageMode;
       minRoll?: number;
       critThreshold?: number;
+      bonusDice?: BonusDieSpec[];
       characterId?: string | null;
     };
 
@@ -84,6 +103,7 @@ export interface RollStoreState {
     advantageMode?: AdvantageMode;
     minRoll?: number;
     critThreshold?: number;
+    bonusDice?: BonusDieSpec[];
     characterId?: string | null;
   }) => DiceRollResult;
   rerollLastAction: () => DiceRollResult | null;
@@ -170,9 +190,22 @@ export const useRollStore = create<RollStoreState>((set, get) => {
     rollCheckAction: (options) => {
       const storeMode = get().advantageMode;
       const effectiveMode = options.advantageMode ?? storeMode;
+      let extraBonus = 0;
+      const bonusSuffixParts: string[] = [];
+      if (options.bonusDice && options.bonusDice.length > 0) {
+        for (const die of options.bonusDice) {
+          const rolled = secureRandomDie(die.sides);
+          extraBonus += rolled;
+          bonusSuffixParts.push(`+${rolled} ${die.label}`);
+        }
+      }
+      const effectiveLabel =
+        bonusSuffixParts.length > 0
+          ? `${options.label} (${bonusSuffixParts.join(', ')})`
+          : options.label;
       const result = rollD20Check({
-        label: options.label,
-        bonus: options.bonus,
+        label: effectiveLabel,
+        bonus: options.bonus + extraBonus,
         advantageMode: effectiveMode,
         minRoll: options.minRoll,
         critThreshold: options.critThreshold,
@@ -184,6 +217,7 @@ export const useRollStore = create<RollStoreState>((set, get) => {
         advantageMode: options.advantageMode,
         minRoll: options.minRoll,
         critThreshold: options.critThreshold,
+        bonusDice: options.bonusDice,
         characterId: options.characterId ?? null,
       });
     },
@@ -198,6 +232,7 @@ export const useRollStore = create<RollStoreState>((set, get) => {
             advantageMode: req.advantageMode,
             minRoll: req.minRoll,
             critThreshold: req.critThreshold,
+            bonusDice: req.bonusDice,
             characterId: req.characterId,
           });
         }

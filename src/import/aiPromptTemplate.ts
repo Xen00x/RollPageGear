@@ -11,56 +11,58 @@ import {
 } from '@/db/schemas';
 
 export const ImportPayloadSchema = z.object({
-  name: z.string().min(1),
+  name: z.string().min(1).max(200),
   edition: EditionSchema.default('2024'),
-  species: z.string().min(1).nullable().optional(),
-  background: z.string().min(1).nullable().optional(),
+  species: z.string().min(1).max(200).nullable().optional(),
+  background: z.string().min(1).max(200).nullable().optional(),
   classes: z
     .array(
       z.object({
-        name: z.string().min(1),
-        subclass: z.string().min(1).nullable().optional(),
+        name: z.string().min(1).max(200),
+        subclass: z.string().min(1).max(200).nullable().optional(),
         level: z.number().int().min(1).max(20),
-        hpPerLevel: z.array(z.number().int().min(1)).optional(),
+        hpPerLevel: z.array(z.number().int().min(1)).max(20).optional(),
       }),
     )
-    .min(1),
+    .min(1)
+    .max(20),
   baseAbilities: AbilityScoresRecordSchema,
-  abilityBonuses: z.array(z.string()).optional(),
-  skills: z.array(SkillKeySchema).optional(),
-  expertise: z.array(SkillKeySchema).optional(),
-  languages: z.array(z.string().min(1)).optional(),
-  toolProficiencies: z.array(z.string().min(1)).optional(),
-  toolExpertise: z.array(z.string().min(1)).optional(),
+  abilityBonuses: z.array(z.string().max(64)).max(32).optional(),
+  skills: z.array(SkillKeySchema).max(32).optional(),
+  expertise: z.array(SkillKeySchema).max(32).optional(),
+  languages: z.array(z.string().min(1).max(120)).max(64).optional(),
+  toolProficiencies: z.array(z.string().min(1).max(120)).max(64).optional(),
+  toolExpertise: z.array(z.string().min(1).max(120)).max(64).optional(),
   ddbSlots: z.array(z.object({
     classIndex: z.number().int().nonnegative(),
     level: z.number().int().min(1).max(20),
     featIndex: z.number().int().nonnegative().optional(),
-    abilities: z.array(z.string()),
-  })).optional(),
+    abilities: z.array(z.string().max(64)).max(16),
+  })).max(32).optional(),
   ddbFeatBonuses: z.array(z.object({
     featIndex: z.number().int().nonnegative(),
     ability: z.enum(['str', 'dex', 'con', 'int', 'wis', 'cha']),
-    modifierId: z.string().optional(),
-  })).optional(),
-  importWarnings: z.array(z.string()).optional(),
-  feats: z.array(z.string().min(1)).optional(),
+    modifierId: z.string().max(128).optional(),
+  })).max(64).optional(),
+  importWarnings: z.array(z.string().max(500)).max(100).optional(),
+  feats: z.array(z.string().min(1).max(200)).max(200).optional(),
   spells: z
     .array(
       z.object({
-        name: z.string().min(1),
+        name: z.string().min(1).max(200),
         level: z.number().int().min(0).max(9).optional(),
         school: SpellSchoolSchema.optional(),
         prepared: z.boolean().optional(),
         source: z.enum(['class', 'race', 'feat', 'item', 'background']).optional(),
-        description: z.string().optional(),
+        description: z.string().max(16_000).optional(),
       }),
     )
+    .max(500)
     .optional(),
   inventory: z
     .array(
       z.object({
-        name: z.string().min(1),
+        name: z.string().min(1).max(200),
         quantity: z.number().int().min(1).optional(),
         equipped: z.boolean().optional(),
         attuned: z.boolean().optional(),
@@ -69,20 +71,22 @@ export const ImportPayloadSchema = z.object({
         magicBonus: z.number().int().optional(),
         isHomebrew: z.boolean().optional(),
         inExtradimensionalContainer: z.boolean().optional(),
-        description: z.string().optional(),
+        description: z.string().max(16_000).optional(),
       }),
     )
+    .max(500)
     .optional(),
   features: z
     .array(
       z.object({
-        name: z.string().min(1),
-        source: z.string().optional(),
-        description: z.string(),
+        name: z.string().min(1).max(200),
+        source: z.string().max(200).optional(),
+        description: z.string().max(16_000),
       }),
     )
+    .max(300)
     .optional(),
-  modifiers: z.array(StatModifierSchema).optional(),
+  modifiers: z.array(StatModifierSchema).max(300).optional(),
   currentHp: z.number().int().min(0).optional(),
   tempHp: z.number().int().min(0).optional(),
   usedSpellSlots: z.record(z.string(), z.number().int().min(0)).optional(),
@@ -166,15 +170,27 @@ export function buildDiceCloudImportPrompt(edition: Edition = '2024'): string {
   ].join('\n');
 }
 
+const MAX_AI_IMPORT_JSON_BYTES = 10 * 1024 * 1024;
+
 function extractJsonText(rawText: string): string {
   const trimmed = rawText.trim();
   if (!trimmed) {
     return '';
   }
 
-  // Strip Markdown code fences (e.g. ```json ... ``` or ``` ... ```), even with surrounding prose
-  const fencedMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
-  const unfenced = fencedMatch?.[1] !== undefined ? fencedMatch[1].trim() : trimmed;
+  // Strip Markdown code fences (e.g. ```json ... ``` or ``` ... ```), without regex backtracking
+  let unfenced = trimmed;
+  const fenceStart = trimmed.indexOf('```');
+  if (fenceStart !== -1) {
+    let bodyStart = fenceStart + 3;
+    if (trimmed.slice(bodyStart, bodyStart + 4).toLowerCase() === 'json') {
+      bodyStart += 4;
+    }
+    const fenceEnd = trimmed.indexOf('```', bodyStart);
+    if (fenceEnd !== -1) {
+      unfenced = trimmed.slice(bodyStart, fenceEnd).trim();
+    }
+  }
 
   // If still wrapped in prose outside the outermost { ... }, extract the JSON object slice
   if (!unfenced.startsWith('{') && !unfenced.startsWith('[')) {
@@ -231,6 +247,13 @@ function formatZodIssue(issue: z.ZodIssue): string {
  * Strips Markdown fences / stray prose, parses JSON, and validates against `ImportPayloadSchema`.
  */
 export function parseAiImportJson(rawText: string): ParseImportResult {
+  if (rawText.length > MAX_AI_IMPORT_JSON_BYTES) {
+    return {
+      ok: false,
+      errors: ['Character JSON exceeds the 10 MB safety limit.'],
+    };
+  }
+
   const jsonCandidate = extractJsonText(rawText);
   if (!jsonCandidate) {
     return {

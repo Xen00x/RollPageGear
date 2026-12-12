@@ -127,7 +127,9 @@ function formatAttackType(rawCode: string): string {
   return `${mapped.join(' or ')} Attack`;
 }
 
-function resolveTag(tagName: string, rawBody: string): ParsedSegment[] {
+const MAX_TAG_DEPTH = 12;
+
+function resolveTag(tagName: string, rawBody: string, depth: number): ParsedSegment[] {
   const tag = tagName.toLowerCase();
 
   const refKind = REFERENCE_TAG_MAP[tag];
@@ -138,7 +140,7 @@ function resolveTag(tagName: string, rawBody: string): ParsedSegment[] {
     const display = (parts[2] ?? '').trim();
 
     if (!name) {
-      return parseInlineTags(rawBody);
+      return parseInlineTagsInternal(rawBody, depth + 1);
     }
 
     const ref: TagReference = {
@@ -238,11 +240,11 @@ function resolveTag(tagName: string, rawBody: string): ParsedSegment[] {
   }
 
   if (tag === 'b' || tag === 'bold') {
-    return [{ type: 'bold', children: parseInlineTags(rawBody) }];
+    return [{ type: 'bold', children: parseInlineTagsInternal(rawBody, depth + 1) }];
   }
 
   if (tag === 'i' || tag === 'italic') {
-    return [{ type: 'italic', children: parseInlineTags(rawBody) }];
+    return [{ type: 'italic', children: parseInlineTagsInternal(rawBody, depth + 1) }];
   }
 
   if (tag === 'atk') {
@@ -307,13 +309,13 @@ function resolveTag(tagName: string, rawBody: string): ParsedSegment[] {
   ) {
     const parts = splitTopLevelPipes(rawBody);
     const display = (parts[0] ?? '').trim();
-    return display ? parseInlineTags(display) : [];
+    return display ? parseInlineTagsInternal(display, depth + 1) : [];
   }
 
   if (tag === 'note') {
     const parts = splitTopLevelPipes(rawBody);
     const display = (parts[0] ?? '').trim();
-    return display ? parseInlineTags(display) : [];
+    return display ? parseInlineTagsInternal(display, depth + 1) : [];
   }
 
   if (tag === 'classfeature' || tag === 'subclassfeature') {
@@ -322,19 +324,19 @@ function resolveTag(tagName: string, rawBody: string): ParsedSegment[] {
       tag === 'classfeature'
         ? (parts[5] ?? '').trim() || (parts[0] ?? '').trim()
         : (parts[7] ?? '').trim() || (parts[0] ?? '').trim();
-    return display ? parseInlineTags(display) : [];
+    return display ? parseInlineTagsInternal(display, depth + 1) : [];
   }
 
   if (tag === 'table') {
     const parts = splitTopLevelPipes(rawBody);
     const display = (parts[2] ?? '').trim() || (parts[0] ?? '').trim();
-    return display ? parseInlineTags(display) : [];
+    return display ? parseInlineTagsInternal(display, depth + 1) : [];
   }
 
   if (tag === 'card') {
     const parts = splitTopLevelPipes(rawBody);
     const display = (parts[3] ?? '').trim() || (parts[0] ?? '').trim();
-    return display ? parseInlineTags(display) : [];
+    return display ? parseInlineTagsInternal(display, depth + 1) : [];
   }
 
   // Graceful fallback for unknown tags: never pick query filters (`a=b`) or chapter numbers as display text
@@ -350,22 +352,26 @@ function resolveTag(tagName: string, rawBody: string): ParsedSegment[] {
   if (!fallback) {
     return [];
   }
-  return parseInlineTags(fallback);
+  return parseInlineTagsInternal(fallback, depth + 1);
 }
 
-/**
- * Parses 5e.tools inline tag strings (supporting nested braces and pipe arguments)
- * into a typed array of inline segments.
- */
-export function parseInlineTags(input: string): ParsedSegment[] {
+function parseInlineTagsInternal(input: string, depth: number): ParsedSegment[] {
   if (!input) return [];
+  if (depth >= MAX_TAG_DEPTH) {
+    return [{ type: 'text', text: input }];
+  }
+
+  const lastCloseBraceIdx = input.lastIndexOf('}');
+  if (lastCloseBraceIdx === -1) {
+    return [{ type: 'text', text: input }];
+  }
 
   const segments: ParsedSegment[] = [];
   let cursor = 0;
 
   while (cursor < input.length) {
     const openIdx = input.indexOf('{@', cursor);
-    if (openIdx === -1) {
+    if (openIdx === -1 || openIdx > lastCloseBraceIdx) {
       pushSegment(segments, { type: 'text', text: input.slice(cursor) });
       break;
     }
@@ -390,7 +396,7 @@ export function parseInlineTags(input: string): ParsedSegment[] {
     const sepChar = input[nameEnd];
 
     if (sepChar === '}') {
-      pushSegments(segments, resolveTag(tagName, ''));
+      pushSegments(segments, resolveTag(tagName, '', depth));
       cursor = nameEnd + 1;
       continue;
     }
@@ -401,7 +407,8 @@ export function parseInlineTags(input: string): ParsedSegment[] {
         bodyStart++;
       }
 
-      const closeIdx = findClosingBrace(input, bodyStart);
+      const closeIdx =
+        bodyStart <= lastCloseBraceIdx ? findClosingBrace(input, bodyStart) : -1;
       if (closeIdx === -1) {
         pushSegment(segments, { type: 'text', text: '{@' });
         cursor = afterPrefix;
@@ -409,7 +416,7 @@ export function parseInlineTags(input: string): ParsedSegment[] {
       }
 
       const rawBody = input.slice(bodyStart, closeIdx);
-      pushSegments(segments, resolveTag(tagName, rawBody));
+      pushSegments(segments, resolveTag(tagName, rawBody, depth));
       cursor = closeIdx + 1;
       continue;
     }
@@ -419,4 +426,12 @@ export function parseInlineTags(input: string): ParsedSegment[] {
   }
 
   return segments;
+}
+
+/**
+ * Parses 5e.tools inline tag strings (supporting nested braces and pipe arguments)
+ * into a typed array of inline segments.
+ */
+export function parseInlineTags(input: string): ParsedSegment[] {
+  return parseInlineTagsInternal(input, 0);
 }

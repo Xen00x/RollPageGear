@@ -329,6 +329,16 @@ describe('rollFormula', () => {
     });
     expect(multiCrit.formula).toBe('2d8+2d6-1d4+3');
     expect(multiCrit.total).toBe(8 + 5 + 6 + 4 - 2 + 3);
+
+    const keepCrit = rollFormula({
+      label: 'Crit with Keep Highest',
+      formula: '2d6kh1+3',
+      critical: true,
+      rng: createSequenceRng([2, 6, 1, 5]),
+    });
+    expect(keepCrit.formula).toBe('4d6kh2+3');
+    expect(keepCrit.terms[0]?.keptRolls).toEqual([6, 5]);
+    expect(keepCrit.total).toBe(14);
   });
 
   it('throws clear errors for invalid formulas', () => {

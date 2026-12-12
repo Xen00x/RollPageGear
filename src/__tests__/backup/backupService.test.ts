@@ -408,13 +408,20 @@ describe('backupService & storagePersistence', () => {
         .spyOn(HTMLAnchorElement.prototype, 'click')
         .mockImplementation(() => {});
 
-      const bundle = buildBackupBundle([makeCharacter()]);
-      const outcome = await shareOrDownloadBackup(bundle, 'my-hero.json');
+      vi.useFakeTimers();
+      try {
+        const bundle = buildBackupBundle([makeCharacter()]);
+        const outcome = await shareOrDownloadBackup(bundle, 'my-hero.json');
 
-      expect(outcome).toBe('downloaded');
-      expect(createObjectUrlMock).toHaveBeenCalledTimes(1);
-      expect(clickSpy).toHaveBeenCalledTimes(1);
-      expect(revokeObjectUrlMock).toHaveBeenCalledWith('blob:mock-url');
+        expect(outcome).toBe('downloaded');
+        expect(createObjectUrlMock).toHaveBeenCalledTimes(1);
+        expect(clickSpy).toHaveBeenCalledTimes(1);
+        expect(revokeObjectUrlMock).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(1000);
+        expect(revokeObjectUrlMock).toHaveBeenCalledWith('blob:mock-url');
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it('falls back to clipboard copy when share and DOM download are unavailable', async () => {

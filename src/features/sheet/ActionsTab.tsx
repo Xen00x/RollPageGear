@@ -765,17 +765,14 @@ export function ActionsTab({ api }: ActionsTabProps): React.JSX.Element {
                             : hasDisadv && !hasAdv
                               ? 'disadvantage'
                               : undefined;
-                        const blessRoll = hasBless
-                          ? Math.floor(Math.random() * 4) + 1
-                          : 0;
                         useRollStore.getState().rollCheckAction({
-                          label:
-                            blessRoll > 0
-                              ? `${attack.name}: Attack (+${blessRoll} Bless)`
-                              : `${attack.name}: Attack`,
-                          bonus: attack.attackBonus + blessRoll,
+                          label: `${attack.name}: Attack`,
+                          bonus: attack.attackBonus,
                           advantageMode: effectiveAdv,
                           critThreshold: attack.critThreshold,
+                          bonusDice: hasBless
+                            ? [{ label: 'Bless', sides: 4 }]
+                            : undefined,
                           characterId: character.id,
                         });
                       }}

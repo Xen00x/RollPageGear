@@ -334,35 +334,29 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
 
   const handleRollAbility = (ab: AbilityKey): void => {
     const ability = sheet.abilities[ab];
-    const guidanceRoll = activeToggleSet.has('guidance')
-      ? Math.floor(Math.random() * 4) + 1
-      : 0;
     useRollStore.getState().rollCheckAction({
-      label:
-        guidanceRoll > 0
-          ? `${ABILITY_LABELS[ab]} (+${guidanceRoll} Guidance)`
-          : ABILITY_LABELS[ab],
-      bonus: ability.checkBonus + guidanceRoll,
+      label: ABILITY_LABELS[ab],
+      bonus: ability.checkBonus,
       advantageMode: resolveAdvantageOverride(
         Boolean(ability.checkAdvantage),
         ability.checkDisadvantage,
       ),
+      bonusDice: activeToggleSet.has('guidance')
+        ? [{ label: 'Guidance', sides: 4 }]
+        : undefined,
       characterId: character.id,
     });
   };
 
   const handleRollSave = (ab: AbilityKey): void => {
     const save = sheet.saves[ab];
-    const blessRoll = activeToggleSet.has('bless')
-      ? Math.floor(Math.random() * 4) + 1
-      : 0;
     useRollStore.getState().rollCheckAction({
-      label:
-        blessRoll > 0
-          ? `${ABILITY_LABELS[ab]} Save (+${blessRoll} Bless)`
-          : `${ABILITY_LABELS[ab]} Save`,
-      bonus: save.bonus + blessRoll,
+      label: `${ABILITY_LABELS[ab]} Save`,
+      bonus: save.bonus,
       advantageMode: resolveAdvantageOverride(save.advantage, save.disadvantage),
+      bonusDice: activeToggleSet.has('bless')
+        ? [{ label: 'Bless', sides: 4 }]
+        : undefined,
       characterId: character.id,
     });
   };
@@ -381,17 +375,14 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
 
   const handleRollSkill = (sk: SkillKey): void => {
     const skill = sheet.skills[sk];
-    const guidanceRoll = activeToggleSet.has('guidance')
-      ? Math.floor(Math.random() * 4) + 1
-      : 0;
     useRollStore.getState().rollCheckAction({
-      label:
-        guidanceRoll > 0
-          ? `${SKILL_LABELS[sk]} (+${guidanceRoll} Guidance)`
-          : SKILL_LABELS[sk],
-      bonus: skill.bonus + guidanceRoll,
+      label: SKILL_LABELS[sk],
+      bonus: skill.bonus,
       advantageMode: resolveAdvantageOverride(skill.advantage, skill.disadvantage),
       minRoll: skill.minRoll,
+      bonusDice: activeToggleSet.has('guidance')
+        ? [{ label: 'Guidance', sides: 4 }]
+        : undefined,
       characterId: character.id,
     });
   };

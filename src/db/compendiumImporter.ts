@@ -110,17 +110,113 @@ export interface PreviousLibrarySummary {
 
 const BUILTIN_SRD_LABEL = 'Built-in Core SRD 5.1 / 5.2 (CC-BY-4.0)';
 
+const MAX_REMOTE_PACK_BYTES = 50 * 1024 * 1024; // 50 MB safety cap
+const REMOTE_FETCH_TIMEOUT_MS = 30_000;
+
+function isRemoteHttpUrl(url: string): boolean {
+  return /^https?:\/\//i.test(url);
+}
+
+function isLocalHostname(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
+}
+
+/**
+ * Strips embedded credentials, query strings, and fragments before persisting
+ * or displaying a remote compendium URL.
+ */
+export function sanitizeRemoteUrlForMeta(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch {
+    return rawUrl;
+  }
+}
+
+async function fetchWithTimeout(
+  url: string,
+  fetcher: typeof fetch,
+): Promise<Response> {
+  const signal =
+    typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+      ? AbortSignal.timeout(REMOTE_FETCH_TIMEOUT_MS)
+      : undefined;
+  return signal ? fetcher(url, { signal }) : fetcher(url);
+}
+
+async function readResponseTextWithLimit(
+  response: Response,
+  maxBytes: number,
+  label: string,
+): Promise<string> {
+  const contentLengthHeader = response.headers?.get('content-length');
+  if (contentLengthHeader) {
+    const declaredBytes = Number.parseInt(contentLengthHeader, 10);
+    if (Number.isFinite(declaredBytes) && declaredBytes > maxBytes) {
+      throw new Error(
+        `Remote ${label} exceeds the ${Math.round(maxBytes / (1024 * 1024))} MB safety limit (${Math.round(declaredBytes / (1024 * 1024))} MB).`,
+      );
+    }
+  }
+
+  if (response.body && typeof response.body.getReader === 'function') {
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (value && value.byteLength > 0) {
+          totalBytes += value.byteLength;
+          if (totalBytes > maxBytes) {
+            await reader.cancel().catch(() => undefined);
+            throw new Error(
+              `Remote ${label} exceeds the ${Math.round(maxBytes / (1024 * 1024))} MB safety limit.`,
+            );
+          }
+          chunks.push(value);
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    const merged = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return new TextDecoder('utf-8').decode(merged);
+  }
+
+  const text = await response.text();
+  if (text.length > maxBytes) {
+    throw new Error(
+      `Remote ${label} exceeds the ${Math.round(maxBytes / (1024 * 1024))} MB safety limit.`,
+    );
+  }
+  return text;
+}
+
 async function fetchValidatedJson<T>(
   url: string,
   fetcher: typeof fetch,
   schema: z.ZodType<T>,
   label: string,
 ): Promise<T> {
-  const response = await fetcher(url);
+  const remote = isRemoteHttpUrl(url);
+  const response = remote ? await fetchWithTimeout(url, fetcher) : await fetcher(url);
   if (!response.ok) {
-    throw new Error(`Failed to fetch ${label} (${url}): HTTP ${response.status}`);
+    throw new Error(`Failed to fetch ${label} (${sanitizeRemoteUrlForMeta(url)}): HTTP ${response.status}`);
   }
-  const raw: unknown = await response.json();
+  const raw: unknown = remote
+    ? JSON.parse(await readResponseTextWithLimit(response, MAX_REMOTE_PACK_BYTES, label))
+    : await response.json();
   return schema.parse(raw);
 }
 
@@ -198,8 +294,12 @@ export function normalizeRemoteCompendiumUrl(rawUrl: string): string {
     throw new Error('Invalid URL format. Expected an https:// link.');
   }
 
-  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-    throw new Error('Only http:// and https:// URLs are supported.');
+  if (parsed.username || parsed.password) {
+    throw new Error('URLs containing embedded credentials are not allowed.');
+  }
+
+  if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLocalHostname(parsed.hostname))) {
+    throw new Error('Only https:// URLs are supported (http:// is allowed only for localhost).');
   }
 
   if (parsed.hostname === 'github.com' || parsed.hostname === 'www.github.com') {
@@ -243,19 +343,7 @@ async function countTotalCompendiumRecords(db: CompendiumDB): Promise<number> {
   return counts.reduce((sum, n) => sum + n, 0);
 }
 
-const MAX_REMOTE_PACK_BYTES = 50 * 1024 * 1024; // 50 MB safety cap
-const REMOTE_FETCH_TIMEOUT_MS = 30_000;
-
-async function fetchWithTimeout(
-  url: string,
-  fetcher: typeof fetch,
-): Promise<Response> {
-  const signal =
-    typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-      ? AbortSignal.timeout(REMOTE_FETCH_TIMEOUT_MS)
-      : undefined;
-  return signal ? fetcher(url, { signal }) : fetcher(url);
-}
+// (Remote fetch limits and fetchWithTimeout are defined above.)
 
 /**
  * Fetches compendium manifest and chunks, skipping download when contentHash
@@ -734,6 +822,7 @@ export async function importCompendiumPackJson(
   } catch (err) {
     throw new Error(
       `Invalid JSON file: ${err instanceof Error ? err.message : 'syntax error'}`,
+      { cause: err },
     );
   }
 
@@ -771,26 +860,18 @@ export async function importCompendiumFromRemoteUrl(
         `Failed to download compendium pack (HTTP ${response.status}). Check that the URL is public and CORS-accessible (e.g. raw.githubusercontent.com).`,
       );
     }
-    const contentLengthHeader = response.headers?.get('content-length');
-    if (contentLengthHeader) {
-      const declaredBytes = Number.parseInt(contentLengthHeader, 10);
-      if (Number.isFinite(declaredBytes) && declaredBytes > MAX_REMOTE_PACK_BYTES) {
-        throw new Error(
-          `Remote compendium pack exceeds the 50 MB safety limit (${Math.round(declaredBytes / (1024 * 1024))} MB).`,
-        );
-      }
-    }
-    const text = await response.text();
-    if (text.length > MAX_REMOTE_PACK_BYTES) {
-      throw new Error('Remote compendium pack exceeds the 50 MB safety limit.');
-    }
+    const text = await readResponseTextWithLimit(
+      response,
+      MAX_REMOTE_PACK_BYTES,
+      'compendium pack',
+    );
     const urlObj = new URL(normalizedUrl);
     const filename = urlObj.pathname.split('/').filter(Boolean).pop() ?? urlObj.hostname;
     return importCompendiumPackJson(db, text, {
       sourceMeta: {
         kind: 'remote-url',
         label: `Remote Pack (${filename})`,
-        url: normalizedUrl,
+        url: sanitizeRemoteUrlForMeta(normalizedUrl),
       },
       onProgress,
     });
@@ -808,7 +889,7 @@ export async function importCompendiumFromRemoteUrl(
     sourceMetaOverride: {
       kind: 'remote-url',
       label: `Remote Source (${urlObj.hostname})`,
-      url: normalizedUrl,
+      url: sanitizeRemoteUrlForMeta(normalizedUrl),
       importedAt: new Date().toISOString(),
     },
     onProgress,

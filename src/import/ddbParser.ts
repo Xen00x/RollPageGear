@@ -120,18 +120,30 @@ function stripHtml(value: string): string {
     .replace(/<\/p>/gi, ' ')
     .replace(/<[^>]+>/g, ' ')
     .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')
+    .replace(/&amp;/gi, '&')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
+const MAX_DDB_IMPORT_JSON_BYTES = 10 * 1024 * 1024;
+
 function extractJsonText(rawText: string): string {
   const trimmed = rawText.trim();
   if (!trimmed) return '';
-  const fencedMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
-  return fencedMatch?.[1] !== undefined ? fencedMatch[1].trim() : trimmed;
+  const fenceStart = trimmed.indexOf('```');
+  if (fenceStart !== -1) {
+    let bodyStart = fenceStart + 3;
+    if (trimmed.slice(bodyStart, bodyStart + 4).toLowerCase() === 'json') {
+      bodyStart += 4;
+    }
+    const fenceEnd = trimmed.indexOf('```', bodyStart);
+    if (fenceEnd !== -1) {
+      return trimmed.slice(bodyStart, fenceEnd).trim();
+    }
+  }
+  return trimmed;
 }
 
 function isStatEntry(entry: unknown): boolean {
@@ -599,6 +611,13 @@ function formatZodIssue(issue: z.ZodIssue): string {
  * Parses raw D&D Beyond v5 character JSON (wrapped or unwrapped) into a validated `ImportPayload`.
  */
 export function parseDndBeyondJson(rawText: string): ParseImportResult {
+  if (rawText.length > MAX_DDB_IMPORT_JSON_BYTES) {
+    return {
+      ok: false,
+      errors: ['Character JSON exceeds the 10 MB safety limit.'],
+    };
+  }
+
   const jsonCandidate = extractJsonText(rawText);
   if (!jsonCandidate) {
     return {

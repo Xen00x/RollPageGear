@@ -256,11 +256,17 @@ export function EntryRenderer({
     [onOpenReference, handleRoll],
   );
 
+  const MAX_ENTRY_DEPTH = 24;
+
   const renderNode = (
     node: EntryNode,
     key: string,
     depth: number,
   ): React.ReactNode => {
+    if (depth >= MAX_ENTRY_DEPTH) {
+      return null;
+    }
+
     if (typeof node === 'string') {
       if (node.trim().length === 0) return null;
       return <p key={key}>{renderInline(node)}</p>;

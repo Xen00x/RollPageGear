@@ -374,7 +374,22 @@ export const CompendiumLicenseMetaSchema = z.object({
   publisher: z.string().optional(),
   licenseBasis: LicenseBasisSchema.default('unspecified'),
   licenseName: z.string().optional(),
-  licenseUrl: z.string().optional(),
+  licenseUrl: z
+    .string()
+    .refine(
+      (val) => {
+        const trimmed = val.trim();
+        if (trimmed.length === 0) return true;
+        try {
+          const u = new URL(trimmed);
+          return u.protocol === 'https:' || u.protocol === 'http:';
+        } catch {
+          return false;
+        }
+      },
+      { message: 'licenseUrl must be a valid http:// or https:// URL' },
+    )
+    .optional(),
   attribution: z.string().optional(),
   modifications: z.string().optional(),
 });

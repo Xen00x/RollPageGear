@@ -107,7 +107,17 @@ interface WorkerGlobalScopeLike {
 const searchIndex = new CompendiumSearchIndex();
 let indexBuilt = false;
 let activeIndexBuild: Promise<number> | null = null;
+let writeQueue: Promise<void> = Promise.resolve();
 const activeControllers = new Map<string, AbortController>();
+
+function enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
+  const next = writeQueue.then(task, task);
+  writeQueue = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
 
 async function ensureIndexBuilt(forceRebuild = false): Promise<number> {
   if (indexBuilt && !forceRebuild) {
@@ -156,20 +166,22 @@ async function handleRequest(request: CompendiumWorkerRequest): Promise<void> {
 
   try {
     if (request.type === 'SYNC_COMPENDIUM') {
-      const result = await syncCompendiumDatabase(compendiumDb, {
-        baseUrl: request.baseUrl,
-        force: request.force,
-        onProgress: (stage, percent) => {
-          postResponse({
-            id: request.id,
-            type: 'PROGRESS',
-            stage,
-            percent,
-          });
-        },
+      const result = await enqueueWrite(async () => {
+        const res = await syncCompendiumDatabase(compendiumDb, {
+          baseUrl: request.baseUrl,
+          force: request.force,
+          onProgress: (stage, percent) => {
+            postResponse({
+              id: request.id,
+              type: 'PROGRESS',
+              stage,
+              percent,
+            });
+          },
+        });
+        await ensureIndexBuilt(true);
+        return res;
       });
-
-      await ensureIndexBuilt(true);
 
       postResponse({
         id: request.id,
@@ -181,21 +193,23 @@ async function handleRequest(request: CompendiumWorkerRequest): Promise<void> {
     }
 
     if (request.type === 'IMPORT_PACK') {
-      const result = await importCompendiumPackJson(compendiumDb, request.rawJson, {
-        sourceMeta: request.label
-          ? { kind: 'local-file', label: request.label }
-          : { kind: 'local-file' },
-        onProgress: (stage, percent) => {
-          postResponse({
-            id: request.id,
-            type: 'PROGRESS',
-            stage,
-            percent,
-          });
-        },
+      const result = await enqueueWrite(async () => {
+        const res = await importCompendiumPackJson(compendiumDb, request.rawJson, {
+          sourceMeta: request.label
+            ? { kind: 'local-file', label: request.label }
+            : { kind: 'local-file' },
+          onProgress: (stage, percent) => {
+            postResponse({
+              id: request.id,
+              type: 'PROGRESS',
+              stage,
+              percent,
+            });
+          },
+        });
+        await ensureIndexBuilt(true);
+        return res;
       });
-
-      await ensureIndexBuilt(true);
 
       postResponse({
         id: request.id,
@@ -238,22 +252,24 @@ async function handleRequest(request: CompendiumWorkerRequest): Promise<void> {
     }
 
     if (request.type === 'INSTALL_PREPARED_PACK') {
-      const result = await installCompendiumPack(compendiumDb, request.pack, {
-        sourceMeta: {
-          kind: 'local-file',
-          label: request.label ?? request.pack.label ?? 'Custom Local Library',
-        },
-        onProgress: (stage, percent) => {
-          postResponse({
-            id: request.id,
-            type: 'PROGRESS',
-            stage,
-            percent,
-          });
-        },
+      const result = await enqueueWrite(async () => {
+        const res = await installCompendiumPack(compendiumDb, request.pack, {
+          sourceMeta: {
+            kind: 'local-file',
+            label: request.label ?? request.pack.label ?? 'Custom Local Library',
+          },
+          onProgress: (stage, percent) => {
+            postResponse({
+              id: request.id,
+              type: 'PROGRESS',
+              stage,
+              percent,
+            });
+          },
+        });
+        await ensureIndexBuilt(true);
+        return res;
       });
-
-      await ensureIndexBuilt(true);
 
       postResponse({
         id: request.id,
@@ -265,19 +281,21 @@ async function handleRequest(request: CompendiumWorkerRequest): Promise<void> {
     }
 
     if (request.type === 'RESTORE_PREVIOUS') {
-      const result = await restorePreviousCompendiumLibrary(compendiumDb, {
-        baseUrl: request.baseUrl ?? '/compendium',
-        onProgress: (stage, percent) => {
-          postResponse({
-            id: request.id,
-            type: 'PROGRESS',
-            stage,
-            percent,
-          });
-        },
+      const result = await enqueueWrite(async () => {
+        const res = await restorePreviousCompendiumLibrary(compendiumDb, {
+          baseUrl: request.baseUrl ?? '/compendium',
+          onProgress: (stage, percent) => {
+            postResponse({
+              id: request.id,
+              type: 'PROGRESS',
+              stage,
+              percent,
+            });
+          },
+        });
+        await ensureIndexBuilt(true);
+        return res;
       });
-
-      await ensureIndexBuilt(true);
 
       postResponse({
         id: request.id,
@@ -289,18 +307,20 @@ async function handleRequest(request: CompendiumWorkerRequest): Promise<void> {
     }
 
     if (request.type === 'IMPORT_URL') {
-      const result = await importCompendiumFromRemoteUrl(compendiumDb, request.url, {
-        onProgress: (stage, percent) => {
-          postResponse({
-            id: request.id,
-            type: 'PROGRESS',
-            stage,
-            percent,
-          });
-        },
+      const result = await enqueueWrite(async () => {
+        const res = await importCompendiumFromRemoteUrl(compendiumDb, request.url, {
+          onProgress: (stage, percent) => {
+            postResponse({
+              id: request.id,
+              type: 'PROGRESS',
+              stage,
+              percent,
+            });
+          },
+        });
+        await ensureIndexBuilt(true);
+        return res;
       });
-
-      await ensureIndexBuilt(true);
 
       postResponse({
         id: request.id,

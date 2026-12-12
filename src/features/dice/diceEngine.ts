@@ -46,6 +46,9 @@ interface ParsedModifierTerm {
 type ParsedTerm = ParsedDieTerm | ParsedModifierTerm;
 
 const MAX_DICE_PER_TERM = 1000;
+const MAX_TOTAL_DICE = 1000;
+const MAX_FORMULA_TERMS = 32;
+const MAX_MODIFIER_ABS = 1_000_000;
 const MAX_DIE_SIDES = 10000;
 const UINT32_RANGE = 0x1_0000_0000;
 
@@ -95,8 +98,14 @@ function parseFormulaTerms(formula: string): ParsedTerm[] {
   const termPattern = /([+-]?)((?:\d+)?[dD]\d+(?:[kK][hlHL]\d+)?|\d+)/y;
   const terms: ParsedTerm[] = [];
   let cursor = 0;
+  let totalDiceCount = 0;
 
   while (cursor < normalized.length) {
+    if (terms.length >= MAX_FORMULA_TERMS) {
+      throw new Error(
+        `Formula exceeds maximum term limit (${MAX_FORMULA_TERMS}): "${formula}".`,
+      );
+    }
     termPattern.lastIndex = cursor;
     const match = termPattern.exec(normalized);
     if (!match) {
@@ -126,6 +135,12 @@ function parseFormulaTerms(formula: string): ParsedTerm[] {
       if (!Number.isInteger(count) || count < 1 || count > MAX_DICE_PER_TERM) {
         throw new Error(
           `Invalid dice count (${String(count)}) in formula: "${formula}".`,
+        );
+      }
+      totalDiceCount += count;
+      if (totalDiceCount > MAX_TOTAL_DICE) {
+        throw new Error(
+          `Formula exceeds maximum total dice limit (${MAX_TOTAL_DICE}): "${formula}".`,
         );
       }
       if (!Number.isInteger(sides) || sides < 1 || sides > MAX_DIE_SIDES) {
@@ -158,7 +173,7 @@ function parseFormulaTerms(formula: string): ParsedTerm[] {
       });
     } else {
       const value = Number.parseInt(body, 10);
-      if (!Number.isInteger(value)) {
+      if (!Number.isSafeInteger(value) || Math.abs(value) > MAX_MODIFIER_ABS) {
         throw new Error(`Invalid modifier "${body}" in formula: "${formula}".`);
       }
       terms.push({
@@ -198,14 +213,15 @@ function selectKeptIndices(
 function formatDieTerm(
   term: ParsedDieTerm,
   effectiveCount: number,
+  effectiveKeepCount: number | null,
   isFirst: boolean,
 ): string {
   const prefix = term.sign === -1 ? '-' : isFirst ? '' : '+';
   const keepSuffix =
-    term.keepMode === 'highest' && term.keepCount !== null
-      ? `kh${term.keepCount}`
-      : term.keepMode === 'lowest' && term.keepCount !== null
-        ? `kl${term.keepCount}`
+    term.keepMode === 'highest' && effectiveKeepCount !== null
+      ? `kh${effectiveKeepCount}`
+      : term.keepMode === 'lowest' && effectiveKeepCount !== null
+        ? `kl${effectiveKeepCount}`
         : '';
   return `${prefix}${effectiveCount}d${term.sides}${keepSuffix}`;
 }
@@ -256,12 +272,16 @@ export function rollFormula(options: {
     }
 
     const effectiveCount = critical && term.sign === 1 ? term.count * 2 : term.count;
+    const effectiveKeepCount =
+      term.keepCount !== null && critical && term.sign === 1
+        ? term.keepCount * 2
+        : term.keepCount;
     const rolls: number[] = [];
     for (let i = 0; i < effectiveCount; i += 1) {
       rolls.push(rollSingleValue(rng, term.sides));
     }
 
-    const keptIndices = selectKeptIndices(rolls, term.keepMode, term.keepCount);
+    const keptIndices = selectKeptIndices(rolls, term.keepMode, effectiveKeepCount);
     const keptRolls: number[] = [];
     const droppedRolls: number[] = [];
 
@@ -288,7 +308,9 @@ export function rollFormula(options: {
       subtotal,
     });
     allRolls.push(...rolls);
-    formattedParts.push(formatDieTerm(term, effectiveCount, formattedParts.length === 0));
+    formattedParts.push(
+      formatDieTerm(term, effectiveCount, effectiveKeepCount, formattedParts.length === 0),
+    );
   }
 
   const modString = formatSignedModifier(flatModifier, formattedParts.length > 0);

@@ -16,14 +16,14 @@
  *   npm run release -- minor --dry-run
  */
 
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const SEMVER_RE = /^(\d+)\.(\d+)\.(\d+)$/;
 
-function run(cmd, options = {}) {
-  return execSync(cmd, { encoding: 'utf8', ...options }).trim();
+function runGit(args, options = {}) {
+  return execFileSync('git', args, { encoding: 'utf8', ...options }).trim();
 }
 
 function parseSemver(version) {
@@ -45,7 +45,7 @@ function nextVersion(current, bump) {
 
 function findLatestTag() {
   try {
-    return run('git describe --tags --abbrev=0 --match "v*.*.*"', {
+    return runGit(['describe', '--tags', '--abbrev=0', '--match', 'v*.*.*'], {
       stdio: ['ignore', 'pipe', 'ignore'],
     });
   } catch {
@@ -57,7 +57,7 @@ function collectChangelogSection(version, prevTag) {
   const range = prevTag ? `${prevTag}..HEAD` : 'HEAD';
   let log = '';
   try {
-    log = run(`git log --format=%h%x09%s ${range}`);
+    log = runGit(['log', '--format=%h%x09%s', range]);
   } catch {
     log = '';
   }
@@ -131,13 +131,13 @@ if (!bump) {
   process.exit(1);
 }
 
-const branch = run('git rev-parse --abbrev-ref HEAD');
+const branch = runGit(['rev-parse', '--abbrev-ref', 'HEAD']);
 if (branch !== 'main' && !dryRun) {
   console.error(`Releases must be cut from "main" (currently on "${branch}").`);
   process.exit(1);
 }
 
-const dirty = run('git status --porcelain');
+const dirty = runGit(['status', '--porcelain']);
 if (dirty && !dryRun) {
   console.error('Working tree is not clean. Commit or stash changes before releasing.');
   process.exit(1);
@@ -194,9 +194,9 @@ if (existsSync(changelogPath)) {
 // 4. Commit and tag
 const filesToStage = ['package.json', 'CHANGELOG.md'];
 if (existsSync(lockPath)) filesToStage.push('package-lock.json');
-run(`git add ${filesToStage.join(' ')}`);
-run(`git commit -m "chore(release): ${tagName}"`);
-run(`git tag -a ${tagName} -m "Release ${tagName}"`);
+runGit(['add', ...filesToStage]);
+runGit(['commit', '-m', `chore(release): ${tagName}`]);
+runGit(['tag', '-a', tagName, '-m', `Release ${tagName}`]);
 
 console.log(`\nCreated release commit and tag ${tagName}.`);
 console.log('Verify on staging first, then publish to production with:');

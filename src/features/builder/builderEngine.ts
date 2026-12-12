@@ -480,7 +480,7 @@ export function applyLevelUp(
     hpPerLevel: [...cls.hpPerLevel],
   }));
 
-  let newLevel = 1;
+  let newLevel: number;
   const existingIdx = nextClasses.findIndex((c) => c.classId === plan.classId);
 
   if (plan.isNewClass || existingIdx === -1) {

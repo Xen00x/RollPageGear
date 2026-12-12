@@ -100,29 +100,32 @@ const WORD_NUMBERS: Record<string, number> = {
   ten: 10,
 };
 
+const MAX_ENTRY_DEPTH = 24;
+
 function flattenEntryNodes(nodes?: readonly EntryNode[]): string {
   if (!nodes || nodes.length === 0) return '';
   const parts: string[] = [];
 
-  const visit = (node: unknown): void => {
+  const visit = (node: unknown, depth: number): void => {
+    if (depth >= MAX_ENTRY_DEPTH) return;
     if (typeof node === 'string') {
       parts.push(node);
       return;
     }
     if (Array.isArray(node)) {
-      for (const item of node) visit(item);
+      for (const item of node) visit(item, depth + 1);
       return;
     }
     if (node && typeof node === 'object') {
       const rec = node as Record<string, unknown>;
       if (typeof rec.entry === 'string') parts.push(rec.entry);
-      if (Array.isArray(rec.entries)) visit(rec.entries);
-      if (Array.isArray(rec.items)) visit(rec.items);
-      if (Array.isArray(rec.rows)) visit(rec.rows);
+      if (Array.isArray(rec.entries)) visit(rec.entries, depth + 1);
+      if (Array.isArray(rec.items)) visit(rec.items, depth + 1);
+      if (Array.isArray(rec.rows)) visit(rec.rows, depth + 1);
     }
   };
 
-  visit(nodes);
+  visit(nodes, 0);
   return parts.join(' ');
 }
 
@@ -556,7 +559,7 @@ export function computeSpellDamageAtLevel(
   }
 
   if (parsed.scaling?.kind === 'scaledamage' && parsed.scaling.stepDice) {
-    let steps = 0;
+    let steps: number;
     if (parsed.scaling.stepLevels && parsed.scaling.stepLevels.length > 0) {
       // Count discrete upgrade thresholds strictly above the first tier and <= effectiveCast
       const first = parsed.scaling.stepLevels[0]!;

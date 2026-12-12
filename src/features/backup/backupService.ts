@@ -142,7 +142,12 @@ export async function shareOrDownloadBackup(
       // Fall through to clipboard fallback
     } finally {
       if (objectUrl !== null && typeof URL.revokeObjectURL === 'function') {
-        URL.revokeObjectURL(objectUrl);
+        const urlToRevoke = objectUrl;
+        if (typeof setTimeout === 'function') {
+          setTimeout(() => URL.revokeObjectURL(urlToRevoke), 1000);
+        } else {
+          URL.revokeObjectURL(urlToRevoke);
+        }
       }
     }
   }

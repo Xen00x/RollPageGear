@@ -20,7 +20,7 @@ window.addEventListener('vite:preloadError', (event) => {
       window.location.reload();
     }
   } catch {
-    window.location.reload();
+    // Avoid infinite reload loops when sessionStorage is blocked (e.g. strict privacy modes)
   }
 });
 

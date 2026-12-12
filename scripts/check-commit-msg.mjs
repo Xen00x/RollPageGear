@@ -7,7 +7,7 @@
  *   node scripts/check-commit-msg.mjs --range <git-rev-range>
  */
 
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
 const ALLOWED_TYPES = [
@@ -65,7 +65,7 @@ if (args[0] === '--range') {
   const range = args[1] || 'HEAD~1..HEAD';
   let output = '';
   try {
-    output = execSync(`git log --format=%H%x09%s ${range}`, {
+    output = execFileSync('git', ['log', '--format=%H%x09%s', range], {
       encoding: 'utf8',
     }).trim();
   } catch (err) {

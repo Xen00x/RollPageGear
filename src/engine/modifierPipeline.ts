@@ -1624,7 +1624,7 @@ export function computeCharacterSheet(
     }
   }
 
-  let acValue = 0;
+  let acValue: number;
   let stealthDisadvantage = false;
 
   const isEquippedArmorMithral = Boolean(
@@ -3089,7 +3089,7 @@ export function computeCharacterSheet(
   const ignoreEncumbrance = character.rulesConfig.ignoreEncumbrance === true;
   const coinWeight = !ignoreCoinWeight && totalCoins > 0 ? totalCoins / 50 : 0;
   const storableWeight = unequippedWeight + coinWeight;
-  let totalWeight =
+  const totalWeight =
     extradimensionalCapacity > 0
       ? equippedWeight + Math.max(0, storableWeight - extradimensionalCapacity)
       : equippedWeight + storableWeight;

@@ -896,17 +896,17 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                           : hasDisadv && !hasAdv
                             ? 'disadvantage'
                             : undefined;
-                      const blessBonus = toggles.has('bless')
-                        ? Math.floor(Math.random() * 4) + 1
-                        : 0;
                       const baseLabel =
                         sheet.spellcasting.classes.length > 1
                           ? `Spell Attack (${cls.className})`
                           : 'Spell Attack';
                       useRollStore.getState().rollCheckAction({
-                        label: blessBonus > 0 ? `${baseLabel} (+${blessBonus} Bless)` : baseLabel,
-                        bonus: cls.spellAttackBonus + blessBonus,
+                        label: baseLabel,
+                        bonus: cls.spellAttackBonus,
                         advantageMode: spellAtkAdv,
+                        bonusDice: toggles.has('bless')
+                          ? [{ label: 'Bless', sides: 4 }]
+                          : undefined,
                         characterId: character.id,
                       });
                     }}
