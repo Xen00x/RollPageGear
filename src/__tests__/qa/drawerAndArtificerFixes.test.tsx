@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AppShell } from '@/components/layout/AppShell';
 import { ThemeSettingsSheet } from '@/components/layout/ThemeSettingsSheet';
 import { Drawer, DrawerBody, DrawerContent } from '@/components/ui/drawer';
 import { DEFAULT_THEME_CONFIG } from '@/theme/themeConfig';
@@ -486,6 +487,38 @@ describe('Vaul drawer grey-bleed fix & desktop centered modals', () => {
     fireEvent.pointerUp(body, { pointerId: 1, pointerType: 'touch', clientY: 120, pageY: 120 });
 
     expect(onOpenChange).not.toHaveBeenCalledWith(false);
+  });
+
+  it('intercepts Ctrl+K / Cmd+K regardless of keyboard layout (Latin and Cyrillic) and prevents browser search', () => {
+    const onOpenQuickSearch = vi.fn();
+    render(
+      <AppShell onOpenQuickSearch={onOpenQuickSearch}>
+        <div>Sheet Content</div>
+      </AppShell>,
+    );
+
+    const latinEvent = new KeyboardEvent('keydown', {
+      key: 'k',
+      code: 'KeyK',
+      ctrlKey: true,
+      cancelable: true,
+      bubbles: true,
+    });
+    window.dispatchEvent(latinEvent);
+    expect(latinEvent.defaultPrevented).toBe(true);
+    expect(onOpenQuickSearch).toHaveBeenCalledTimes(1);
+
+    // Russian layout produces key='л' with physical code='KeyK'
+    const cyrillicEvent = new KeyboardEvent('keydown', {
+      key: 'л',
+      code: 'KeyK',
+      ctrlKey: true,
+      cancelable: true,
+      bubbles: true,
+    });
+    window.dispatchEvent(cyrillicEvent);
+    expect(cyrillicEvent.defaultPrevented).toBe(true);
+    expect(onOpenQuickSearch).toHaveBeenCalledTimes(2);
   });
 
   it('anchors ThemeSettingsSheet to top on mobile and right on desktop for spatial flow + live preview', () => {

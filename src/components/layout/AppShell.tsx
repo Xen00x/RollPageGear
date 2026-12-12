@@ -97,10 +97,27 @@ export function AppShell({
       '5': 'compendium',
     };
 
+    const TAB_BY_CODE: Record<string, typeof activeTab> = {
+      Digit1: 'overview',
+      Digit2: 'actions',
+      Digit3: 'spells',
+      Digit4: 'inventory',
+      Digit5: 'compendium',
+    };
+
     const handleGlobalKeyDown = (event: KeyboardEvent): void => {
-      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'k') {
+      // Check physical `event.code === 'KeyK'` as well as `event.key` so Ctrl+K / Cmd+K
+      // works regardless of active keyboard layout (e.g. Russian/Cyrillic where key === 'л')
+      // and always prevents the browser's address-bar search shortcut.
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        (event.code === 'KeyK' || event.key.toLowerCase() === 'k')
+      ) {
         if (onOpenQuickSearch) {
           event.preventDefault();
+          event.stopPropagation();
           onOpenQuickSearch();
           return;
         }
@@ -117,22 +134,23 @@ export function AppShell({
         return;
       }
 
-      const nextTab = TAB_BY_DIGIT[event.key];
+      const nextTab = TAB_BY_DIGIT[event.key] ?? TAB_BY_CODE[event.code];
       if (nextTab) {
         event.preventDefault();
         setActiveTab(nextTab);
         return;
       }
 
-      if (event.key.toLowerCase() === 'd') {
+      if (event.code === 'KeyD' || event.key.toLowerCase() === 'd') {
         event.preventDefault();
         const rollStore = useRollStore.getState();
         rollStore.setTrayOpen(!rollStore.isTrayOpen);
       }
     };
 
-    window.addEventListener('keydown', handleGlobalKeyDown);
-    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+    window.addEventListener('keydown', handleGlobalKeyDown, { capture: true });
+    return () =>
+      window.removeEventListener('keydown', handleGlobalKeyDown, { capture: true });
   }, [onOpenQuickSearch, setActiveTab]);
 
   const mainRef = React.useRef<HTMLElement | null>(null);
