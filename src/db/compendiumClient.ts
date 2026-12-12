@@ -2,7 +2,10 @@ import { compendiumDb } from '@/db/compendiumDb';
 import {
   importCompendiumFromRemoteUrl,
   importCompendiumPackJson,
+  installCompendiumPack,
+  restorePreviousCompendiumLibrary,
   syncCompendiumDatabase,
+  type CompendiumPackFile,
 } from '@/db/compendiumImporter';
 import type {
   CompendiumManifest,
@@ -10,6 +13,11 @@ import type {
   SearchResultItem,
 } from '@/db/schemas';
 import { CompendiumSearchIndex } from '@/db/searchIndex';
+import {
+  convertUserLibraryFiles,
+  type UserLibraryInputFile,
+  type UserLibraryPreview,
+} from '@/features/compendium/userLibraryConverter';
 import type {
   CompendiumWorkerRequest,
   CompendiumWorkerResponse,
@@ -44,6 +52,25 @@ export interface CompendiumClient {
       onProgress?: (progress: SyncProgress) => void;
     },
   ): Promise<SyncResult>;
+  convertUserFiles(
+    files: ReadonlyArray<UserLibraryInputFile>,
+    options?: {
+      label?: string;
+      signal?: AbortSignal;
+      onProgress?: (progress: SyncProgress) => void;
+    },
+  ): Promise<UserLibraryPreview>;
+  installPreparedPack(
+    pack: CompendiumPackFile,
+    options?: {
+      label?: string;
+      onProgress?: (progress: SyncProgress) => void;
+    },
+  ): Promise<SyncResult>;
+  restorePreviousLibrary(options?: {
+    baseUrl?: string;
+    onProgress?: (progress: SyncProgress) => void;
+  }): Promise<SyncResult>;
   importFromUrl(
     url: string,
     options?: {
@@ -58,6 +85,12 @@ type PendingRequest =
   | {
       kind: 'sync';
       resolve: (value: SyncResult) => void;
+      reject: (reason: Error) => void;
+      onProgress?: (progress: SyncProgress) => void;
+    }
+  | {
+      kind: 'convert';
+      resolve: (value: UserLibraryPreview) => void;
       reject: (reason: Error) => void;
       onProgress?: (progress: SyncProgress) => void;
     }
@@ -108,7 +141,7 @@ class WorkerCompendiumClient implements CompendiumClient {
     }
 
     if (msg.type === 'PROGRESS') {
-      if (req.kind === 'sync') {
+      if (req.kind === 'sync' || req.kind === 'convert') {
         req.onProgress?.({ stage: msg.stage, percent: msg.percent });
       }
       return;
@@ -123,6 +156,11 @@ class WorkerCompendiumClient implements CompendiumClient {
 
     if (msg.type === 'SYNC_DONE' && req.kind === 'sync') {
       req.resolve({ manifest: msg.manifest, skipped: msg.skipped });
+      return;
+    }
+
+    if (msg.type === 'CONVERT_DONE' && req.kind === 'convert') {
+      req.resolve(msg.preview);
       return;
     }
 
@@ -183,6 +221,129 @@ class WorkerCompendiumClient implements CompendiumClient {
       type: 'IMPORT_PACK',
       rawJson,
       label: options?.label,
+    };
+
+    return new Promise<SyncResult>((resolve, reject) => {
+      this.pending.set(id, {
+        kind: 'sync',
+        resolve,
+        reject,
+        onProgress: options?.onProgress,
+      });
+      this.worker.postMessage(request);
+    });
+  }
+
+  convertUserFiles(
+    files: ReadonlyArray<UserLibraryInputFile>,
+    options?: {
+      label?: string;
+      signal?: AbortSignal;
+      onProgress?: (progress: SyncProgress) => void;
+    },
+  ): Promise<UserLibraryPreview> {
+    if (this.disposed) {
+      return Promise.reject(new Error('CompendiumClient has been disposed'));
+    }
+    if (options?.signal?.aborted) {
+      return Promise.reject(new Error('Import cancelled.'));
+    }
+
+    const id = createRequestId();
+    const transferables: ArrayBuffer[] = [];
+    const payloadFiles = files.map((f) => {
+      const copy = new Uint8Array(f.bytes.byteLength);
+      copy.set(f.bytes);
+      transferables.push(copy.buffer);
+      return { name: f.name, buffer: copy.buffer };
+    });
+
+    const request: CompendiumWorkerRequest = {
+      id,
+      type: 'CONVERT_USER_FILES',
+      files: payloadFiles,
+      label: options?.label,
+    };
+
+    return new Promise<UserLibraryPreview>((resolve, reject) => {
+      const onAbort = (): void => {
+        if (!this.pending.has(id)) return;
+        this.pending.delete(id);
+        const cancelMsg: CompendiumWorkerRequest = {
+          id: createRequestId(),
+          type: 'CANCEL_REQUEST',
+          targetId: id,
+        };
+        this.worker.postMessage(cancelMsg);
+        reject(new Error('Import cancelled.'));
+      };
+
+      const cleanup = (): void => {
+        options?.signal?.removeEventListener('abort', onAbort);
+      };
+
+      options?.signal?.addEventListener('abort', onAbort, { once: true });
+
+      this.pending.set(id, {
+        kind: 'convert',
+        resolve: (val) => {
+          cleanup();
+          resolve(val);
+        },
+        reject: (err) => {
+          cleanup();
+          reject(err);
+        },
+        onProgress: options?.onProgress,
+      });
+
+      this.worker.postMessage(request, transferables);
+    });
+  }
+
+  installPreparedPack(
+    pack: CompendiumPackFile,
+    options?: {
+      label?: string;
+      onProgress?: (progress: SyncProgress) => void;
+    },
+  ): Promise<SyncResult> {
+    if (this.disposed) {
+      return Promise.reject(new Error('CompendiumClient has been disposed'));
+    }
+
+    const id = createRequestId();
+    const request: CompendiumWorkerRequest = {
+      id,
+      type: 'INSTALL_PREPARED_PACK',
+      pack,
+      label: options?.label,
+    };
+
+    return new Promise<SyncResult>((resolve, reject) => {
+      this.pending.set(id, {
+        kind: 'sync',
+        resolve,
+        reject,
+        onProgress: options?.onProgress,
+      });
+      this.worker.postMessage(request);
+    });
+  }
+
+  restorePreviousLibrary(options?: {
+    baseUrl?: string;
+    onProgress?: (progress: SyncProgress) => void;
+  }): Promise<SyncResult> {
+    if (this.disposed) {
+      return Promise.reject(new Error('CompendiumClient has been disposed'));
+    }
+
+    const id = createRequestId();
+    const request: CompendiumWorkerRequest = {
+      id,
+      type: 'RESTORE_PREVIOUS',
+      baseUrl: options?.baseUrl ?? '/compendium',
     };
 
     return new Promise<SyncResult>((resolve, reject) => {
@@ -308,6 +469,68 @@ class InProcessCompendiumClient implements CompendiumClient {
       },
     });
 
+    await this.searchIndex.buildFromDatabase(compendiumDb);
+    this.indexBuilt = true;
+    return result;
+  }
+
+  async convertUserFiles(
+    files: ReadonlyArray<UserLibraryInputFile>,
+    options?: {
+      label?: string;
+      signal?: AbortSignal;
+      onProgress?: (progress: SyncProgress) => void;
+    },
+  ): Promise<UserLibraryPreview> {
+    if (this.disposed) {
+      throw new Error('CompendiumClient has been disposed');
+    }
+    return convertUserLibraryFiles(files, {
+      label: options?.label,
+      signal: options?.signal,
+      onProgress: (stage, percent) => {
+        options?.onProgress?.({ stage, percent });
+      },
+    });
+  }
+
+  async installPreparedPack(
+    pack: CompendiumPackFile,
+    options?: {
+      label?: string;
+      onProgress?: (progress: SyncProgress) => void;
+    },
+  ): Promise<SyncResult> {
+    if (this.disposed) {
+      throw new Error('CompendiumClient has been disposed');
+    }
+    const result = await installCompendiumPack(compendiumDb, pack, {
+      sourceMeta: {
+        kind: 'local-file',
+        label: options?.label ?? pack.label ?? 'Custom Local Library',
+      },
+      onProgress: (stage, percent) => {
+        options?.onProgress?.({ stage, percent });
+      },
+    });
+    await this.searchIndex.buildFromDatabase(compendiumDb);
+    this.indexBuilt = true;
+    return result;
+  }
+
+  async restorePreviousLibrary(options?: {
+    baseUrl?: string;
+    onProgress?: (progress: SyncProgress) => void;
+  }): Promise<SyncResult> {
+    if (this.disposed) {
+      throw new Error('CompendiumClient has been disposed');
+    }
+    const result = await restorePreviousCompendiumLibrary(compendiumDb, {
+      baseUrl: options?.baseUrl,
+      onProgress: (stage, percent) => {
+        options?.onProgress?.({ stage, percent });
+      },
+    });
     await this.searchIndex.buildFromDatabase(compendiumDb);
     this.indexBuilt = true;
     return result;

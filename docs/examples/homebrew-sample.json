@@ -1,0 +1,72 @@
+{
+  "label": "RollPageGear Original Homebrew Sample",
+  "license": {
+    "author": "RollPageGear Contributors",
+    "publisher": "RollPageGear Community Example",
+    "licenseBasis": "original-homebrew",
+    "licenseName": "Original Homebrew Sample (MIT)",
+    "licenseUrl": "https://opensource.org/licenses/MIT",
+    "attribution": "Original sample homebrew content created for RollPageGear local library import demonstration.",
+    "modifications": "None"
+  },
+  "sourceAttributions": [
+    {
+      "source": "RPGHB",
+      "title": "RollPageGear Original Homebrew Sample",
+      "author": "RollPageGear Contributors",
+      "licenseBasis": "original-homebrew",
+      "licenseName": "Original Homebrew Sample (MIT)",
+      "licenseUrl": "https://opensource.org/licenses/MIT",
+      "attribution": "Original sample homebrew content created for RollPageGear."
+    }
+  ],
+  "spell": [
+    {
+      "name": "Lantern of Echoes",
+      "source": "RPGHB",
+      "level": 1,
+      "school": "D",
+      "time": [{ "number": 1, "unit": "action" }],
+      "range": { "type": "point", "distance": { "type": "self" } },
+      "components": { "v": true, "s": true, "m": "a shard of polished quartz" },
+      "duration": [{ "type": "timed", "duration": { "type": "minute", "amount": 10 }, "concentration": true }],
+      "classes": { "fromClassList": [{ "name": "Bard" }, { "name": "Wizard" }] },
+      "entries": [
+        "A pale silver mote hovers above your shoulder, casting dim light in a 20-foot radius. While the spell lasts, faint acoustic echoes reveal footsteps and whispered conversations through thin wooden doors within the light."
+      ]
+    }
+  ],
+  "item": [
+    {
+      "name": "Wayfarer's Brass Compass",
+      "source": "RPGHB",
+      "type": "G",
+      "rarity": "uncommon",
+      "weight": 0.5,
+      "value": 25000,
+      "entries": [
+        "This tarnished brass compass always points toward the last safe campsite where you completed a Long Rest within the past 7 days."
+      ]
+    }
+  ],
+  "feat": [
+    {
+      "name": "Trailblazer's Instinct",
+      "source": "RPGHB",
+      "entries": [
+        "Years spent charting forgotten passes have sharpened your awareness.",
+        "You gain advantage on Wisdom (Survival) checks made to navigate natural terrain and avoid becoming lost."
+      ]
+    }
+  ],
+  "rule": [
+    {
+      "name": "Campfire Watch",
+      "source": "RPGHB",
+      "category": "rest",
+      "entries": [
+        "Optional table rule: when a party divides a Long Rest into rotating two-hour watches, the character keeping watch may maintain a dim lantern without disrupting resting companions."
+      ]
+    }
+  ]
+}

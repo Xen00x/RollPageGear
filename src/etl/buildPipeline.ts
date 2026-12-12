@@ -979,9 +979,17 @@ export async function buildCompendium(
 ): Promise<CompendiumManifest> {
   const rawDir =
     options.rawDir ?? path.resolve(process.cwd(), 'data', '5etools-raw');
-  const outDir =
-    options.outDir ?? path.resolve(process.cwd(), 'public', 'compendium');
+  const publicCompendiumDir = path.resolve(process.cwd(), 'public', 'compendium');
+  const outDir = options.outDir ? path.resolve(options.outDir) : publicCompendiumDir;
   const filterOfficialOnly = options.filterOfficialOnly ?? false;
+  const isTargetingPublicDir =
+    outDir.toLowerCase() === publicCompendiumDir.toLowerCase() ||
+    outDir.toLowerCase().startsWith(`${publicCompendiumDir.toLowerCase()}${path.sep}`);
+  if (isTargetingPublicDir && options.srdOnly !== true) {
+    throw new Error(
+      `Refusing to write non-SRD compendium into public directory "${outDir}". Pass { srdOnly: true } explicitly for public builds.`,
+    );
+  }
   const srdOnly = options.srdOnly ?? false;
 
   const allowDemoFallback = options.allowDemoFallback ?? true;
@@ -1053,6 +1061,20 @@ export async function buildCompendium(
       rule: rules.length,
     },
     files: chunkEntries.map(([filename]) => filename),
+    ...(srdOnly
+      ? {
+          license: {
+            publisher: 'Wizards of the Coast LLC',
+            licenseBasis: 'cc-by-4.0' as const,
+            licenseName: 'CC BY 4.0',
+            licenseUrl: 'https://creativecommons.org/licenses/by/4.0/legalcode',
+            attribution:
+              'This work includes material taken from the System Reference Document 5.1 ("SRD 5.1") and System Reference Document 5.2.1 ("SRD 5.2.1") by Wizards of the Coast LLC, licensed under CC BY 4.0.',
+            modifications:
+              'Normalized into RollPageGear JSON shards with reformatted tags and non-SRD material excluded.',
+          },
+        }
+      : {}),
   });
 
   if (options.packOutFile) {

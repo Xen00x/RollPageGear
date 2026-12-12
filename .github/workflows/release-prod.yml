@@ -51,6 +51,9 @@ jobs:
           VITE_APP_VERSION: ${{ github.ref_name }}
         run: npm run build
 
+      - name: Verify public dist & PWA assets
+        run: npm run verify:dist
+
       - name: Check Cloudflare deploy secrets
         id: cf_check
         env:

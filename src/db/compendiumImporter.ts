@@ -6,8 +6,10 @@ import {
   CompendiumClassSchema,
   CompendiumFeatSchema,
   CompendiumItemSchema,
+  CompendiumLicenseMetaSchema,
   CompendiumManifestSchema,
   CompendiumRuleSchema,
+  CompendiumSourceAttributionSchema,
   CompendiumSpeciesSchema,
   CompendiumSpellSchema,
   CompendiumSubclassSchema,
@@ -15,6 +17,7 @@ import {
   type CompendiumClass,
   type CompendiumFeat,
   type CompendiumItem,
+  type CompendiumLicenseMeta,
   type CompendiumManifest,
   type CompendiumRule,
   type CompendiumSpecies,
@@ -22,11 +25,24 @@ import {
   type CompendiumSubclass,
 } from '@/db/schemas';
 
+export const BUILTIN_SRD_LICENSE: CompendiumLicenseMeta = {
+  publisher: 'Wizards of the Coast LLC',
+  licenseBasis: 'cc-by-4.0',
+  licenseName: 'CC BY 4.0',
+  licenseUrl: 'https://creativecommons.org/licenses/by/4.0/legalcode',
+  attribution:
+    'This work includes material taken from the System Reference Document 5.1 ("SRD 5.1") and System Reference Document 5.2.1 ("SRD 5.2.1") by Wizards of the Coast LLC, licensed under CC BY 4.0.',
+  modifications:
+    'Normalized into RollPageGear JSON shards with reformatted tags and non-SRD material excluded.',
+};
+
 export const CompendiumSourceMetaSchema = z.object({
   kind: z.enum(['builtin-srd', 'local-file', 'remote-url']),
   label: z.string(),
   url: z.string().optional(),
   importedAt: z.string(),
+  license: CompendiumLicenseMetaSchema.optional(),
+  sourceAttributions: z.array(CompendiumSourceAttributionSchema).optional(),
 });
 export type CompendiumSourceMeta = z.infer<typeof CompendiumSourceMetaSchema>;
 
@@ -54,6 +70,8 @@ export const CompendiumPackFileSchema = z.object({
   format: z.literal('5e-compendium-pack'),
   schemaVersion: z.literal(1),
   label: z.string().optional(),
+  license: CompendiumLicenseMetaSchema.optional(),
+  sourceAttributions: z.array(CompendiumSourceAttributionSchema).optional(),
   manifest: CompendiumManifestSchema,
   spells: SpellsChunkSchema,
   classes: z.array(CompendiumClassSchema),
@@ -65,6 +83,30 @@ export const CompendiumPackFileSchema = z.object({
   rules: RulesChunkSchema,
 });
 export type CompendiumPackFile = z.infer<typeof CompendiumPackFileSchema>;
+
+const PREVIOUS_SNAPSHOT_META_KEY = 'previous_library_snapshot';
+
+const PreviousLibrarySnapshotSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('builtin-srd'),
+    label: z.string(),
+    savedAt: z.string(),
+  }),
+  z.object({
+    kind: z.literal('pack'),
+    label: z.string(),
+    savedAt: z.string(),
+    sourceMeta: CompendiumSourceMetaSchema,
+    pack: CompendiumPackFileSchema,
+  }),
+]);
+export type PreviousLibrarySnapshot = z.infer<typeof PreviousLibrarySnapshotSchema>;
+
+export interface PreviousLibrarySummary {
+  kind: 'builtin-srd' | 'pack';
+  label: string;
+  savedAt: string;
+}
 
 const BUILTIN_SRD_LABEL = 'Built-in Core SRD 5.1 / 5.2 (CC-BY-4.0)';
 
@@ -372,6 +414,8 @@ export async function syncCompendiumDatabase(
     kind: 'builtin-srd',
     label: BUILTIN_SRD_LABEL,
     importedAt: new Date().toISOString(),
+    license: manifest.license ?? BUILTIN_SRD_LICENSE,
+    sourceAttributions: manifest.sourceAttributions,
   };
 
   await writeCompendiumTablesAtomically(db, {
@@ -389,6 +433,284 @@ export async function syncCompendiumDatabase(
 
   onProgress?.('Compendium updated', 100);
   return { manifest, skipped: false };
+}
+
+/**
+ * Exports the currently installed compendium library as a portable RollPageGear
+ * pack JSON object while preserving license metadata and source attributions.
+ */
+export async function exportActiveCompendiumPack(
+  db: CompendiumDB,
+): Promise<CompendiumPackFile> {
+  const [
+    manifestRec,
+    sourceMeta,
+    spells,
+    classes,
+    subclasses,
+    species,
+    backgrounds,
+    feats,
+    items,
+    rules,
+  ] = await Promise.all([
+    db.meta.get('manifest'),
+    getCompendiumSourceMeta(db),
+    db.spells.toArray(),
+    db.classes.toArray(),
+    db.subclasses.toArray(),
+    db.species.toArray(),
+    db.backgrounds.toArray(),
+    db.feats.toArray(),
+    db.items.toArray(),
+    db.rules.toArray(),
+  ]);
+
+  const parsedManifest = CompendiumManifestSchema.safeParse(manifestRec?.value);
+  if (!parsedManifest.success) {
+    throw new Error('No installed compendium library is available to export.');
+  }
+
+  const license: CompendiumLicenseMeta =
+    sourceMeta?.license ??
+    parsedManifest.data.license ??
+    (sourceMeta?.kind === 'builtin-srd'
+      ? BUILTIN_SRD_LICENSE
+      : { licenseBasis: 'unspecified' });
+  const sourceAttributions =
+    sourceMeta?.sourceAttributions ?? parsedManifest.data.sourceAttributions;
+
+  const manifest: CompendiumManifest = {
+    ...parsedManifest.data,
+    counts: {
+      spell: spells.length,
+      class: classes.length,
+      subclass: subclasses.length,
+      species: species.length,
+      background: backgrounds.length,
+      feat: feats.length,
+      item: items.length,
+      rule: rules.length,
+    },
+    license,
+    ...(sourceAttributions && sourceAttributions.length > 0
+      ? { sourceAttributions }
+      : {}),
+  };
+
+  return CompendiumPackFileSchema.parse({
+    format: '5e-compendium-pack',
+    schemaVersion: 1,
+    label: sourceMeta?.label ?? 'Custom Compendium Library',
+    license,
+    ...(sourceAttributions && sourceAttributions.length > 0
+      ? { sourceAttributions }
+      : {}),
+    manifest,
+    spells,
+    classes,
+    subclasses,
+    species,
+    backgrounds,
+    feats,
+    items,
+    rules,
+  });
+}
+
+/**
+ * Returns summary info if a previous library state can be restored.
+ */
+export async function getPreviousLibrarySnapshotSummary(
+  db: CompendiumDB,
+): Promise<PreviousLibrarySummary | null> {
+  const rec = await db.meta.get(PREVIOUS_SNAPSHOT_META_KEY);
+  const parsed = PreviousLibrarySnapshotSchema.safeParse(rec?.value);
+  if (!parsed.success) return null;
+  return {
+    kind: parsed.data.kind,
+    label: parsed.data.label,
+    savedAt: parsed.data.savedAt,
+  };
+}
+
+async function capturePreviousLibrarySnapshot(db: CompendiumDB): Promise<void> {
+  try {
+    const [existingSource, existingManifestRec, totalCount] = await Promise.all([
+      getCompendiumSourceMeta(db),
+      db.meta.get('manifest'),
+      countTotalCompendiumRecords(db),
+    ]);
+    if (totalCount === 0 || !CompendiumManifestSchema.safeParse(existingManifestRec?.value).success) {
+      return;
+    }
+
+    const now = new Date().toISOString();
+    if (!existingSource || existingSource.kind === 'builtin-srd') {
+      const snapshot: PreviousLibrarySnapshot = {
+        kind: 'builtin-srd',
+        label: existingSource?.label ?? BUILTIN_SRD_LABEL,
+        savedAt: now,
+      };
+      await db.meta.put({ key: PREVIOUS_SNAPSHOT_META_KEY, value: snapshot });
+      return;
+    }
+
+    const activePack = await exportActiveCompendiumPack(db);
+    const snapshot: PreviousLibrarySnapshot = {
+      kind: 'pack',
+      label: existingSource.label,
+      savedAt: now,
+      sourceMeta: existingSource,
+      pack: activePack,
+    };
+    await db.meta.put({ key: PREVIOUS_SNAPSHOT_META_KEY, value: snapshot });
+  } catch {
+    // Non-fatal: e.g. browser storage quota too tight for a duplicate snapshot.
+    // Never abort installation or corrupt existing tables.
+  }
+}
+
+/**
+ * Validates and atomically installs a prepared `CompendiumPackFile` into
+ * `dnd_compendium`, preserving a rollback snapshot of the previous library and
+ * never modifying `dnd_user_data`.
+ */
+export async function installCompendiumPack(
+  db: CompendiumDB,
+  rawPack: CompendiumPackFile,
+  options?: {
+    sourceMeta?: Partial<CompendiumSourceMeta>;
+    savePreviousSnapshot?: boolean;
+    onProgress?: (stage: string, percent: number) => void;
+  },
+): Promise<SyncCompendiumResult> {
+  const onProgress = options?.onProgress;
+  onProgress?.('Validating compendium schema', 45);
+  const validated = CompendiumPackFileSchema.safeParse(rawPack);
+  if (!validated.success) {
+    const firstIssue = validated.error.issues[0];
+    const pathStr = firstIssue ? firstIssue.path.join('.') : 'root';
+    throw new Error(
+      `Invalid compendium pack format (${pathStr}: ${firstIssue?.message ?? 'schema mismatch'}).`,
+    );
+  }
+
+  const pack = validated.data;
+  const totalEntities =
+    pack.spells.length +
+    pack.classes.length +
+    pack.subclasses.length +
+    pack.species.length +
+    pack.backgrounds.length +
+    pack.feats.length +
+    pack.items.length +
+    pack.rules.length;
+  if (totalEntities === 0) {
+    throw new Error('Compendium pack contains 0 supported entries. Nothing was installed.');
+  }
+
+  // Never automatically claim a custom pack is SRD or licensed if unspecified
+  const resolvedLicense: CompendiumLicenseMeta =
+    options?.sourceMeta?.license ??
+    pack.license ??
+    pack.manifest.license ?? { licenseBasis: 'unspecified' };
+  const resolvedAttributions =
+    options?.sourceMeta?.sourceAttributions ??
+    pack.sourceAttributions ??
+    pack.manifest.sourceAttributions;
+
+  const normalizedManifest: CompendiumManifest = {
+    ...pack.manifest,
+    counts: {
+      spell: pack.spells.length,
+      class: pack.classes.length,
+      subclass: pack.subclasses.length,
+      species: pack.species.length,
+      background: pack.backgrounds.length,
+      feat: pack.feats.length,
+      item: pack.items.length,
+      rule: pack.rules.length,
+    },
+    license: resolvedLicense,
+    ...(resolvedAttributions && resolvedAttributions.length > 0
+      ? { sourceAttributions: resolvedAttributions }
+      : {}),
+  };
+
+  const sourceMeta: CompendiumSourceMeta = {
+    kind: options?.sourceMeta?.kind ?? 'local-file',
+    label:
+      options?.sourceMeta?.label ??
+      pack.label ??
+      'Custom Local Library',
+    url: options?.sourceMeta?.url,
+    importedAt: new Date().toISOString(),
+    license: resolvedLicense,
+    ...(resolvedAttributions && resolvedAttributions.length > 0
+      ? { sourceAttributions: resolvedAttributions }
+      : {}),
+  };
+
+  if (options?.savePreviousSnapshot !== false) {
+    onProgress?.('Saving rollback point', 70);
+    await capturePreviousLibrarySnapshot(db);
+  }
+
+  onProgress?.('Saving library to local database', 85);
+  await writeCompendiumTablesAtomically(db, {
+    manifest: normalizedManifest,
+    sourceMeta,
+    spells: pack.spells,
+    classes: pack.classes,
+    subclasses: pack.subclasses,
+    species: pack.species,
+    backgrounds: pack.backgrounds,
+    feats: pack.feats,
+    items: pack.items,
+    rules: pack.rules,
+  });
+
+  onProgress?.('Compendium library ready', 100);
+  return { manifest: normalizedManifest, skipped: false };
+}
+
+/**
+ * Restores the previously installed library snapshot saved before the last custom import.
+ */
+export async function restorePreviousCompendiumLibrary(
+  db: CompendiumDB,
+  options?: {
+    baseUrl?: string;
+    fetcher?: typeof fetch;
+    onProgress?: (stage: string, percent: number) => void;
+  },
+): Promise<SyncCompendiumResult> {
+  const rec = await db.meta.get(PREVIOUS_SNAPSHOT_META_KEY);
+  const parsed = PreviousLibrarySnapshotSchema.safeParse(rec?.value);
+  if (!parsed.success) {
+    throw new Error('No previous library state is saved to restore.');
+  }
+
+  const snap = parsed.data;
+  if (snap.kind === 'builtin-srd') {
+    const res = await syncCompendiumDatabase(db, {
+      baseUrl: options?.baseUrl ?? '/compendium',
+      fetcher: options?.fetcher,
+      force: true,
+      onProgress: options?.onProgress,
+    });
+    await db.meta.delete(PREVIOUS_SNAPSHOT_META_KEY);
+    return res;
+  }
+
+  const res = await installCompendiumPack(db, snap.pack, {
+    sourceMeta: snap.sourceMeta,
+    savePreviousSnapshot: false,
+    onProgress: options?.onProgress,
+  });
+  await db.meta.delete(PREVIOUS_SNAPSHOT_META_KEY);
+  return res;
 }
 
 /**
@@ -415,49 +737,13 @@ export async function importCompendiumPackJson(
     );
   }
 
-  onProgress?.('Validating compendium schema', 45);
-  const validated = CompendiumPackFileSchema.safeParse(parsedJson);
-  if (!validated.success) {
-    const firstIssue = validated.error.issues[0];
-    const pathStr = firstIssue ? firstIssue.path.join('.') : 'root';
-    throw new Error(
-      `Invalid compendium pack format (${pathStr}: ${firstIssue?.message ?? 'schema mismatch'}).`,
-    );
-  }
-
-  const pack = validated.data;
-  const sourceMeta: CompendiumSourceMeta = {
-    kind: options?.sourceMeta?.kind ?? 'local-file',
-    label:
-      options?.sourceMeta?.label ??
-      pack.label ??
-      'Custom Local Compendium Pack',
-    url: options?.sourceMeta?.url,
-    importedAt: new Date().toISOString(),
-  };
-
-  onProgress?.('Saving pack to local database', 80);
-  await writeCompendiumTablesAtomically(db, {
-    manifest: pack.manifest,
-    sourceMeta,
-    spells: pack.spells,
-    classes: pack.classes,
-    subclasses: pack.subclasses,
-    species: pack.species,
-    backgrounds: pack.backgrounds,
-    feats: pack.feats,
-    items: pack.items,
-    rules: pack.rules,
-  });
-
-  onProgress?.('Compendium pack ready', 100);
-  return { manifest: pack.manifest, skipped: false };
+  return installCompendiumPack(db, parsedJson as CompendiumPackFile, options);
 }
 
 /**
  * Loads a custom compendium from a remote HTTPS URL (e.g., GitHub Raw link).
  * Supports both:
- * 1) A direct single-file pack JSON URL (`.../full-compendium-pack.json`)
+ * 1) A direct single-file pack JSON URL (`.../custom-library.json`)
  * 2) A directory or `manifest.json` URL hosting the 7 shard JSON files.
  */
 export async function importCompendiumFromRemoteUrl(

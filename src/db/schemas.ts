@@ -360,6 +360,32 @@ export const CompendiumCountsSchema = z.object({
   rule: z.number().int().min(0),
 });
 
+export const LicenseBasisSchema = z.enum([
+  'cc-by-4.0',
+  'ogl-1.0a',
+  'original-homebrew',
+  'custom-permission',
+  'unspecified',
+]);
+export type LicenseBasis = z.infer<typeof LicenseBasisSchema>;
+
+export const CompendiumLicenseMetaSchema = z.object({
+  author: z.string().optional(),
+  publisher: z.string().optional(),
+  licenseBasis: LicenseBasisSchema.default('unspecified'),
+  licenseName: z.string().optional(),
+  licenseUrl: z.string().optional(),
+  attribution: z.string().optional(),
+  modifications: z.string().optional(),
+});
+export type CompendiumLicenseMeta = z.infer<typeof CompendiumLicenseMetaSchema>;
+
+export const CompendiumSourceAttributionSchema = CompendiumLicenseMetaSchema.extend({
+  source: z.string().min(1),
+  title: z.string().optional(),
+});
+export type CompendiumSourceAttribution = z.infer<typeof CompendiumSourceAttributionSchema>;
+
 export const CompendiumManifestSchema = z.object({
   schemaVersion: z.number().int().min(1),
   contentHash: z.string().min(1),
@@ -367,6 +393,8 @@ export const CompendiumManifestSchema = z.object({
   isDemoDataset: z.boolean(),
   counts: CompendiumCountsSchema,
   files: z.array(z.string()),
+  license: CompendiumLicenseMetaSchema.optional(),
+  sourceAttributions: z.array(CompendiumSourceAttributionSchema).optional(),
 });
 export type CompendiumManifest = z.infer<typeof CompendiumManifestSchema>;
 

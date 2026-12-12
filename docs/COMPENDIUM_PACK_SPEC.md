@@ -1,28 +1,57 @@
-# Compendium Pack & Backup Specification
+# Compendium Pack & User Library Specification
 
-RollPageGear (RPG) ships with a built-in CC-BY-4.0 SRD 5.1 + 5.2 library in `public/compendium/`, and supports importing **custom/homebrew compendium packs** and **character backup bundles** locally in the browser.
+RollPageGear (RPG) ships with a built-in CC-BY-4.0 SRD 5.1 + 5.2.1 library in `public/compendium/`, and supports importing **user-supplied custom libraries** and **character backup bundles** locally on the user's device.
 
 ---
 
-## 1. Custom Compendium Pack (`.json`)
+## 1. Local User Library Import (`.json`, Multi-File, or `.zip`)
 
-You can import a custom pack from **Lore → Sources** (or the empty-state **Compendium Sources** button) using either:
+From **Lore → Sources** (or **Backup & Storage → Compendium Library Sources**), you can import your own materials or content you have the right to use locally in your browser:
 
-- **Local File:** Select a `.json` file from your device (works 100% offline).
-- **Remote URL:** Provide a direct `https://` link to a `.json` pack (GitHub `github.com/<owner>/<repo>/blob/<branch>/<path>` URLs are automatically converted to `raw.githubusercontent.com` URLs).
+- **Supported input formats:**
+  1. **Compiled RollPageGear Pack (`.json`)** — `format: "5e-compendium-pack"`, `schemaVersion: 1`.
+  2. **RollPageGear Shard Files** — `manifest.json` together with `spells.json`, `classes.json`, `species.json`, `backgrounds.json`, `feats.json`, `items.json`, `rules.json`.
+  3. **Structured Entity JSON (single file, multiple files, or `.zip` archive)** — JSON objects with supported entity arrays (`spell`, `class`, `classFeature`, `subclass`, `subclassFeature`, `race`/`species`, `subrace`, `background`, `feat`, `optionalfeature`, `baseitem`/`item`, `condition`/`status`/`action`/`variantrule`/`rule`) and optional `license` / `sourceAttributions` / `_meta` metadata.
+- **Supported categories:** Spells, Classes, Subclasses, Species, Backgrounds, Feats, Items, and Rules. Unsupported categories present in an input file (such as `monster`, `book`, `adventure`, `table`, `deity`, `vehicle`, etc.) are skipped and explicitly listed in the pre-install preview.
+- **Processing & Safety Limits:**
+  - Conversion runs locally inside a Web Worker with progress updates and cancellation — data is never uploaded to RollPageGear servers or sent to telemetry.
+  - Safety limits enforced before/during extraction: **25 MB** max per uploaded file/archive, **500** max files, **25 MB** max per extracted file, **80 MB** max total uncompressed payload, **100×** max compression ratio guard, and strict path-traversal rejection. Data is parsed strictly as JSON and never executed as code.
+- **Portability:** Converted or installed libraries can be exported back to a local `.json` RollPageGear pack (preserving `license` and `sourceAttributions`) for personal transfer across your own devices. Export only writes a local file and never publishes or creates a share link.
 
-### Pack JSON Structure
+### Working Examples
+- Original homebrew example: [docs/examples/homebrew-sample.json](./examples/homebrew-sample.json)
+- Minimal SRD 5.1 (CC BY 4.0) example with attribution: [docs/examples/srd-minimal-sample.json](./examples/srd-minimal-sample.json)
 
-A custom compendium pack is a single UTF-8 JSON object validated at import time against `CompendiumPackFileSchema` in [src/db/compendiumImporter.ts](../src/db/compendiumImporter.ts) and entity schemas in [src/db/schemas.ts](../src/db/schemas.ts):
+### License & Attribution Metadata
+
+Format compatibility does **not** grant rights to the texts inside a file. RollPageGear preserves structured license metadata across import, merge, and export, and displays omitted rights as **Unspecified** (never automatically marking custom packs as SRD or permitted):
 
 ```json
 {
   "format": "5e-compendium-pack",
   "schemaVersion": 1,
-  "label": "My Campaign Homebrew Pack",
+  "label": "My Campaign Custom Library",
+  "license": {
+    "author": "Jane Doe",
+    "publisher": "Personal Campaign",
+    "licenseBasis": "original-homebrew",
+    "licenseName": "Original Homebrew",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0/legalcode",
+    "attribution": "Created by Jane Doe for our table.",
+    "modifications": "Converted to RollPageGear pack format."
+  },
+  "sourceAttributions": [
+    {
+      "source": "HB",
+      "title": "My Campaign Notes",
+      "author": "Jane Doe",
+      "licenseBasis": "original-homebrew",
+      "attribution": "Original homebrew by Jane Doe."
+    }
+  ],
   "manifest": {
     "schemaVersion": 1,
-    "contentHash": "sha256-or-custom-version-hash",
+    "contentHash": "sha256-content-hash",
     "generatedAt": "2026-01-01T00:00:00.000Z",
     "isDemoDataset": false,
     "counts": {
@@ -35,7 +64,15 @@ A custom compendium pack is a single UTF-8 JSON object validated at import time 
       "item": 0,
       "rule": 0
     },
-    "files": []
+    "files": [
+      "spells.json",
+      "classes.json",
+      "species.json",
+      "backgrounds.json",
+      "feats.json",
+      "items.json",
+      "rules.json"
+    ]
   },
   "spells": [],
   "classes": [],
@@ -48,19 +85,13 @@ A custom compendium pack is a single UTF-8 JSON object validated at import time 
 }
 ```
 
-### Entity Requirements
-- All eight entity arrays (`spells`, `classes`, `subclasses`, `species`, `backgrounds`, `feats`, `items`, `rules`) and `manifest` are required (unused arrays can be empty `[]`), and the pack must contain at least one entity across any table.
-- Every record requires:
-  - `id`: unique string identifier (e.g., `"fireball_srd"`, `"arcane-knight_fighter_hb"`)
-  - `name`: display name
-  - `source`: short source label (e.g., `"SRD 5.1"`, `"SRD 5.2"`, `"Homebrew"`)
-  - `edition`: `"2014"` or `"2024"`
-- Exact field schemas for each entity table are defined using Zod in [src/db/schemas.ts](../src/db/schemas.ts).
+Valid `licenseBasis` values: `"cc-by-4.0"`, `"ogl-1.0a"`, `"original-homebrew"`, `"custom-permission"`, or `"unspecified"`.
 
-### Storage & Reset Behavior
-- Imported packs replace the `dnd_compendium` IndexedDB database atomically and rebuild the Web Worker search index.
-- Your characters in `dnd_user_data` are never modified or deleted when switching compendium packs.
-- Custom packs persist across page reloads and PWA restarts. You can revert to the built-in SRD 5.1 / 5.2 library at any time via **Restore Built-In SRD**.
+### Storage, Rollback & Remote URL Behavior
+- Installing a library replaces `dnd_compendium` atomically only after full validation and explicit user confirmation.
+- Saved characters in `dnd_user_data` are never modified or deleted; if a new library omits entries referenced by existing characters, missing reference counts are shown before and after install.
+- A rollback point of the previous library state is saved automatically so you can revert via **Restore Previous Library**, or return to the built-in CC-BY-4.0 library at any time via **Reset to Built-in Core SRD**.
+- **Remote URL import:** Downloading from a URL makes a direct browser HTTP request to the host you specify; that host receives standard HTTP request data (such as IP address and User-Agent). RollPageGear servers are not involved.
 
 ---
 
@@ -79,7 +110,7 @@ Exported from **Backup → Export All Characters** or **Export Active Character*
 ```
 
 - Single `CharacterRecord` JSON objects are also accepted on import.
-- Conflict resolution supports both **Import as Copy** (generates new IDs and appends `(copy)`) and **Overwrite Matching IDs**.
+- Conflict resolution supports both **Create Copy (New ID)** and **Overwrite by ID**.
 - On desktop browsers, export downloads a `.json` file directly; on mobile (iOS / Android), export uses the native Web Share API with automatic download and clipboard fallbacks.
 
 ---

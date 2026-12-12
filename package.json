@@ -11,6 +11,7 @@
     "etl": "tsx scripts/build-compendium.ts",
     "licenses": "tsx scripts/generate-licenses.ts",
     "build": "vite build",
+    "verify:dist": "node scripts/verify-dist.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
