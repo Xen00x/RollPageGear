@@ -376,21 +376,6 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
     return missing;
   }, [bonusSpellIdSet, character, editionSpells, knownIdSet, mergedCompendiumSpells, preparedIdSet]);
 
-  const preparedCount = React.useMemo(() => {
-    if (!character) return 0;
-    const customCount = character.custom.spells.length;
-    return new Set([...preparedIdSet, ...bonusSpellIdSet]).size + customCount;
-  }, [bonusSpellIdSet, character, preparedIdSet]);
-
-  const knownCount = React.useMemo(() => {
-    if (!character) return 0;
-    const customCount = character.custom.spells.length;
-    return (
-      new Set([...knownIdSet, ...preparedIdSet, ...bonusSpellIdSet]).size +
-      customCount
-    );
-  }, [bonusSpellIdSet, character, knownIdSet, preparedIdSet]);
-
   const spellQuota = React.useMemo(() => {
     if (!character) return null;
     const mods = sheet
@@ -1007,29 +992,184 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
         </div>
       ) : null}
 
-      {/* Per-Class Spell Quotas & Item-Granted Spells (M-01 / M-02 / M-03) */}
-      {spellQuota && (spellQuota.perClass.length > 0 || spellQuota.itemGrantedSpells.length > 0 || spellQuota.unresolvedBonusRefs.length > 0) ? (
-        <section aria-label="Spell Quotas" className="fantasy-card space-y-2 rounded-[3px] p-3 text-xs">
-          {spellQuota.perClass.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {spellQuota.perClass.map((clsQ) => (
-                <Badge key={clsQ.classId} variant="outline" className="font-mono text-[11px]">
-                  {clsQ.className} {clsQ.level}:{' '}
-                  {clsQ.maxCantrips > 0 ? `${clsQ.maxCantrips} Cantrips · ` : ''}
-                  {clsQ.maxPreparedOrKnown !== null
-                    ? `${clsQ.maxPreparedOrKnown} ${clsQ.model === 'known' ? 'Known' : 'Prepared'}`
-                    : 'Prepared'}
-                  {clsQ.spellbookExpectedSize !== null
-                    ? ` (Book ${clsQ.spellbookExpectedSize}+)`
-                    : ''}
-                  {clsQ.maxSpellLevel > 0 ? ` · Max Lv.${clsQ.maxSpellLevel}` : ''}
-                </Badge>
-              ))}
+      {/* Unified Spellbook Frame: 3 Mode Tabs + Per-Class Quotas + Item Spells */}
+      <section aria-label="Spellbook" className="space-y-2">
+        <div className="flex items-center justify-between gap-2 px-0.5">
+          <div className="flex items-center gap-2">
+            <BookOpen className="h-4 w-4 text-[var(--fantasy-gold)]" />
+            <h3 className="font-fantasy text-xs font-semibold uppercase tracking-widest text-[var(--fantasy-gold)]">
+              Spellbook
+            </h3>
+          </div>
+          {spellQuota &&
+          (mode === 'class' ||
+            mode === 'known' ||
+            (spellQuota.maxCantrips !== null &&
+              spellQuota.currentCantrips > spellQuota.maxCantrips) ||
+            (spellQuota.maxPreparedLeveled !== null &&
+              spellQuota.currentPreparedLeveled > spellQuota.maxPreparedLeveled) ||
+            (spellQuota.maxKnownLeveled !== null &&
+              spellQuota.currentKnownLeveled > spellQuota.maxKnownLeveled)) ? (
+            <button
+              type="button"
+              aria-pressed={allowQuotaOverride}
+              onClick={() => setAllowQuotaOverride((v) => !v)}
+              className={cn(
+                'font-fantasy min-h-[30px] rounded-[2px] border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider transition-colors touch-manipulation',
+                allowQuotaOverride
+                  ? 'border-amber-400/70 bg-amber-950/50 text-amber-200'
+                  : 'border-[var(--fantasy-border-outer)] text-[var(--fantasy-muted)] hover:text-foreground',
+              )}
+            >
+              {allowQuotaOverride ? 'Campaign Override: On' : 'Standard Limits'}
+            </button>
+          ) : null}
+        </div>
+
+        <div className="fantasy-card divide-y divide-[var(--fantasy-border-outer)]/60 rounded-[3px]">
+          {/* Mode Segmented Bar (clean labels without redundant counts) */}
+          <div
+            role="group"
+            aria-label="Spell list view"
+            className="grid grid-cols-3 gap-1 p-1.5"
+          >
+            <button
+              type="button"
+              aria-pressed={mode === 'prepared'}
+              onClick={() => setMode('prepared')}
+              className={cn(
+                'font-fantasy flex min-h-[42px] items-center justify-center rounded-[2px] border px-2 py-1.5 text-xs font-semibold uppercase tracking-wider transition-all touch-manipulation',
+                mode === 'prepared'
+                  ? 'border-[var(--fantasy-accent)] bg-[var(--fantasy-btn-mid)] text-[var(--fantasy-btn-text)] shadow-[inset_0_1px_0_rgba(255,244,214,0.18)]'
+                  : 'border-transparent text-[var(--fantasy-muted)] hover:bg-black/25 hover:text-foreground',
+              )}
+            >
+              <span>Prepared</span>
+            </button>
+
+            <button
+              type="button"
+              aria-pressed={mode === 'known'}
+              onClick={() => setMode('known')}
+              className={cn(
+                'font-fantasy flex min-h-[42px] items-center justify-center rounded-[2px] border px-2 py-1.5 text-xs font-semibold uppercase tracking-wider transition-all touch-manipulation',
+                mode === 'known'
+                  ? 'border-[var(--fantasy-accent)] bg-[var(--fantasy-btn-mid)] text-[var(--fantasy-btn-text)] shadow-[inset_0_1px_0_rgba(255,244,214,0.18)]'
+                  : 'border-transparent text-[var(--fantasy-muted)] hover:bg-black/25 hover:text-foreground',
+              )}
+            >
+              <span>{knownTabLabel}</span>
+            </button>
+
+            <button
+              type="button"
+              aria-pressed={mode === 'class'}
+              onClick={() => setMode('class')}
+              className={cn(
+                'font-fantasy flex min-h-[42px] items-center justify-center rounded-[2px] border px-2 py-1.5 text-xs font-semibold uppercase tracking-wider transition-all touch-manipulation',
+                mode === 'class'
+                  ? 'border-[var(--fantasy-accent)] bg-[var(--fantasy-btn-mid)] text-[var(--fantasy-btn-text)] shadow-[inset_0_1px_0_rgba(255,244,214,0.18)]'
+                  : 'border-transparent text-[var(--fantasy-muted)] hover:bg-black/25 hover:text-foreground',
+              )}
+            >
+              <span>Class List</span>
+            </button>
+          </div>
+
+          {/* Per-Class Quota Rows (Cantrips · Prepared · Spellbook/Known) */}
+          {spellQuota && spellQuota.perClass.length > 0 ? (
+            <div className="divide-y divide-[var(--fantasy-border-outer)]/45">
+              {spellQuota.perClass.map((clsQ) => {
+                const isSingleClass = spellQuota.perClass.length === 1;
+                const isClsWizard = clsQ.model === 'spellbook';
+                const cantripMax = isSingleClass
+                  ? (spellQuota.maxCantrips ?? clsQ.maxCantrips)
+                  : clsQ.maxCantrips;
+                const prepMax = isSingleClass
+                  ? (spellQuota.maxPreparedLeveled ?? clsQ.maxPreparedOrKnown)
+                  : clsQ.maxPreparedOrKnown;
+                const knownMax = isSingleClass
+                  ? spellQuota.maxKnownLeveled
+                  : clsQ.model === 'known'
+                    ? clsQ.maxPreparedOrKnown
+                    : null;
+                return (
+                  <div
+                    key={clsQ.classId}
+                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+                  >
+                    <div className="flex items-center gap-1.5 font-mono text-[11px] font-semibold text-[var(--fantasy-gold)]">
+                      <span>
+                        {clsQ.className} {clsQ.level}
+                      </span>
+                      {clsQ.maxSpellLevel > 0 ? (
+                        <span className="font-normal text-[var(--fantasy-muted)]">
+                          · Max Lv.{clsQ.maxSpellLevel}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {cantripMax > 0 ? (
+                        <Badge
+                          variant={
+                            isSingleClass && spellQuota.currentCantrips > cantripMax
+                              ? 'destructive'
+                              : 'outline'
+                          }
+                          className="font-mono text-[11px]"
+                        >
+                          Cantrips:{' '}
+                          {isSingleClass
+                            ? `${spellQuota.currentCantrips} / ${cantripMax}`
+                            : cantripMax}
+                        </Badge>
+                      ) : null}
+                      {prepMax !== null ? (
+                        <Badge
+                          variant={
+                            isSingleClass && spellQuota.currentPreparedLeveled > prepMax
+                              ? 'destructive'
+                              : 'outline'
+                          }
+                          className="font-mono text-[11px]"
+                        >
+                          {clsQ.model === 'known' ? 'Known' : 'Prepared'}:{' '}
+                          {isSingleClass
+                            ? `${spellQuota.currentPreparedLeveled} / ${prepMax}`
+                            : prepMax}
+                        </Badge>
+                      ) : null}
+                      {isClsWizard ? (
+                        <Badge variant="outline" className="font-mono text-[11px]">
+                          Spellbook:{' '}
+                          {isSingleClass
+                            ? `${spellQuota.currentKnownLeveled}${clsQ.spellbookExpectedSize ? ` (${clsQ.spellbookExpectedSize}+)` : ''}`
+                            : `${clsQ.spellbookExpectedSize ?? 6}+`}
+                        </Badge>
+                      ) : knownMax !== null && clsQ.model !== 'known' ? (
+                        <Badge
+                          variant={
+                            isSingleClass && spellQuota.currentKnownLeveled > knownMax
+                              ? 'destructive'
+                              : 'outline'
+                          }
+                          className="font-mono text-[11px]"
+                        >
+                          Known:{' '}
+                          {isSingleClass
+                            ? `${spellQuota.currentKnownLeveled} / ${knownMax}`
+                            : knownMax}
+                        </Badge>
+                      ) : null}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           ) : null}
 
-          {spellQuota.itemGrantedSpells.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-1.5">
+          {spellQuota && spellQuota.itemGrantedSpells.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-1.5 px-3 py-2 text-xs">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--fantasy-muted)]">
                 Item Spells:
               </span>
@@ -1056,82 +1196,11 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
             </div>
           ) : null}
 
-          {spellQuota.unresolvedBonusRefs.length > 0 ? (
-            <div className="rounded-[2px] border border-amber-500/40 bg-amber-950/30 px-2.5 py-1.5 text-[11px] text-amber-200">
+          {spellQuota && spellQuota.unresolvedBonusRefs.length > 0 ? (
+            <div className="bg-amber-950/30 px-3 py-2 text-[11px] text-amber-200">
               Edition/Reference Warning: {spellQuota.unresolvedBonusRefs.map((u) => u.error ?? u.rawRef).join('; ')}
             </div>
           ) : null}
-        </section>
-      ) : null}
-
-      {/* Spell List Controls (3-Tab Segmented Bar) */}
-      <div className="space-y-2">
-        <div
-          role="group"
-          aria-label="Spell list view"
-          className="fantasy-card fantasy-card-compact grid grid-cols-3 gap-1 rounded-[3px] p-1"
-        >
-          <button
-            type="button"
-            aria-pressed={mode === 'prepared'}
-            onClick={() => setMode('prepared')}
-            className={cn(
-              'font-fantasy flex min-h-[44px] items-center justify-center gap-1.5 rounded-[2px] border px-2 py-1.5 text-xs font-semibold uppercase tracking-wider transition-all touch-manipulation',
-              mode === 'prepared'
-                ? 'border-[var(--fantasy-accent)] bg-[var(--fantasy-btn-mid)] text-[var(--fantasy-btn-text)] shadow-[inset_0_1px_0_rgba(255,244,214,0.18)]'
-                : 'border-transparent text-[var(--fantasy-muted)] hover:bg-black/25 hover:text-foreground',
-            )}
-          >
-            <span className="truncate">Prepared</span>
-            <span
-              className={cn(
-                'rounded-[2px] px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none',
-                mode === 'prepared'
-                  ? 'bg-black/30 text-white'
-                  : 'bg-black/40 text-[var(--fantasy-gold)]',
-              )}
-            >
-              {preparedCount}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            aria-pressed={mode === 'known'}
-            onClick={() => setMode('known')}
-            className={cn(
-              'font-fantasy flex min-h-[44px] items-center justify-center gap-1.5 rounded-[2px] border px-2 py-1.5 text-xs font-semibold uppercase tracking-wider transition-all touch-manipulation',
-              mode === 'known'
-                ? 'border-[var(--fantasy-accent)] bg-[var(--fantasy-btn-mid)] text-[var(--fantasy-btn-text)] shadow-[inset_0_1px_0_rgba(255,244,214,0.18)]'
-                : 'border-transparent text-[var(--fantasy-muted)] hover:bg-black/25 hover:text-foreground',
-            )}
-          >
-            <span className="truncate">{knownTabLabel}</span>
-            <span
-              className={cn(
-                'rounded-[2px] px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none',
-                mode === 'known'
-                  ? 'bg-black/30 text-white'
-                  : 'bg-black/40 text-[var(--fantasy-gold)]',
-              )}
-            >
-              {knownCount}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            aria-pressed={mode === 'class'}
-            onClick={() => setMode('class')}
-            className={cn(
-              'font-fantasy flex min-h-[44px] items-center justify-center gap-1 rounded-[2px] border px-2 py-1.5 text-xs font-semibold uppercase tracking-wider transition-all touch-manipulation',
-              mode === 'class'
-                ? 'border-[var(--fantasy-accent)] bg-[var(--fantasy-btn-mid)] text-[var(--fantasy-btn-text)] shadow-[inset_0_1px_0_rgba(255,244,214,0.18)]'
-                : 'border-transparent text-[var(--fantasy-muted)] hover:bg-black/25 hover:text-foreground',
-            )}
-          >
-            <span className="truncate">Class List</span>
-          </button>
         </div>
 
         {/* Missing Compendium Spells Banner (preserves original links until pack is loaded) */}
@@ -1153,77 +1222,6 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
             >
               Compendium Sources
             </button>
-          </div>
-        ) : null}
-
-        {/* Spell Quota Strip (Cantrips, Prepared & Known Spells limits) */}
-        {spellQuota &&
-        (spellQuota.maxCantrips !== null ||
-          spellQuota.maxKnownLeveled !== null ||
-          spellQuota.maxPreparedLeveled !== null) ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[3px] border border-[var(--fantasy-border-outer)] bg-black/30 px-2.5 py-1.5 text-xs">
-            <div className="flex flex-wrap items-center gap-2">
-              {spellQuota.maxCantrips !== null ? (
-                <Badge
-                  variant={
-                    spellQuota.currentCantrips > spellQuota.maxCantrips
-                      ? 'destructive'
-                      : 'outline'
-                  }
-                >
-                  Cantrips: {spellQuota.currentCantrips} / {spellQuota.maxCantrips}
-                </Badge>
-              ) : null}
-              {spellQuota.maxPreparedLeveled !== null ? (
-                <Badge
-                  variant={
-                    spellQuota.currentPreparedLeveled > spellQuota.maxPreparedLeveled
-                      ? 'destructive'
-                      : 'outline'
-                  }
-                >
-                  Prepared (1st+): {spellQuota.currentPreparedLeveled} /{' '}
-                  {spellQuota.maxPreparedLeveled}
-                </Badge>
-              ) : null}
-              {spellQuota.maxKnownLeveled !== null ? (
-                <Badge
-                  variant={
-                    spellQuota.currentKnownLeveled > spellQuota.maxKnownLeveled
-                      ? 'destructive'
-                      : 'outline'
-                  }
-                >
-                  Known (1st+): {spellQuota.currentKnownLeveled} / {spellQuota.maxKnownLeveled}
-                </Badge>
-              ) : isWizardCaster ? (
-                <Badge variant="outline">
-                  Spellbook (1st+): {spellQuota.currentKnownLeveled}
-                </Badge>
-              ) : null}
-            </div>
-            {(mode === 'class' ||
-              mode === 'known' ||
-              (spellQuota.maxCantrips !== null &&
-                spellQuota.currentCantrips > spellQuota.maxCantrips) ||
-              (spellQuota.maxPreparedLeveled !== null &&
-                spellQuota.currentPreparedLeveled > spellQuota.maxPreparedLeveled) ||
-              (spellQuota.maxKnownLeveled !== null &&
-                spellQuota.currentKnownLeveled > spellQuota.maxKnownLeveled)) ? (
-              <button
-                type="button"
-                aria-pressed={allowQuotaOverride}
-                onClick={() => setAllowQuotaOverride((v) => !v)}
-                className={cn(
-                  'font-fantasy min-h-[32px] rounded-[2px] border px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider transition-colors touch-manipulation',
-                  allowQuotaOverride
-                    ? 'border-amber-400/70 bg-amber-950/50 text-amber-200'
-                    : 'border-[var(--fantasy-border-outer)] text-[var(--fantasy-muted)] hover:text-foreground',
-                )}
-              >
-                {allowQuotaOverride ? 'Campaign Override: On' : 'Standard Limits'}
-              </button>
-            ) : null}
           </div>
         ) : null}
 
@@ -1286,7 +1284,7 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
             );
           })}
         </div>
-      </div>
+      </section>
 
       {/* Grouped Spell Cards */}
       {editionSpells === undefined && mode === 'class' && groupedByLevel.length === 0 ? (
@@ -1369,7 +1367,7 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                   return (
                     <div
                       key={`${spell.isCustom ? 'custom' : 'comp'}-${spell.id}`}
-                      className="fantasy-card fantasy-card-compact flex items-center gap-2 rounded-[3px] p-2"
+                      className="fantasy-card fantasy-card-compact flex flex-col gap-2 rounded-[3px] p-2.5"
                     >
                       <button
                         type="button"
@@ -1382,10 +1380,10 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                             openEntityPreview('spell', spell.id);
                           }
                         }}
-                        className="flex min-h-[44px] min-w-0 flex-1 flex-col justify-center rounded-[2px] px-1.5 py-0.5 text-left transition-colors hover:bg-black/25 touch-manipulation"
+                        className="flex min-h-[40px] w-full flex-col justify-center rounded-[2px] px-1 py-0.5 text-left transition-colors hover:bg-black/25 touch-manipulation"
                       >
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="truncate text-sm font-semibold text-foreground">
+                          <span className="text-sm font-semibold leading-snug text-foreground">
                             {spell.name}
                           </span>
                           <Badge
@@ -1412,33 +1410,34 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                             </Badge>
                           ) : null}
                         </div>
-                        <div className="truncate text-xs text-[var(--fantasy-muted)]">
+                        <div className="mt-0.5 text-xs text-[var(--fantasy-muted)]">
                           {spell.isMissingFromCompendium
                             ? 'Reference preserved • Install pack in Compendium Sources'
                             : `${SPELL_SCHOOL_LABELS[spell.school]} • ${spell.castingTime} • ${spell.range}`}
                         </div>
                       </button>
 
-                      {/* Mode-specific unambiguous right-side status & actions */}
+                      {/* Bottom Action Row — full width so buttons never squeeze or clip spell names on phones */}
+                      <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-[var(--fantasy-border-outer)]/40 pt-2">
                       {spell.isMissingFromCompendium ? (
-                        <div className="flex shrink-0 items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <button
                             type="button"
                             onClick={() => setCompendiumSourceOpen(true)}
                             aria-label={`Open Compendium Sources for ${spell.name}`}
-                            className="fantasy-btn-iron inline-flex min-h-[44px] items-center justify-center rounded-[2px] px-3 text-xs font-semibold transition-all touch-manipulation active:scale-[0.97]"
+                            className="fantasy-btn-iron inline-flex min-h-[40px] items-center justify-center rounded-[2px] px-3 text-xs font-semibold transition-all touch-manipulation active:scale-[0.97]"
                           >
                             Sources
                           </button>
                         </div>
                       ) : mode === 'prepared' ? (
-                        <div className="flex shrink-0 items-center gap-1.5">
+                        <div className="flex w-full flex-wrap items-center justify-end gap-1.5">
                           {!spell.isCustom && !isLockedBonus ? (
                             <button
                               type="button"
                               onClick={() => void api.togglePreparedSpell(spell.id)}
                               aria-label={`Unprepare ${spell.name}`}
-                              className="fantasy-btn-iron inline-flex min-h-[44px] items-center justify-center rounded-[2px] px-2.5 text-[11px] font-semibold transition-all touch-manipulation active:scale-[0.97]"
+                              className="fantasy-btn-iron mr-auto inline-flex min-h-[40px] items-center justify-center rounded-[2px] px-2.5 text-[11px] font-semibold transition-all touch-manipulation active:scale-[0.97]"
                             >
                               Unprepare
                             </button>
@@ -1449,7 +1448,7 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                               size="sm"
                               variant="secondary"
                               onClick={() => void handleCastSpell(spell, true)}
-                              className="fantasy-btn-emerald min-h-[44px] shrink-0 gap-1 rounded-[2px] px-2.5 text-xs font-semibold"
+                              className="fantasy-btn-emerald min-h-[40px] shrink-0 gap-1 rounded-[2px] px-2.5 text-xs font-semibold"
                             >
                               <BookOpen className="h-3.5 w-3.5" />
                               <span>Ritual</span>
@@ -1461,7 +1460,7 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                               onClick={() => setUpcastPickerSpell(spell)}
                               aria-label={`Upcast ${spell.name} at higher slot level`}
                               title="Cast at higher slot level"
-                              className="fantasy-btn-iron inline-flex min-h-[44px] w-9 shrink-0 items-center justify-center rounded-[2px] text-[var(--fantasy-gold)] transition-all touch-manipulation active:scale-[0.97]"
+                              className="fantasy-btn-iron inline-flex min-h-[40px] w-9 shrink-0 items-center justify-center rounded-[2px] text-[var(--fantasy-gold)] transition-all touch-manipulation active:scale-[0.97]"
                             >
                               <ArrowUp className="h-3.5 w-3.5" />
                             </button>
@@ -1470,19 +1469,19 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                             type="button"
                             size="sm"
                             onClick={() => void handleCastSpell(spell)}
-                            className="fantasy-btn-primary min-h-[44px] shrink-0 gap-1 rounded-[2px] px-3"
+                            className="fantasy-btn-primary min-h-[40px] shrink-0 gap-1 rounded-[2px] px-3"
                           >
                             <Wand2 className="h-3.5 w-3.5" />
                             <span>Cast</span>
                           </Button>
                         </div>
                       ) : mode === 'known' ? (
-                        <div className="flex shrink-0 items-center gap-1.5">
+                        <div className="flex w-full flex-wrap items-center justify-end gap-1.5">
                           {isPrepared || isCantrip ? (
                             <>
                               <Badge
                                 variant="default"
-                                className="rounded-[2px] border-[var(--fantasy-accent)] bg-[var(--fantasy-accent)]/25 px-2 py-1 text-[11px] font-bold text-[var(--fantasy-gold)]"
+                                className="mr-auto rounded-[2px] border-[var(--fantasy-accent)] bg-[var(--fantasy-accent)]/25 px-2 py-1 text-[11px] font-bold text-[var(--fantasy-gold)]"
                               >
                                 {isCantrip ? 'Cantrip' : 'Prepared'}
                               </Badge>
@@ -1492,7 +1491,7 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                                   size="sm"
                                   variant="secondary"
                                   onClick={() => void handleCastSpell(spell, true)}
-                                  className="fantasy-btn-emerald min-h-[44px] shrink-0 gap-1 rounded-[2px] px-2.5 text-xs font-semibold"
+                                  className="fantasy-btn-emerald min-h-[40px] shrink-0 gap-1 rounded-[2px] px-2.5 text-xs font-semibold"
                                 >
                                   <BookOpen className="h-3.5 w-3.5" />
                                   <span>Ritual</span>
@@ -1504,7 +1503,7 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                                   onClick={() => setUpcastPickerSpell(spell)}
                                   aria-label={`Upcast ${spell.name} at higher slot level`}
                                   title="Cast at higher slot level"
-                                  className="fantasy-btn-iron inline-flex min-h-[44px] w-9 shrink-0 items-center justify-center rounded-[2px] text-[var(--fantasy-gold)] transition-all touch-manipulation active:scale-[0.97]"
+                                  className="fantasy-btn-iron inline-flex min-h-[40px] w-9 shrink-0 items-center justify-center rounded-[2px] text-[var(--fantasy-gold)] transition-all touch-manipulation active:scale-[0.97]"
                                 >
                                   <ArrowUp className="h-3.5 w-3.5" />
                                 </button>
@@ -1513,7 +1512,7 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                                 type="button"
                                 size="sm"
                                 onClick={() => void handleCastSpell(spell)}
-                                className="fantasy-btn-primary min-h-[44px] shrink-0 gap-1 rounded-[2px] px-3"
+                                className="fantasy-btn-primary min-h-[40px] shrink-0 gap-1 rounded-[2px] px-3"
                               >
                                 <Wand2 className="h-3.5 w-3.5" />
                                 <span>Cast</span>
@@ -1523,7 +1522,7 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                             <>
                               <Badge
                                 variant="outline"
-                                className="rounded-[2px] border-[var(--fantasy-gold)]/45 bg-[var(--fantasy-gold)]/10 px-2 py-1 text-[11px] font-semibold text-[var(--fantasy-gold)]"
+                                className="mr-auto rounded-[2px] border-[var(--fantasy-gold)]/45 bg-[var(--fantasy-gold)]/10 px-2 py-1 text-[11px] font-semibold text-[var(--fantasy-gold)]"
                               >
                                 {inBookLabel}
                               </Badge>
@@ -1533,7 +1532,7 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                                   size="sm"
                                   variant="secondary"
                                   onClick={() => void handleCastSpell(spell, true)}
-                                  className="fantasy-btn-emerald min-h-[44px] shrink-0 gap-1 rounded-[2px] px-2.5 text-xs font-semibold"
+                                  className="fantasy-btn-emerald min-h-[40px] shrink-0 gap-1 rounded-[2px] px-2.5 text-xs font-semibold"
                                 >
                                   <BookOpen className="h-3.5 w-3.5" />
                                   <span>Ritual</span>
@@ -1544,7 +1543,7 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                                 size="sm"
                                 disabled={isPrepareQuotaBlocked}
                                 onClick={() => void api.togglePreparedSpell(spell.id)}
-                                className="fantasy-btn-primary min-h-[44px] shrink-0 rounded-[2px] px-2.5 text-xs font-semibold disabled:opacity-45"
+                                className="fantasy-btn-primary min-h-[40px] shrink-0 rounded-[2px] px-2.5 text-xs font-semibold disabled:opacity-45"
                               >
                                 {isPrepareQuotaBlocked ? 'Prep Full' : 'Prepare'}
                               </Button>
@@ -1556,7 +1555,7 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                               onClick={() => void api.toggleKnownSpell?.(spell.id)}
                               aria-label={`Remove ${spell.name} (${spell.source}) from ${knownTabLabel}`}
                               title={`Remove from ${knownTabLabel}`}
-                              className="inline-flex min-h-[44px] w-9 shrink-0 items-center justify-center rounded-[2px] border border-[var(--fantasy-border-outer)] bg-black/30 text-[var(--fantasy-muted)] transition-colors hover:border-red-500/50 hover:text-red-300 touch-manipulation"
+                              className="inline-flex min-h-[40px] w-9 shrink-0 items-center justify-center rounded-[2px] border border-[var(--fantasy-border-outer)] bg-black/30 text-[var(--fantasy-muted)] transition-colors hover:border-red-500/50 hover:text-red-300 touch-manipulation"
                             >
                               <X className="h-4 w-4" />
                             </button>
@@ -1564,7 +1563,7 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                         </div>
                       ) : (
                         /* Class List: NEVER show Cast on unlearned spells */
-                        <div className="flex shrink-0 items-center gap-1.5">
+                        <div className="flex w-full flex-wrap items-center justify-end gap-1.5">
                           {isPrepared ? (
                             !spell.isCustom && !isLockedBonus ? (
                               <button
@@ -1572,7 +1571,7 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                                 onClick={() => void api.togglePreparedSpell(spell.id)}
                                 aria-pressed={true}
                                 aria-label={`Prepared — Unprepare ${spell.name}`}
-                                className="fantasy-btn-primary inline-flex min-h-[44px] items-center gap-1 rounded-[2px] px-3 text-xs font-bold transition-all touch-manipulation active:scale-[0.97]"
+                                className="fantasy-btn-primary inline-flex min-h-[40px] items-center gap-1 rounded-[2px] px-3 text-xs font-bold transition-all touch-manipulation active:scale-[0.97]"
                               >
                                 <Check className="h-3.5 w-3.5" />
                                 <span>Prepared</span>
@@ -1580,7 +1579,7 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                             ) : (
                               <Badge
                                 variant="default"
-                                className="font-fantasy inline-flex min-h-[44px] items-center gap-1 rounded-[2px] px-3 text-xs font-bold uppercase tracking-[0.06em]"
+                                className="font-fantasy inline-flex min-h-[40px] items-center gap-1 rounded-[2px] px-3 text-xs font-bold uppercase tracking-[0.06em]"
                               >
                                 <Check className="h-3.5 w-3.5" />
                                 <span>Prepared</span>
@@ -1593,7 +1592,7 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                                 onClick={() => void api.toggleKnownSpell?.(spell.id)}
                                 aria-label={`${inBookLabel} — Remove ${spell.name} (${spell.source}) from ${knownTabLabel}`}
                                 title={`Remove from ${knownTabLabel}`}
-                                className="fantasy-btn-iron inline-flex min-h-[44px] items-center px-2.5 text-xs text-[var(--fantasy-gold)] transition-colors touch-manipulation"
+                                className="fantasy-btn-iron mr-auto inline-flex min-h-[40px] items-center px-2.5 text-xs text-[var(--fantasy-gold)] transition-colors touch-manipulation"
                               >
                                 {inBookLabel}
                               </button>
@@ -1602,7 +1601,7 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                                 size="sm"
                                 disabled={isPrepareQuotaBlocked}
                                 onClick={() => void api.togglePreparedSpell(spell.id)}
-                                className="fantasy-btn-primary min-h-[44px] shrink-0 rounded-[2px] px-2.5 text-xs font-semibold disabled:opacity-45"
+                                className="fantasy-btn-primary min-h-[40px] shrink-0 rounded-[2px] px-2.5 text-xs font-semibold disabled:opacity-45"
                               >
                                 {isPrepareQuotaBlocked ? 'Prep Full' : 'Prepare'}
                               </Button>
@@ -1617,7 +1616,7 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                                 )
                               }
                               aria-label={`Use ${spell.source} — Replace ${spell.name} (${existingVariant.source})`}
-                              className="fantasy-btn-iron inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-[2px] px-2.5 text-[11px] font-semibold text-[var(--fantasy-gold)] transition-all touch-manipulation active:scale-[0.97]"
+                              className="fantasy-btn-iron inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-[2px] px-2.5 text-[11px] font-semibold text-[var(--fantasy-gold)] transition-all touch-manipulation active:scale-[0.97]"
                             >
                               <span>Use {spell.source}</span>
                             </button>
@@ -1626,7 +1625,7 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                               type="button"
                               disabled
                               aria-label={`${isLevelTooHigh ? `Requires ${formatOrdinalLevel(spell.level)} spells` : `Limit Full`} — Cannot learn ${spell.name} (${spell.source})`}
-                              className="fantasy-btn-iron inline-flex min-h-[44px] shrink-0 items-center px-2.5 text-[11px] opacity-45"
+                              className="fantasy-btn-iron inline-flex min-h-[40px] shrink-0 items-center px-2.5 text-[11px] opacity-45"
                             >
                               {isLevelTooHigh ? `Lv.${spell.level} Locked` : 'Limit Full'}
                             </button>
@@ -1635,7 +1634,7 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                               type="button"
                               onClick={() => void api.toggleKnownSpell?.(spell.id)}
                               aria-label={`Learn ${spell.name} (${spell.source})`}
-                              className="fantasy-btn-iron inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-[2px] px-3 text-xs font-semibold transition-all touch-manipulation active:scale-[0.97]"
+                              className="fantasy-btn-iron inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-[2px] px-3 text-xs font-semibold transition-all touch-manipulation active:scale-[0.97]"
                             >
                               <Plus className="h-3.5 w-3.5 text-[var(--fantasy-gold)]" />
                               <span>Learn</span>
@@ -1643,6 +1642,7 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                           )}
                         </div>
                       )}
+                      </div>
                     </div>
                   );
                 })}

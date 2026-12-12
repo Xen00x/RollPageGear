@@ -198,6 +198,7 @@ export interface ComputedCharacterSheet {
   encumbrance: {
     totalWeight: number;
     carryCapacity: number;
+    ignored?: boolean;
   };
   attunement: {
     used: number;
@@ -223,6 +224,9 @@ interface UnlockedClassInfo {
 
 const ABILITY_KEY_SET = new Set<string>(ABILITY_KEYS);
 const SKILL_KEY_SET = new Set<string>(SKILL_KEYS);
+const SKILL_KEY_BY_LOWER = new Map<string, SkillKey>(
+  SKILL_KEYS.map((sk) => [sk.toLowerCase(), sk]),
+);
 
 function isAbilityKey(value: string): value is AbilityKey {
   return ABILITY_KEY_SET.has(value);
@@ -230,6 +234,10 @@ function isAbilityKey(value: string): value is AbilityKey {
 
 function isSkillKey(value: string): value is SkillKey {
   return SKILL_KEY_SET.has(value);
+}
+
+function resolveSkillKey(value: string): SkillKey | undefined {
+  return SKILL_KEY_BY_LOWER.get(value.trim().toLowerCase());
 }
 
 function parseAbilityDelta(token: string): { ability: AbilityKey; amount: number } | null {
@@ -429,6 +437,210 @@ function collectActiveFeats(
   return entries;
 }
 
+function deriveFallbackItemModifiers(item: CompendiumItem): StatModifier[] {
+  const existing = item.modifiers ?? [];
+  const hasTargetOp = (targetLower: string, op: StatModifier['operation']): boolean =>
+    existing.some((m) => m.target.trim().toLowerCase() === targetLower && m.operation === op);
+  const nameLower = item.name.trim().toLowerCase();
+  const out: StatModifier[] = [];
+
+  const pushIfMissing = (mod: StatModifier): void => {
+    if (!hasTargetOp(mod.target.trim().toLowerCase(), mod.operation)) {
+      out.push(mod);
+    }
+  };
+
+  if (nameLower === 'stone of good luck' || nameLower === 'stone of good luck (luckstone)') {
+    pushIfMissing({
+      id: `${item.id}_fb_save`,
+      target: 'save.all',
+      operation: 'add',
+      value: 1,
+      sourceLabel: item.name,
+    });
+    pushIfMissing({
+      id: `${item.id}_fb_check`,
+      target: 'check.all',
+      operation: 'add',
+      value: 1,
+      sourceLabel: item.name,
+    });
+  } else if (nameLower === 'ioun stone, mastery' || nameLower === 'ioun stone of mastery') {
+    pushIfMissing({
+      id: `${item.id}_fb_pb`,
+      target: 'proficiencyBonus',
+      operation: 'add',
+      value: 1,
+      sourceLabel: item.name,
+    });
+  } else if (nameLower === 'ioun stone, agility' || nameLower === 'ioun stone of agility') {
+    pushIfMissing({
+      id: `${item.id}_fb_dex`,
+      target: 'ability.dex',
+      operation: 'add',
+      value: 2,
+      condition: 'max_20',
+      sourceLabel: item.name,
+    });
+  } else if (nameLower === 'ioun stone, fortitude' || nameLower === 'ioun stone of fortitude') {
+    pushIfMissing({
+      id: `${item.id}_fb_con`,
+      target: 'ability.con',
+      operation: 'add',
+      value: 2,
+      condition: 'max_20',
+      sourceLabel: item.name,
+    });
+  } else if (nameLower === 'ioun stone, insight' || nameLower === 'ioun stone of insight') {
+    pushIfMissing({
+      id: `${item.id}_fb_wis`,
+      target: 'ability.wis',
+      operation: 'add',
+      value: 2,
+      condition: 'max_20',
+      sourceLabel: item.name,
+    });
+  } else if (nameLower === 'ioun stone, intellect' || nameLower === 'ioun stone of intellect') {
+    pushIfMissing({
+      id: `${item.id}_fb_int`,
+      target: 'ability.int',
+      operation: 'add',
+      value: 2,
+      condition: 'max_20',
+      sourceLabel: item.name,
+    });
+  } else if (nameLower === 'ioun stone, leadership' || nameLower === 'ioun stone of leadership') {
+    pushIfMissing({
+      id: `${item.id}_fb_cha`,
+      target: 'ability.cha',
+      operation: 'add',
+      value: 2,
+      condition: 'max_20',
+      sourceLabel: item.name,
+    });
+  } else if (nameLower === 'ioun stone, strength' || nameLower === 'ioun stone of strength') {
+    pushIfMissing({
+      id: `${item.id}_fb_str`,
+      target: 'ability.str',
+      operation: 'add',
+      value: 2,
+      condition: 'max_20',
+      sourceLabel: item.name,
+    });
+  } else if (nameLower === 'belt of dwarvenkind') {
+    pushIfMissing({
+      id: `${item.id}_fb_con`,
+      target: 'ability.con',
+      operation: 'add',
+      value: 2,
+      condition: 'max_20',
+      sourceLabel: item.name,
+    });
+    pushIfMissing({
+      id: `${item.id}_fb_res`,
+      target: 'poison',
+      operation: 'resistance',
+      value: 'poison',
+      sourceLabel: item.name,
+    });
+  } else if (nameLower === 'periapt of proof against poison') {
+    pushIfMissing({
+      id: `${item.id}_fb_imm_p`,
+      target: 'poison',
+      operation: 'immunity',
+      value: 'poison',
+      sourceLabel: item.name,
+    });
+    pushIfMissing({
+      id: `${item.id}_fb_imm_pd`,
+      target: 'poisoned',
+      operation: 'immunity',
+      value: 'poisoned',
+      sourceLabel: item.name,
+    });
+  } else if (nameLower === 'boots of striding and springing') {
+    pushIfMissing({
+      id: `${item.id}_fb_spd`,
+      target: 'speed',
+      operation: 'min',
+      value: 30,
+      sourceLabel: item.name,
+    });
+  } else if (nameLower === 'boots of elvenkind' || nameLower === 'cloak of elvenkind') {
+    pushIfMissing({
+      id: `${item.id}_fb_stealth`,
+      target: 'skill.stealth',
+      operation: 'advantage',
+      sourceLabel: item.name,
+    });
+  } else if (nameLower === 'gloves of thievery') {
+    pushIfMissing({
+      id: `${item.id}_fb_soh`,
+      target: 'skill.sleightOfHand',
+      operation: 'add',
+      value: 5,
+      sourceLabel: item.name,
+    });
+    pushIfMissing({
+      id: `${item.id}_fb_tt`,
+      target: "tool.thieves' tools",
+      operation: 'add',
+      value: 5,
+      sourceLabel: item.name,
+    });
+  } else if (nameLower === 'gloves of swimming and climbing') {
+    pushIfMissing({
+      id: `${item.id}_fb_ath`,
+      target: 'skill.athletics',
+      operation: 'add',
+      value: 5,
+      sourceLabel: item.name,
+    });
+  } else if (nameLower === 'eyes of the eagle') {
+    pushIfMissing({
+      id: `${item.id}_fb_perc`,
+      target: 'skill.perception',
+      operation: 'advantage',
+      sourceLabel: item.name,
+    });
+  } else if (nameLower === 'sentinel shield') {
+    pushIfMissing({
+      id: `${item.id}_fb_init`,
+      target: 'initiative',
+      operation: 'advantage',
+      sourceLabel: item.name,
+    });
+    pushIfMissing({
+      id: `${item.id}_fb_perc`,
+      target: 'skill.perception',
+      operation: 'advantage',
+      sourceLabel: item.name,
+    });
+  } else if (nameLower === 'weapon of warning' || nameLower.includes('of warning')) {
+    pushIfMissing({
+      id: `${item.id}_fb_init`,
+      target: 'initiative',
+      operation: 'advantage',
+      sourceLabel: item.name,
+    });
+  } else {
+    const ringResMatch = nameLower.match(
+      /^ring of (acid|cold|fire|force|lightning|necrotic|poison|psychic|radiant|thunder) resistance$/,
+    );
+    if (ringResMatch?.[1]) {
+      pushIfMissing({
+        id: `${item.id}_fb_res`,
+        target: ringResMatch[1],
+        operation: 'resistance',
+        value: ringResMatch[1],
+        sourceLabel: item.name,
+      });
+    }
+  }
+
+  return out;
+}
+
 function collectStatModifiers(
   character: CharacterRecord,
   ctx: CompendiumContext,
@@ -445,9 +657,15 @@ function collectStatModifiers(
   for (const inv of character.choices.inventory) {
     if (!inv.equipped || inv.quantity <= 0 || !inv.itemId) continue;
     const item = ctx.items[inv.itemId];
-    if (!item?.modifiers) continue;
+    if (!item) continue;
     if (item.attunement && !inv.attuned) continue;
-    modifiers.push(...item.modifiers);
+    if (item.modifiers) {
+      modifiers.push(...item.modifiers);
+    }
+    const fallbackMods = deriveFallbackItemModifiers(item);
+    if (fallbackMods.length > 0) {
+      modifiers.push(...fallbackMods);
+    }
   }
 
   for (const customItem of character.custom.items) {
@@ -834,7 +1052,6 @@ export function computeCharacterSheet(
   const isDraft = character.isDraft === true;
   const unlockedClasses = getUnlockedClasses(character, ctx);
   const totalLevel = unlockedClasses.reduce((sum, cls) => sum + cls.level, 0);
-  const proficiencyBonus = Math.ceil(Math.max(1, totalLevel) / 4) + 1;
 
   const activeToggles = new Set(character.state.activeToggles);
   const conditionNames = normalizeConditionNames(character.state.activeConditions);
@@ -854,6 +1071,16 @@ export function computeCharacterSheet(
 
   const activeFeats = collectActiveFeats(character, ctx, unlockedClasses);
   const modifiers = collectStatModifiers(character, ctx, activeFeats);
+  let proficiencyBonus = Math.ceil(Math.max(1, totalLevel) / 4) + 1;
+  for (const mod of modifiers) {
+    const t = mod.target.trim().toLowerCase();
+    if ((t === 'proficiencybonus' || t === 'pb') && mod.operation === 'add') {
+      const val = typeof mod.value === 'number' ? mod.value : Number(mod.value);
+      if (Number.isFinite(val)) {
+        proficiencyBonus += Math.trunc(val);
+      }
+    }
+  }
   const fightingStyles = collectFightingStyles(character, unlockedClasses, activeFeats);
   const effectiveProfs = collectEffectiveWeaponAndArmorProficiencies(
     character,
@@ -1118,7 +1345,11 @@ export function computeCharacterSheet(
     const numeric = resolveModifierValue(mod.value, proficiencyBonus);
     if (numeric === null) continue;
     if (mod.operation === 'add') {
-      abilityAddMap[abKey].push({ label: mod.sourceLabel, value: numeric });
+      abilityAddMap[abKey].push({
+        label: mod.sourceLabel,
+        value: numeric,
+        ...(mod.condition === 'max_20' ? { cap: 20 } : {}),
+      });
     } else if (mod.operation === 'set') {
       abilitySetMap[abKey].push({ label: mod.sourceLabel, value: numeric });
     } else if (mod.operation === 'min') {
@@ -1193,6 +1424,12 @@ export function computeCharacterSheet(
         ? Math.ceil(proficiencyBonus / 2)
         : 0;
     const halfProfCheckBonus = Math.max(joatBonus, remarkableAthleteBonus);
+    for (const cm of checkAllModifiers) {
+      sources.push({
+        label: `${cm.label} (Ability Checks)`,
+        value: cm.value >= 0 ? `+${cm.value}` : String(cm.value),
+      });
+    }
 
     abilities[ab] = {
       key: ab,
@@ -1342,6 +1579,19 @@ export function computeCharacterSheet(
   let equippedArmorEntry: (typeof character.choices.inventory)[number] | null = null;
   let equippedShield: CompendiumItem | null = null;
   let equippedShieldEntry: (typeof character.choices.inventory)[number] | null = null;
+
+  const hasMantleOfSpellResistance =
+    character.choices.inventory.some((inv) => {
+      if (!inv.equipped || inv.quantity <= 0) return false;
+      const item = inv.itemId ? ctx.items[inv.itemId] : undefined;
+      const itemName = item?.name ?? inv.name;
+      if (!/mantle of spell resistance/i.test(itemName)) return false;
+      if (item?.attunement && !inv.attuned) return false;
+      return true;
+    }) ||
+    character.custom.items.some(
+      (ci) => ci.equipped && ci.quantity > 0 && /mantle of spell resistance/i.test(ci.name),
+    );
 
   const hasRobeOfTheArchmagi =
     character.choices.inventory.some((inv) => {
@@ -1715,6 +1965,9 @@ export function computeCharacterSheet(
     if (hasRobeOfTheArchmagi) {
       notes.push('Advantage vs Spells & Magical Effects');
     }
+    if (hasMantleOfSpellResistance) {
+      notes.push('Advantage vs Spells (Mantle of Spell Resistance)');
+    }
 
     if (edition === '2014' && exhaustionLevel >= 3) {
       disadvantage = true;
@@ -1964,18 +2217,19 @@ export function computeCharacterSheet(
   for (const mod of modifiers) {
     const target = mod.target.trim().toLowerCase();
     if (!target.startsWith('skill.')) continue;
-    const sk = target.slice('skill.'.length);
+    const rawSk = target.slice('skill.'.length);
+    const resolvedSk = resolveSkillKey(rawSk);
     if (mod.operation === 'proficiency') {
-      if (sk === 'all') {
+      if (rawSk === 'all') {
         const isHalf = mod.value === 0.5 || mod.value === 'half';
         for (const key of SKILL_KEYS) {
           promoteSkill(key, isHalf ? 'half' : 'proficient');
         }
-      } else if (isSkillKey(sk)) {
-        promoteSkill(sk, 'proficient');
+      } else if (resolvedSk) {
+        promoteSkill(resolvedSk, 'proficient');
       }
-    } else if (mod.operation === 'expertise' && isSkillKey(sk)) {
-      promoteSkill(sk, 'expertise');
+    } else if (mod.operation === 'expertise' && resolvedSk) {
+      promoteSkill(resolvedSk, 'expertise');
     }
   }
 
@@ -2041,7 +2295,7 @@ export function computeCharacterSheet(
 
     for (const mod of modifiers) {
       const target = mod.target.trim().toLowerCase();
-      if (target !== `skill.${sk}` && target !== 'skill.all') continue;
+      if (target !== `skill.${sk.toLowerCase()}` && target !== 'skill.all') continue;
       if (mod.operation === 'add') {
         const val = resolveModifierValue(mod.value, proficiencyBonus);
         if (val !== null) {
@@ -2238,6 +2492,9 @@ export function computeCharacterSheet(
     } else if (mod.operation === 'set') {
       walkSpeed = val;
       speedSources.push({ label: `${mod.sourceLabel} (Set)`, value: val });
+    } else if (mod.operation === 'min' && val > walkSpeed) {
+      walkSpeed = val;
+      speedSources.push({ label: `${mod.sourceLabel} (Min)`, value: val });
     }
   }
 
@@ -2822,7 +3079,9 @@ export function computeCharacterSheet(
     (character.state.currency.ep ?? 0) +
     (character.state.currency.gp ?? 0) +
     (character.state.currency.pp ?? 0);
-  const coinWeight = totalCoins > 0 ? totalCoins / 50 : 0;
+  const ignoreCoinWeight = character.rulesConfig.ignoreCoinWeight === true;
+  const ignoreEncumbrance = character.rulesConfig.ignoreEncumbrance === true;
+  const coinWeight = !ignoreCoinWeight && totalCoins > 0 ? totalCoins / 50 : 0;
   const storableWeight = unequippedWeight + coinWeight;
   let totalWeight =
     extradimensionalCapacity > 0
@@ -3259,6 +3518,16 @@ export function computeCharacterSheet(
       },
     ];
     let bonus = abMod + profAdd;
+    for (const mod of modifiers) {
+      const targetLower = mod.target.trim().toLowerCase();
+      if (mod.operation === 'add' && (targetLower === `tool.${lower}` || targetLower === 'tool.all')) {
+        const val = resolveModifierValue(mod.value, proficiencyBonus);
+        if (val !== null && val !== 0) {
+          bonus += val;
+          sources.push({ label: mod.sourceLabel, value: val });
+        }
+      }
+    }
     for (const cm of checkAllModifiers) {
       bonus += cm.value;
       sources.push({ label: cm.label, value: cm.value });
@@ -3300,7 +3569,7 @@ export function computeCharacterSheet(
     ctx.species?.traits.some((t) => /powerful build/i.test(t.name)),
   );
   const carryCapacity = abilities.str.score * (hasPowerfulBuild ? 30 : 15);
-  if (speedOverride === null && totalWeight > carryCapacity && walkSpeed > 5) {
+  if (!ignoreEncumbrance && speedOverride === null && totalWeight > carryCapacity && walkSpeed > 5) {
     walkSpeed = 5;
     speedSources.push({ label: 'Over Carry Capacity', value: 5 });
   }
@@ -3373,6 +3642,7 @@ export function computeCharacterSheet(
     encumbrance: {
       totalWeight: Math.round(totalWeight * 100) / 100,
       carryCapacity,
+      ...(ignoreEncumbrance ? { ignored: true } : {}),
     },
     attunement: {
       used: attunedUsed,

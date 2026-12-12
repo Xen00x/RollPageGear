@@ -3029,6 +3029,7 @@ export function normalizeItem(raw: RawRecord): CompendiumItem {
   const bonusAbilityCheck = parseBonusInt(raw.bonusAbilityCheck);
   const bonusSpellAttack = parseBonusInt(raw.bonusSpellAttack);
   const bonusSpellSaveDc = parseBonusInt(raw.bonusSpellSaveDc);
+  const bonusProficiencyBonus = parseBonusInt(raw.bonusProficiencyBonus);
 
   const lowerItemName = name.trim().toLowerCase();
   // Items whose AC/save bonus is conditional/activated rather than passive while equipped:
@@ -3085,6 +3086,15 @@ export function normalizeItem(raw: RawRecord): CompendiumItem {
         sourceLabel: name,
       });
     }
+    if (bonusProficiencyBonus !== undefined) {
+      derived.push({
+        id: `${id}_bonus_pb`,
+        target: 'proficiencyBonus',
+        operation: 'add',
+        value: bonusProficiencyBonus,
+        sourceLabel: name,
+      });
+    }
     if (bonusSpellAttack !== undefined) {
       derived.push({
         id: `${id}_bonus_spell_attack`,
@@ -3104,19 +3114,162 @@ export function normalizeItem(raw: RawRecord): CompendiumItem {
       });
     }
     // Consumable potions (e.g. Potions of Giant Strength) do NOT permanently set ability scores merely by being equipped.
-    if (itemType !== 'potion' && isRecord(raw.ability) && isRecord(raw.ability.static)) {
-      for (const [abKey, val] of Object.entries(raw.ability.static)) {
+    if (itemType !== 'potion' && isRecord(raw.ability)) {
+      if (isRecord(raw.ability.static)) {
+        for (const [abKey, val] of Object.entries(raw.ability.static)) {
+          const parsedAb = toAbilityKey(abKey);
+          if (parsedAb && typeof val === 'number' && Number.isFinite(val)) {
+            derived.push({
+              id: `${id}_static_${parsedAb}`,
+              target: `ability.${parsedAb}`,
+              operation: 'min',
+              value: Math.trunc(val),
+              sourceLabel: name,
+            });
+          }
+        }
+      }
+      // Additive ability bonuses (e.g. Ioun Stone +2 max 20, Belt of Dwarvenkind CON +2 max 20, Manual/Tome +2)
+      const isCap20Item =
+        lowerItemName.startsWith('ioun stone') || lowerItemName === 'belt of dwarvenkind';
+      for (const [abKey, val] of Object.entries(raw.ability)) {
+        if (abKey === 'static' || abKey === 'max' || abKey === 'choose') continue;
         const parsedAb = toAbilityKey(abKey);
-        if (parsedAb && typeof val === 'number' && Number.isFinite(val)) {
+        if (parsedAb && typeof val === 'number' && Number.isFinite(val) && val !== 0) {
           derived.push({
-            id: `${id}_static_${parsedAb}`,
+            id: `${id}_add_${parsedAb}`,
             target: `ability.${parsedAb}`,
-            operation: 'min',
+            operation: 'add',
             value: Math.trunc(val),
+            ...(isCap20Item ? { condition: 'max_20' } : {}),
             sourceLabel: name,
           });
         }
       }
+    }
+    // Damage resistances & immunities (e.g. Ring of Resistance, Belt of Dwarvenkind, Periapt of Proof against Poison)
+    if (itemType !== 'potion' && Array.isArray(raw.resist)) {
+      for (const res of raw.resist) {
+        if (typeof res === 'string' && res.trim().length > 0) {
+          derived.push({
+            id: `${id}_resist_${res.trim().toLowerCase()}`,
+            target: res.trim().toLowerCase(),
+            operation: 'resistance',
+            value: res.trim().toLowerCase(),
+            sourceLabel: name,
+          });
+        }
+      }
+    }
+    if (itemType !== 'potion' && Array.isArray(raw.immune)) {
+      for (const imm of raw.immune) {
+        if (typeof imm === 'string' && imm.trim().length > 0) {
+          derived.push({
+            id: `${id}_immune_${imm.trim().toLowerCase()}`,
+            target: imm.trim().toLowerCase(),
+            operation: 'immunity',
+            value: imm.trim().toLowerCase(),
+            sourceLabel: name,
+          });
+        }
+      }
+    }
+    if (itemType !== 'potion' && Array.isArray(raw.conditionImmune)) {
+      for (const cimm of raw.conditionImmune) {
+        if (typeof cimm === 'string' && cimm.trim().length > 0) {
+          derived.push({
+            id: `${id}_cimmune_${cimm.trim().toLowerCase()}`,
+            target: cimm.trim().toLowerCase(),
+            operation: 'immunity',
+            value: cimm.trim().toLowerCase(),
+            sourceLabel: name,
+          });
+        }
+      }
+    }
+    // Static / additive walking speed modifiers (e.g. Boots of Striding and Springing -> min 30 ft)
+    if (itemType !== 'potion' && isRecord(raw.modifySpeed)) {
+      if (isRecord(raw.modifySpeed.static) && typeof raw.modifySpeed.static.walk === 'number') {
+        derived.push({
+          id: `${id}_speed_min`,
+          target: 'speed',
+          operation: 'min',
+          value: Math.trunc(raw.modifySpeed.static.walk),
+          sourceLabel: name,
+        });
+      }
+      if (isRecord(raw.modifySpeed.bonus) && typeof raw.modifySpeed.bonus.walk === 'number') {
+        derived.push({
+          id: `${id}_speed_add`,
+          target: 'speed',
+          operation: 'add',
+          value: Math.trunc(raw.modifySpeed.bonus.walk),
+          sourceLabel: name,
+        });
+      }
+    }
+    // Well-known passive SRD magic item bonuses without dedicated 5e.tools numeric tags
+    if (lowerItemName === 'boots of elvenkind' || lowerItemName === 'cloak of elvenkind') {
+      derived.push({
+        id: `${id}_adv_stealth`,
+        target: 'skill.stealth',
+        operation: 'advantage',
+        sourceLabel: name,
+      });
+    } else if (lowerItemName === 'gloves of thievery') {
+      derived.push(
+        {
+          id: `${id}_sleight`,
+          target: 'skill.sleightOfHand',
+          operation: 'add',
+          value: 5,
+          sourceLabel: name,
+        },
+        {
+          id: `${id}_thieves_tools`,
+          target: "tool.thieves' tools",
+          operation: 'add',
+          value: 5,
+          sourceLabel: name,
+        },
+      );
+    } else if (lowerItemName === 'gloves of swimming and climbing') {
+      derived.push({
+        id: `${id}_athletics`,
+        target: 'skill.athletics',
+        operation: 'add',
+        value: 5,
+        sourceLabel: name,
+      });
+    } else if (lowerItemName === 'eyes of the eagle') {
+      derived.push({
+        id: `${id}_adv_perception`,
+        target: 'skill.perception',
+        operation: 'advantage',
+        sourceLabel: name,
+      });
+    } else if (lowerItemName === 'sentinel shield') {
+      derived.push(
+        {
+          id: `${id}_adv_init`,
+          target: 'initiative',
+          operation: 'advantage',
+          sourceLabel: name,
+        },
+        {
+          id: `${id}_adv_perception`,
+          target: 'skill.perception',
+          operation: 'advantage',
+          sourceLabel: name,
+        },
+      );
+    } else if (lowerItemName === 'weapon of warning' || lowerItemName.includes('of warning')) {
+      derived.push({
+        id: `${id}_adv_init`,
+        target: 'initiative',
+        operation: 'advantage',
+        sourceLabel: name,
+      });
     }
     if (derived.length > 0) {
       modifiers = derived;

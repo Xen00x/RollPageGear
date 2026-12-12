@@ -15,7 +15,9 @@ import type { CompendiumContext } from '@/engine/compendiumContext';
 import { computeCharacterSheet } from '@/engine/modifierPipeline';
 import { computeCharacterSpellQuota } from '@/engine/spellLimits';
 import { validateCharacter } from '@/engine/characterValidator';
+import { ActionsTab } from '@/features/sheet/ActionsTab';
 import { OverviewTab } from '@/features/sheet/OverviewTab';
+import { SpellsTab } from '@/features/sheet/SpellsTab';
 import type { ActiveCharacterApi } from '@/features/sheet/useActiveCharacter';
 import { buildCharacterFromImport } from '@/import/compendiumMatcher';
 import { parseDndBeyondJson } from '@/import/ddbParser';
@@ -647,5 +649,249 @@ describe('Artificer Battle Smith & Belegestel RAW accuracy', () => {
     expect(record.choices.preparedSpellIds).not.toContain('disintegrate_phb');
     expect(record.choices.selections['bonus:spells']).toEqual(['booming-blade_tce', 'misty-step_phb']);
     expect(record.choices.inventory.find((i) => i.name === 'Half Plate, +2')?.magicBonus).toBe(2);
+  });
+});
+
+describe('Spellbook unified frame, collapsed ASIs, magic item modifiers, and encumbrance preferences', () => {
+  it('applies Stone of Good Luck, Ioun Stone of Mastery, Belt of Dwarvenkind, Ring of Fire Resistance, Gloves of Thievery, and Sentinel Shield', () => {
+    const { character, ctx } = makeArtificerFixture();
+    const stone: CompendiumItem = {
+      id: 'stone-of-good-luck_dmg',
+      name: 'Stone of Good Luck',
+      source: 'DMG',
+      edition: '2014',
+      entries: [],
+      type: 'wondrous',
+      rarity: 'uncommon',
+      weight: 0,
+      valueCp: 0,
+      attunement: true,
+    };
+    const masteryStone: CompendiumItem = {
+      id: 'ioun-stone-mastery_dmg',
+      name: 'Ioun Stone, Mastery',
+      source: 'DMG',
+      edition: '2014',
+      entries: [],
+      type: 'wondrous',
+      rarity: 'legendary',
+      weight: 0,
+      valueCp: 0,
+      attunement: true,
+    };
+    const beltDwarf: CompendiumItem = {
+      id: 'belt-of-dwarvenkind_dmg',
+      name: 'Belt of Dwarvenkind',
+      source: 'DMG',
+      edition: '2014',
+      entries: [],
+      type: 'wondrous',
+      rarity: 'rare',
+      weight: 0,
+      valueCp: 0,
+      attunement: true,
+    };
+    const fireRing: CompendiumItem = {
+      id: 'ring-of-fire-resistance_dmg',
+      name: 'Ring of Fire Resistance',
+      source: 'DMG',
+      edition: '2014',
+      entries: [],
+      type: 'ring',
+      rarity: 'rare',
+      weight: 0,
+      valueCp: 0,
+      attunement: true,
+    };
+    const gloves: CompendiumItem = {
+      id: 'gloves-of-thievery_dmg',
+      name: 'Gloves of Thievery',
+      source: 'DMG',
+      edition: '2014',
+      entries: [],
+      type: 'wondrous',
+      rarity: 'uncommon',
+      weight: 0,
+      valueCp: 0,
+    };
+    const sentinel: CompendiumItem = {
+      id: 'sentinel-shield_dmg',
+      name: 'Sentinel Shield',
+      source: 'DMG',
+      edition: '2014',
+      entries: [],
+      type: 'shield',
+      rarity: 'uncommon',
+      weight: 6,
+      valueCp: 0,
+      armor: { category: 'shield', baseAc: 2, dexCap: 0 },
+    };
+
+    const enrichedCtx: CompendiumContext = {
+      ...ctx,
+      items: {
+        ...ctx.items,
+        [stone.id]: stone,
+        [masteryStone.id]: masteryStone,
+        [beltDwarf.id]: beltDwarf,
+        [fireRing.id]: fireRing,
+        [gloves.id]: gloves,
+        [sentinel.id]: sentinel,
+      },
+    };
+    const enrichedChar: CharacterRecord = {
+      ...character,
+      choices: {
+        ...character.choices,
+        inventory: [
+          ...character.choices.inventory,
+          { id: 'inv_sgl', itemId: stone.id, name: stone.name, quantity: 1, equipped: true, attuned: true },
+          { id: 'inv_ism', itemId: masteryStone.id, name: masteryStone.name, quantity: 1, equipped: true, attuned: true },
+          { id: 'inv_bdw', itemId: beltDwarf.id, name: beltDwarf.name, quantity: 1, equipped: true, attuned: true },
+          { id: 'inv_rfr', itemId: fireRing.id, name: fireRing.name, quantity: 1, equipped: true, attuned: true },
+          { id: 'inv_got', itemId: gloves.id, name: gloves.name, quantity: 1, equipped: true },
+          { id: 'inv_sen', itemId: sentinel.id, name: sentinel.name, quantity: 1, equipped: true },
+        ],
+      },
+    };
+
+    const sheet = computeCharacterSheet(enrichedChar, enrichedCtx);
+    // Ioun Stone, Mastery: PB 6 -> 7
+    expect(sheet.proficiencyBonus).toBe(7);
+    // Belt of Dwarvenkind: CON 18 -> 20 (capped at 20) + Poison resistance
+    expect(sheet.abilities.con.score).toBe(20);
+    expect(sheet.resistances).toContain('poison');
+    // Ring of Fire Resistance
+    expect(sheet.resistances).toContain('fire');
+    // Stone of Good Luck: +1 to ALL ability checkBonus (INT mod +5 -> checkBonus +6) and listed in sources
+    expect(sheet.abilities.int.modifier).toBe(5);
+    expect(sheet.abilities.int.checkBonus).toBe(6);
+    expect(sheet.abilities.int.sources.some((s) => s.label.includes('Stone of Good Luck'))).toBe(true);
+    // Gloves of Thievery: Sleight of Hand = DEX(+3) + PB(7) + Stone(1) + Gloves(5) = +16; Thieves' Tools = DEX(+3) + 2*PB(14) + Stone(1) + Gloves(5) = +23
+    expect(sheet.skills.sleightOfHand.bonus).toBe(16);
+    expect(sheet.toolChecks?.find((t) => t.name === "Thieves' Tools")?.bonus).toBe(23);
+    // Sentinel Shield: Advantage on Initiative and Perception
+    expect(sheet.initiative.advantage).toBe(true);
+    expect(sheet.skills.perception.advantage).toBe(true);
+
+    // OverviewTab renders "Chk +6" badge on INT cartouche so Stone of Good Luck check bonus is visible
+    const mockApi = {
+      character: enrichedChar,
+      characters: [enrichedChar],
+      ctx: enrichedCtx,
+      sheet,
+      pendingChoices: [],
+      isLoading: false,
+      applyDamage: vi.fn(),
+      applyHeal: vi.fn(),
+      setTempHp: vi.fn(),
+      setDeathSaves: vi.fn(),
+      toggleCondition: vi.fn(),
+      setExhaustionLevel: vi.fn(),
+      toggleActiveToggle: vi.fn(),
+      performShortRest: vi.fn(),
+      performLongRest: vi.fn(),
+    } as unknown as ActiveCharacterApi;
+    render(<OverviewTab api={mockApi} />);
+    expect(screen.getAllByText('Chk +6').length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('respects DDB No Encumbrance & ignoreCoinWeight preferences without reducing speed to 5 ft', () => {
+    const parsed = parseDndBeyondJson(
+      JSON.stringify({
+        data: {
+          name: 'Encumbrance Off Hero',
+          stats: [
+            { id: 1, value: 10 },
+            { id: 2, value: 10 },
+            { id: 3, value: 10 },
+            { id: 4, value: 10 },
+            { id: 5, value: 10 },
+            { id: 6, value: 10 },
+          ],
+          classes: [{ level: 1, definition: { name: 'Fighter', hitDice: 10 } }],
+          preferences: { encumbranceType: 1, ignoreCoinWeight: true },
+        },
+      }),
+    );
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.payload.ignoreEncumbrance).toBe(true);
+    expect(parsed.payload.ignoreCoinWeight).toBe(true);
+
+    const { character, ctx } = makeArtificerFixture();
+    const heavyNoBagChar: CharacterRecord = {
+      ...character,
+      rulesConfig: {
+        ...character.rulesConfig,
+        ignoreEncumbrance: true,
+        ignoreCoinWeight: true,
+      },
+      choices: {
+        ...character.choices,
+        inventory: character.choices.inventory.filter((i) => i.itemId !== 'bag-of-holding_dmg'),
+      },
+    };
+    const sheet = computeCharacterSheet(heavyNoBagChar, ctx);
+    expect(sheet.encumbrance.ignored).toBe(true);
+    expect(sheet.speed.walk).toBe(30);
+  });
+
+  it('collapses repeated Ability Score Improvement cards and hides subclass feature placeholders in ActionsTab', () => {
+    const { character, ctx } = makeArtificerFixture();
+    const cls = ctx.classes['artificer_tce']!;
+    const noisyCtx: CompendiumContext = {
+      ...ctx,
+      classes: {
+        ...ctx.classes,
+        artificer_tce: {
+          ...cls,
+          featuresByLevel: {
+            ...cls.featuresByLevel,
+            '4': [{ id: 'asi_4', name: 'Ability Score Improvement', level: 4, entries: [] }],
+            '5': [{ id: 'stub_5', name: 'Artificer Specialist feature', level: 5, entries: [] }],
+            '8': [{ id: 'asi_8', name: 'Ability Score Improvement', level: 8, entries: [] }],
+            '9': [{ id: 'stub_9', name: 'Artificer Specialist feature', level: 9, entries: [] }],
+            '12': [{ id: 'asi_12', name: 'Ability Score Improvement', level: 12, entries: [] }],
+            '16': [{ id: 'asi_16', name: 'Ability Score Improvement', level: 16, entries: [] }],
+          },
+        },
+      },
+    };
+    const sheet = computeCharacterSheet(character, noisyCtx);
+    const mockApi = {
+      character,
+      characters: [character],
+      ctx: noisyCtx,
+      sheet,
+      pendingChoices: [],
+      isLoading: false,
+    } as unknown as ActiveCharacterApi;
+
+    render(<ActionsTab api={mockApi} />);
+    expect(screen.getByText('Ability Score Improvements (4)')).toBeTruthy();
+    expect(screen.queryByText('Artificer Specialist feature')).toBeNull();
+  });
+
+  it('renders unified Spellbook frame without redundant count pills on mode buttons', () => {
+    const { character, ctx } = makeArtificerFixture();
+    const sheet = computeCharacterSheet(character, ctx);
+    const mockApi = {
+      character,
+      characters: [character],
+      ctx,
+      sheet,
+      pendingChoices: [],
+      isLoading: false,
+      toggleSpellSlot: vi.fn(),
+      expendSpellSlot: vi.fn(),
+      togglePreparedSpell: vi.fn(),
+    } as unknown as ActiveCharacterApi;
+
+    render(<SpellsTab api={mockApi} />);
+    expect(screen.getByRole('heading', { name: 'Spellbook' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Prepared' }).textContent).toBe('Prepared');
+    expect(screen.getByRole('button', { name: 'Known' }).textContent).toBe('Known');
+    expect(screen.getByRole('button', { name: 'Class List' }).textContent).toBe('Class List');
   });
 });

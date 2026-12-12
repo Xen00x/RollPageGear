@@ -219,6 +219,7 @@ export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
   const attunedCount = sheet.attunement.used;
   const maxAttunement = sheet.attunement.max;
 
+  const encumbranceIgnored = Boolean(sheet.encumbrance.ignored);
   const weightPercent =
     sheet.encumbrance.carryCapacity > 0
       ? Math.min(
@@ -229,6 +230,7 @@ export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
         )
       : 0;
   const isOverEncumbered =
+    !encumbranceIgnored &&
     sheet.encumbrance.totalWeight > sheet.encumbrance.carryCapacity;
 
   const filteredInventory = character.choices.inventory.filter((entry) => {
@@ -382,45 +384,76 @@ export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
         <div className="fantasy-card divide-y divide-[var(--fantasy-border-outer)]/60 overflow-hidden rounded-[3px]">
           {/* Weight Progress Row */}
           <div className="space-y-1.5 px-3.5 py-3">
-            <div className="flex items-center justify-between text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="inline-flex items-center gap-1.5 font-medium text-foreground/90">
                 <Weight className="h-3.5 w-3.5 text-[var(--fantasy-muted)]" />
                 Weight Carried
               </span>
-              <span
-                className={cn(
-                  'font-mono font-semibold',
-                  isOverEncumbered ? 'text-red-400' : 'text-foreground',
+              <div className="flex items-center gap-2">
+                {!encumbranceIgnored ? (
+                  <span
+                    className={cn(
+                      'font-mono font-semibold',
+                      isOverEncumbered ? 'text-red-400' : 'text-foreground',
+                    )}
+                  >
+                    {formatWeight(sheet.encumbrance.totalWeight)} /{' '}
+                    {sheet.encumbrance.carryCapacity} lb
+                  </span>
+                ) : (
+                  <span className="font-mono text-[11px] text-[var(--fantasy-muted)]">
+                    {formatWeight(sheet.encumbrance.totalWeight)} lb (Ignored)
+                  </span>
                 )}
-              >
-                {formatWeight(sheet.encumbrance.totalWeight)} /{' '}
-                {sheet.encumbrance.carryCapacity} lb
-              </span>
+                {api.updateRulesConfig ? (
+                  <button
+                    type="button"
+                    aria-pressed={encumbranceIgnored}
+                    onClick={() =>
+                      void api.updateRulesConfig?.({
+                        ignoreEncumbrance: !encumbranceIgnored,
+                      })
+                    }
+                    className={cn(
+                      'rounded-[2px] border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider transition-colors touch-manipulation',
+                      encumbranceIgnored
+                        ? 'border-[var(--fantasy-accent)] bg-[var(--fantasy-accent)]/20 text-[var(--fantasy-gold)]'
+                        : 'border-[var(--fantasy-border-outer)] text-[var(--fantasy-muted)] hover:text-foreground',
+                    )}
+                  >
+                    {encumbranceIgnored ? 'No Encumbrance' : 'Track Weight'}
+                  </button>
+                ) : null}
+              </div>
             </div>
-            <div
-              role="progressbar"
-              aria-label="Encumbrance"
-              aria-valuenow={Math.round(sheet.encumbrance.totalWeight)}
-              aria-valuemin={0}
-              aria-valuemax={sheet.encumbrance.carryCapacity}
-              className="h-2.5 w-full overflow-hidden rounded-full bg-black/55"
-            >
-              <div
-                className={cn(
-                  'h-full rounded-full transition-all',
-                  isOverEncumbered
-                    ? 'bg-red-500'
-                    : weightPercent > 75
-                      ? 'bg-amber-400'
-                      : 'bg-[var(--fantasy-accent)]',
-                )}
-                style={{ width: `${weightPercent}%` }}
-              />
-            </div>
-            <div className="flex items-center justify-between text-[11px] text-[var(--fantasy-muted)]">
-              <span>Encumbrance</span>
-              <span>{isOverEncumbered ? 'Overencumbered' : `${weightPercent}% capacity`}</span>
-            </div>
+            {!encumbranceIgnored ? (
+              <>
+                <div
+                  role="progressbar"
+                  aria-label="Encumbrance"
+                  aria-valuenow={Math.round(sheet.encumbrance.totalWeight)}
+                  aria-valuemin={0}
+                  aria-valuemax={sheet.encumbrance.carryCapacity}
+                  className="h-2.5 w-full overflow-hidden rounded-full bg-black/55"
+                >
+                  <div
+                    className={cn(
+                      'h-full rounded-full transition-all',
+                      isOverEncumbered
+                        ? 'bg-red-500'
+                        : weightPercent > 75
+                          ? 'bg-amber-400'
+                          : 'bg-[var(--fantasy-accent)]',
+                    )}
+                    style={{ width: `${weightPercent}%` }}
+                  />
+                </div>
+                <div className="flex items-center justify-between text-[11px] text-[var(--fantasy-muted)]">
+                  <span>Encumbrance</span>
+                  <span>{isOverEncumbered ? 'Overencumbered' : `${weightPercent}% capacity`}</span>
+                </div>
+              </>
+            ) : null}
           </div>
 
           {/* Tappable Coin Purse Row (horizontal strip with hairline dividers) */}

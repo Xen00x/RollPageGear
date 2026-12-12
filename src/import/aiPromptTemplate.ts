@@ -84,6 +84,8 @@ export const ImportPayloadSchema = z.object({
   modifiers: z.array(StatModifierSchema).optional(),
   currentHp: z.number().int().min(0).optional(),
   tempHp: z.number().int().min(0).optional(),
+  ignoreEncumbrance: z.boolean().optional(),
+  ignoreCoinWeight: z.boolean().optional(),
   currency: z
     .object({
       cp: z.number().int().min(0).default(0),

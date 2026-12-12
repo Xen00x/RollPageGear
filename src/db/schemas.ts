@@ -497,6 +497,8 @@ export const CharacterRecordSchema = z.object({
     abilityGenMethod: z.enum(['standardArray', 'pointBuy', 'rolled', 'manual']),
     useTashaAbilityRules: z.boolean(),
     rulesMode: RulesModeSchema.optional(),
+    ignoreEncumbrance: z.boolean().optional(),
+    ignoreCoinWeight: z.boolean().optional(),
   }),
   choices: z.object({
     baseAbilities: AbilityScoresRecordSchema,

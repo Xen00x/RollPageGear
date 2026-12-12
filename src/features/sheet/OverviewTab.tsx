@@ -817,7 +817,7 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
                 <button
                   type="button"
                   onClick={() => handleRollAbility(ab)}
-                  className="flex min-h-[64px] w-full flex-col items-center justify-center gap-1.5 px-2 transition-colors hover:bg-white/5 active:scale-[0.97] touch-manipulation"
+                  className="flex min-h-[64px] w-full flex-col items-center justify-center gap-1 px-2 transition-colors hover:bg-white/5 active:scale-[0.97] touch-manipulation"
                 >
                   <span className="sr-only">Roll {ABILITY_LABELS[ab]} check </span>
                   <span className="font-fantasy text-2xl font-extrabold leading-none text-[var(--fantasy-gold)]">
@@ -826,6 +826,11 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
                   <span className="rounded-[2px] border border-[var(--fantasy-border-outer)] bg-black/50 px-3 py-0.5 font-mono text-xs font-bold text-foreground">
                     {ability.score}
                   </span>
+                  {ability.checkBonus !== ability.modifier ? (
+                    <span className="font-mono text-[10px] font-semibold leading-none text-emerald-300">
+                      Chk {formatMod(ability.checkBonus)}
+                    </span>
+                  ) : null}
                 </button>
               </div>
             );

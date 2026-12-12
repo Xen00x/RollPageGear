@@ -1220,6 +1220,8 @@ export async function buildCharacterFromImport(
       abilityGenMethod: 'manual',
       useTashaAbilityRules,
       rulesMode: hasCustomImportedContent ? 'campaign' : 'strict',
+      ...(payload.ignoreEncumbrance ? { ignoreEncumbrance: true } : {}),
+      ...(payload.ignoreCoinWeight ? { ignoreCoinWeight: true } : {}),
     },
     choices: {
       baseAbilities: { ...payload.baseAbilities },

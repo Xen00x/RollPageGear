@@ -68,6 +68,7 @@ export interface ActiveCharacterApi {
   updateTurnState?: (patch: Partial<TurnState>) => Promise<void>;
   resetTurnState?: () => Promise<void>;
   setRulesMode?: (mode: RulesMode) => Promise<void>;
+  updateRulesConfig?: (patch: Partial<CharacterRecord['rulesConfig']>) => Promise<void>;
   toggleSpellSlot: (
     levelKey: string,
     slotIndex: number,
@@ -358,6 +359,19 @@ export function useActiveCharacter(): ActiveCharacterApi {
         rulesConfig: {
           ...prev.rulesConfig,
           rulesMode: mode,
+        },
+      }));
+    },
+    [mutateCharacter],
+  );
+
+  const updateRulesConfig = React.useCallback(
+    async (patch: Partial<CharacterRecord['rulesConfig']>) => {
+      await mutateCharacter((prev) => ({
+        ...prev,
+        rulesConfig: {
+          ...prev.rulesConfig,
+          ...patch,
         },
       }));
     },
@@ -1160,6 +1174,7 @@ function meetsItemAttunementPrereq(
     updateTurnState,
     resetTurnState,
     setRulesMode,
+    updateRulesConfig,
     toggleSpellSlot,
     expendSpellSlot,
     togglePreparedSpell,

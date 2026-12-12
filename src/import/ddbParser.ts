@@ -1011,6 +1011,10 @@ export function parseDndBeyondJson(rawText: string): ParseImportResult {
     ...(hpPerLevel ? { hpPerLevel } : {}),
   }));
 
+  const prefs = isRecord(data.preferences) ? data.preferences : undefined;
+  const ignoreEncumbrance = prefs?.encumbranceType === 1 ? true : undefined;
+  const ignoreCoinWeight = prefs?.ignoreCoinWeight === true ? true : undefined;
+
   const candidatePayload: Record<string, unknown> = {
     name,
     edition,
@@ -1037,6 +1041,8 @@ export function parseDndBeyondJson(rawText: string): ParseImportResult {
       : {}),
     ...(currentHp !== undefined ? { currentHp } : {}),
     ...(tempHp !== undefined ? { tempHp } : {}),
+    ...(ignoreEncumbrance ? { ignoreEncumbrance: true } : {}),
+    ...(ignoreCoinWeight ? { ignoreCoinWeight: true } : {}),
     ...(currency !== undefined ? { currency } : {}),
   };
 

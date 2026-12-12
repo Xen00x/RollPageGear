@@ -238,10 +238,33 @@ export function ActionsTab({ api }: ActionsTabProps): React.JSX.Element {
 
     const items: DisplayFeatureItem[] = [];
 
+    const SUBCLASS_PLACEHOLDER_RE =
+      /^(arcane tradition|martial archetype|roguish archetype|sacred oath|monastic tradition|primal path|bard college|divine domain|druid circle|ranger archetype|sorcerous origin|otherworldly patron|artificer specialist|subclass)\s+feature$/i;
+
+    const formatAsiPick = (tokens: string[] | undefined): string => {
+      if (!tokens || tokens.length === 0) return 'Pending selection';
+      return tokens
+        .map((tok) => {
+          if (tok.startsWith('feat:')) {
+            const fid = tok.slice(5);
+            return ctx.feats[fid]?.name ?? fid.replace(/_[a-z0-9]+$/i, '').replace(/-/g, ' ');
+          }
+          const [ab, amt] = tok.split(':');
+          if (ab && amt) {
+            const n = Number(amt);
+            return `${ab.toUpperCase()} ${Number.isFinite(n) && n > 0 ? `+${n}` : amt}`;
+          }
+          return tok.toUpperCase();
+        })
+        .join(', ');
+    };
+
     // 1. Class & Subclass features up to class level
     for (const classChoice of character.choices.classes) {
       const cls = ctx.classes[classChoice.classId];
       if (cls) {
+        const subTitleLower = cls.subclassTitle?.trim().toLowerCase();
+        const asiLevelsSummary: Array<{ level: number; pick: string }> = [];
         const entriesByLevel = Object.entries(cls.featuresByLevel).sort(
           ([a], [b]) => Number(a) - Number(b),
         );
@@ -249,6 +272,21 @@ export function ActionsTab({ api }: ActionsTabProps): React.JSX.Element {
           const lvl = Number(lvlKey);
           if (!Number.isFinite(lvl) || lvl > classChoice.level) continue;
           for (const feat of list) {
+            const nameLower = feat.name.trim().toLowerCase();
+            // Collapse repeated Ability Score Improvement cards into a single summary entry
+            if (nameLower === 'ability score improvement') {
+              const sel = character.choices.selections[`asi:${cls.id}:${lvl}`];
+              asiLevelsSummary.push({ level: lvl, pick: formatAsiPick(sel) });
+              continue;
+            }
+            // Hide empty subclass-slot placeholder stubs when a subclass is already selected
+            if (
+              classChoice.subclassId &&
+              (SUBCLASS_PLACEHOLDER_RE.test(nameLower) ||
+                (subTitleLower && nameLower === `${subTitleLower} feature`))
+            ) {
+              continue;
+            }
             items.push({
               id: `cls-${cls.id}-${feat.id}`,
               name: feat.name,
@@ -257,6 +295,23 @@ export function ActionsTab({ api }: ActionsTabProps): React.JSX.Element {
               entries: feat.entries,
             });
           }
+        }
+        if (asiLevelsSummary.length > 0) {
+          items.push({
+            id: `cls-${cls.id}-asi-summary`,
+            name:
+              asiLevelsSummary.length === 1
+                ? 'Ability Score Improvement'
+                : `Ability Score Improvements (${asiLevelsSummary.length})`,
+            category: 'class',
+            sourceBadge: `${cls.name} • Lv. ${asiLevelsSummary.map((a) => a.level).join(', ')}`,
+            entries: [
+              {
+                type: 'list',
+                items: asiLevelsSummary.map((a) => `Level ${a.level}: ${a.pick}`),
+              },
+            ],
+          });
         }
       }
 
