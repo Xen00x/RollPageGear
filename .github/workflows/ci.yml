@@ -10,6 +10,8 @@ jobs:
   verify:
     name: Lint Commits, Typecheck, Test & Build
     runs-on: ubuntu-latest
+    env:
+      GIT_DEFAULT_HASH: sha256
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -24,10 +26,11 @@ jobs:
 
       - name: Validate Conventional Commits
         run: |
+          BEFORE="${{ github.event.before }}"
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             node scripts/check-commit-msg.mjs --range "${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
-          elif [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ] && [ -n "${{ github.event.before }}" ]; then
-            node scripts/check-commit-msg.mjs --range "${{ github.event.before }}..${{ github.sha }}"
+          elif [ -n "$BEFORE" ] && ! [[ "$BEFORE" =~ ^0+$ ]]; then
+            node scripts/check-commit-msg.mjs --range "${BEFORE}..${{ github.sha }}"
           else
             node scripts/check-commit-msg.mjs --range "HEAD~1..HEAD"
           fi
