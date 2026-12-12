@@ -4,6 +4,14 @@ All notable changes to RollPageGear are documented in this file.
 
 The format follows [Conventional Commits](https://www.conventionalcommits.org/) and [Semantic Versioning](https://semver.org/).
 
+## [v1.2.0] - 2026-12-12
+
+### Features
+- **compendium**: add local user library converter, license metadata, rollback, and dist audit (ad82d32)
+
+### Bug Fixes
+- **ui**: prevent top and side drawers from dismissing on touch scroll (a623108)
+
 ## [v1.1.1] - 2026-12-12
 
 ### Bug Fixes
