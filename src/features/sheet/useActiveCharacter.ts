@@ -90,11 +90,21 @@ export interface ActiveCharacterApi {
   toggleAttuneItem: (inventoryEntryId: string) => Promise<InventoryActionFeedback | void>;
   setItemQuantity: (inventoryEntryId: string, quantity: number) => Promise<void>;
   removeInventoryItem: (inventoryEntryId: string) => Promise<void>;
+  reorderInventoryItem?: (
+    sourceId: string,
+    targetId: string | null,
+    options?: { targetEquipped?: boolean },
+  ) => Promise<InventoryActionFeedback | void>;
   addCompendiumItem: (item: CompendiumItem) => Promise<void>;
   addCustomItem?: (item: Omit<CustomItem, 'id'>) => Promise<void>;
   toggleEquipCustomItem?: (customItemId: string) => Promise<void>;
   setCustomItemQuantity?: (customItemId: string, quantity: number) => Promise<void>;
   removeCustomItem?: (customItemId: string) => Promise<void>;
+  reorderCustomItem?: (
+    sourceId: string,
+    targetId: string | null,
+    options?: { targetEquipped?: boolean },
+  ) => Promise<void>;
   addCustomSpell?: (spell: Omit<CustomSpell, 'id'>) => Promise<void>;
   removeCustomSpell?: (customSpellId: string) => Promise<void>;
   updateNotes?: (patch: Partial<CharacterNotes>) => Promise<void>;
@@ -903,6 +913,116 @@ function meetsItemAttunementPrereq(
     [updateChoices],
   );
 
+  const reorderInventoryItem = React.useCallback(
+    async (
+      sourceId: string,
+      targetId: string | null,
+      options?: { targetEquipped?: boolean },
+    ): Promise<InventoryActionFeedback> => {
+      const unequippedNames: string[] = [];
+      let equippedItemName = '';
+      let didEquip = false;
+
+      await mutateCharacter((prev) => {
+        const list = prev.choices.inventory;
+        const sourceIdx = list.findIndex((e) => e.id === sourceId);
+        if (sourceIdx === -1) return prev;
+        const sourceEntry = list[sourceIdx]!;
+        const desiredEquipped = options?.targetEquipped ?? sourceEntry.equipped;
+        const equipChanged = desiredEquipped !== sourceEntry.equipped;
+
+        let workingList = [...list];
+        if (equipChanged) {
+          const isStrict = getRulesMode(prev) === 'strict';
+          const targetComp = sourceEntry.itemId ? ctx.items[sourceEntry.itemId] : undefined;
+          const targetIsArmor = targetComp?.type === 'armor';
+          const targetIsShield =
+            targetComp?.type === 'shield' || targetComp?.armor?.category === 'shield';
+          const targetIsTwoHanded =
+            targetComp?.type === 'weapon' &&
+            targetComp.weapon?.properties.some((p) => p.toLowerCase() === 'two-handed');
+
+          if (desiredEquipped) {
+            didEquip = true;
+            equippedItemName = sourceEntry.name;
+          }
+
+          workingList = workingList.map((entry) => {
+            if (entry.id === sourceId) {
+              return { ...entry, equipped: desiredEquipped };
+            }
+            if (!desiredEquipped || !isStrict || !entry.equipped) return entry;
+            const otherItem = entry.itemId ? ctx.items[entry.itemId] : undefined;
+            if (!otherItem) return entry;
+            if (targetIsArmor && otherItem.type === 'armor') {
+              unequippedNames.push(entry.name);
+              return { ...entry, equipped: false };
+            }
+            if (
+              targetIsShield &&
+              (otherItem.type === 'shield' ||
+                otherItem.armor?.category === 'shield' ||
+                (otherItem.type === 'weapon' &&
+                  otherItem.weapon?.properties.some(
+                    (p) => p.toLowerCase() === 'two-handed',
+                  )))
+            ) {
+              unequippedNames.push(entry.name);
+              return { ...entry, equipped: false };
+            }
+            if (
+              targetIsTwoHanded &&
+              (otherItem.type === 'shield' || otherItem.armor?.category === 'shield')
+            ) {
+              unequippedNames.push(entry.name);
+              return { ...entry, equipped: false };
+            }
+            return entry;
+          });
+        }
+
+        const currentIdx = workingList.findIndex((e) => e.id === sourceId);
+        if (currentIdx === -1) return prev;
+        const originalTargetIdx =
+          targetId && targetId !== sourceId
+            ? workingList.findIndex((e) => e.id === targetId)
+            : -1;
+        const [moved] = workingList.splice(currentIdx, 1);
+        if (!moved) return prev;
+
+        if (originalTargetIdx !== -1 && targetId) {
+          const newTargetIdx = workingList.findIndex((e) => e.id === targetId);
+          if (newTargetIdx !== -1) {
+            const insertAt =
+              currentIdx < originalTargetIdx ? newTargetIdx + 1 : newTargetIdx;
+            workingList.splice(insertAt, 0, moved);
+          } else {
+            workingList.push(moved);
+          }
+        } else {
+          workingList.push(moved);
+        }
+
+        return {
+          ...prev,
+          choices: {
+            ...prev.choices,
+            inventory: workingList,
+          },
+        };
+      });
+
+      if (didEquip && unequippedNames.length > 0) {
+        return {
+          ok: true,
+          message: `Equipped ${equippedItemName} (Strict RAW: unequipped ${unequippedNames.join(', ')}).`,
+        };
+      }
+      return { ok: true };
+    },
+    [ctx.items, mutateCharacter],
+  );
+
   const addCompendiumItem = React.useCallback(
     async (item: CompendiumItem) => {
       await updateChoices((prev) => {
@@ -1072,6 +1192,52 @@ function meetsItemAttunementPrereq(
     [mutateCharacter],
   );
 
+  const reorderCustomItem = React.useCallback(
+    async (
+      sourceId: string,
+      targetId: string | null,
+      options?: { targetEquipped?: boolean },
+    ) => {
+      await mutateCharacter((prev) => {
+        const list = [...prev.custom.items];
+        const currentIdx = list.findIndex((item) => item.id === sourceId);
+        if (currentIdx === -1) return prev;
+        const originalTargetIdx =
+          targetId && targetId !== sourceId
+            ? list.findIndex((item) => item.id === targetId)
+            : -1;
+        const [movedRaw] = list.splice(currentIdx, 1);
+        if (!movedRaw) return prev;
+        const moved =
+          options?.targetEquipped !== undefined
+            ? { ...movedRaw, equipped: options.targetEquipped }
+            : movedRaw;
+
+        if (originalTargetIdx !== -1 && targetId) {
+          const newTargetIdx = list.findIndex((item) => item.id === targetId);
+          if (newTargetIdx !== -1) {
+            const insertAt =
+              currentIdx < originalTargetIdx ? newTargetIdx + 1 : newTargetIdx;
+            list.splice(insertAt, 0, moved);
+          } else {
+            list.push(moved);
+          }
+        } else {
+          list.push(moved);
+        }
+
+        return {
+          ...prev,
+          custom: {
+            ...prev.custom,
+            items: list,
+          },
+        };
+      });
+    },
+    [mutateCharacter],
+  );
+
   const addCustomSpell = React.useCallback(
     async (spell: Omit<CustomSpell, 'id'>) => {
       const nextSpell: CustomSpell = {
@@ -1190,11 +1356,13 @@ function meetsItemAttunementPrereq(
     toggleAttuneItem,
     setItemQuantity,
     removeInventoryItem,
+    reorderInventoryItem,
     addCompendiumItem,
     addCustomItem,
     toggleEquipCustomItem,
     setCustomItemQuantity,
     removeCustomItem,
+    reorderCustomItem,
     addCustomSpell,
     removeCustomSpell,
     updateNotes,

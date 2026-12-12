@@ -32,6 +32,12 @@ import { getRulesMode } from '@/engine/characterValidator';
 import { ABILITY_LABELS } from '@/engine/constants';
 import { EntryRenderer } from '@/engine/entryRenderer';
 import {
+  computeSpellDamageAtLevel,
+  extractSpellDamageInfo,
+  type ComputedSpellDamage,
+  type ParsedSpellDamage,
+} from '@/engine/spellDamage';
+import {
   buildSpellNameIndex,
   canonicalSpellKey,
   computeCharacterSpellQuota,
@@ -70,6 +76,7 @@ interface DisplaySpell {
   isBonusPrepared: boolean;
   isMissingFromCompendium?: boolean;
   customSpell?: CustomSpell;
+  damageInfo?: ParsedSpellDamage | null;
 }
 
 function formatMissingSpellId(rawId: string): { name: string; source: string } {
@@ -158,6 +165,11 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
   const [castFeedback, setCastFeedback] = React.useState<{
     message: string;
     isError: boolean;
+    rollAction?: {
+      label: string;
+      formula: string;
+      displayText: string;
+    };
   } | null>(null);
   const [customPreviewSpell, setCustomPreviewSpell] =
     React.useState<CustomSpell | null>(null);
@@ -183,9 +195,10 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
 
   React.useEffect(() => {
     if (!castFeedback) return;
+    const timeoutMs = castFeedback.rollAction ? 6500 : 3200;
     const timer = window.setTimeout(() => {
       setCastFeedback(null);
-    }, 3200);
+    }, timeoutMs);
     return () => window.clearTimeout(timer);
   }, [castFeedback]);
 
@@ -452,6 +465,7 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
         ritual: spell.ritual,
         isCustom: false,
         isBonusPrepared: isBonus,
+        damageInfo: extractSpellDamageInfo(spell),
       });
     }
 
@@ -492,6 +506,11 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
           isCustom: true,
           isBonusPrepared: false,
           customSpell,
+          damageInfo: extractSpellDamageInfo({
+            name: customSpell.name,
+            level: customSpell.level,
+            entries: customSpell.entries,
+          }),
         });
       }
     }
@@ -560,6 +579,48 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
       />
     );
   }
+
+  const totalCharacterLevel = sheet.totalLevel;
+  const primarySpellcastingMod =
+    sheet.spellcasting.classes[0]
+      ? sheet.abilities[sheet.spellcasting.classes[0].ability].modifier
+      : 0;
+
+  const getSpellDamageForLevel = (
+    spell: DisplaySpell,
+    castLevel: number,
+  ): ComputedSpellDamage | null => {
+    if (!spell.damageInfo) return null;
+    return computeSpellDamageAtLevel(spell.damageInfo, castLevel, {
+      characterLevel: totalCharacterLevel,
+      spellcastingMod: primarySpellcastingMod,
+    });
+  };
+
+  const buildSpellRollLabel = (
+    spell: DisplaySpell,
+    castLevel: number,
+    dmg: ComputedSpellDamage,
+  ): string => {
+    const levelTag =
+      spell.level > 0 && castLevel > spell.level
+        ? ` (${formatOrdinalLevel(castLevel)})`
+        : '';
+    const typeTag = dmg.damageType ? ` ${dmg.damageType}` : '';
+    return `${spell.name}${levelTag}${typeTag} damage`;
+  };
+
+  const handleRollSpellDamage = (
+    spell: DisplaySpell,
+    castLevel: number,
+    dmg: ComputedSpellDamage,
+  ): void => {
+    useRollStore.getState().rollFormulaAction({
+      label: buildSpellRollLabel(spell, castLevel, dmg),
+      formula: dmg.rollFormula,
+      characterId: character.id,
+    });
+  };
 
   const getAvailableCastSlots = (minLevel: number): Array<{ key: string; label: string; max: number; slotLevel: number; isPact: boolean }> => {
     const out: Array<{ key: string; label: string; max: number; slotLevel: number; isPact: boolean }> = [];
@@ -641,9 +702,17 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
 
     if (spell.level === 0) {
       const concNote = await applyPostCastTurnState(spell, false);
+      const dmg = getSpellDamageForLevel(spell, 0);
       setCastFeedback({
         message: `Cast cantrip "${spell.name}" (no slot expended).${concNote}`,
         isError: false,
+        rollAction: dmg
+          ? {
+              label: buildSpellRollLabel(spell, 0, dmg),
+              formula: dmg.rollFormula,
+              displayText: dmg.displayText,
+            }
+          : undefined,
       });
       return;
     }
@@ -672,9 +741,17 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
         const concNote = await applyPostCastTurnState(spell, true);
         const upcastSuffix =
           target.slotLevel > spell.level ? ' (upcast)' : '';
+        const dmg = getSpellDamageForLevel(spell, target.slotLevel);
         setCastFeedback({
           message: `Cast "${spell.name}" — expended ${target.isPact ? 'a Pact Magic' : `a ${formatOrdinalLevel(target.slotLevel)}`} slot${upcastSuffix}.${concNote}`,
           isError: false,
+          rollAction: dmg
+            ? {
+                label: buildSpellRollLabel(spell, target.slotLevel, dmg),
+                formula: dmg.rollFormula,
+                displayText: dmg.displayText,
+              }
+            : undefined,
         });
         setUpcastPickerSpell(null);
       }
@@ -687,9 +764,17 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
       const ok = await api.expendSpellSlot(exactNormal.key, exactNormal.max);
       if (ok) {
         const concNote = await applyPostCastTurnState(spell, true);
+        const dmg = getSpellDamageForLevel(spell, spell.level);
         setCastFeedback({
           message: `Cast "${spell.name}" — expended a ${formatOrdinalLevel(spell.level)} slot.${concNote}`,
           isError: false,
+          rollAction: dmg
+            ? {
+                label: buildSpellRollLabel(spell, spell.level, dmg),
+                formula: dmg.rollFormula,
+                displayText: dmg.displayText,
+              }
+            : undefined,
         });
         return;
       }
@@ -700,9 +785,17 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
       const ok = await api.expendSpellSlot('pact', pactSlot.max);
       if (ok) {
         const concNote = await applyPostCastTurnState(spell, true);
+        const dmg = getSpellDamageForLevel(spell, pactSlot.slotLevel);
         setCastFeedback({
           message: `Cast "${spell.name}" — expended a Pact Magic slot (${formatOrdinalLevel(pactSlot.slotLevel)}).${concNote}`,
           isError: false,
+          rollAction: dmg
+            ? {
+                label: buildSpellRollLabel(spell, pactSlot.slotLevel, dmg),
+                formula: dmg.rollFormula,
+                displayText: dmg.displayText,
+              }
+            : undefined,
         });
         return;
       }
@@ -714,9 +807,17 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
       const ok = await api.expendSpellSlot(onlySlot.key, onlySlot.max);
       if (ok) {
         const concNote = await applyPostCastTurnState(spell, true);
+        const dmg = getSpellDamageForLevel(spell, onlySlot.slotLevel);
         setCastFeedback({
           message: `Cast "${spell.name}" — upcast using a ${formatOrdinalLevel(onlySlot.slotLevel)} slot.${concNote}`,
           isError: false,
+          rollAction: dmg
+            ? {
+                label: buildSpellRollLabel(spell, onlySlot.slotLevel, dmg),
+                formula: dmg.rollFormula,
+                displayText: dmg.displayText,
+              }
+            : undefined,
         });
         return;
       }
@@ -980,7 +1081,26 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                 : 'border-emerald-500/70 bg-[#0f2419] text-emerald-100',
             )}
           >
-            <span className="leading-snug">{castFeedback.message}</span>
+            <span className="min-w-0 flex-1 leading-snug">{castFeedback.message}</span>
+            {castFeedback.rollAction ? (
+              <button
+                type="button"
+                onClick={() => {
+                  const action = castFeedback.rollAction;
+                  if (!action) return;
+                  useRollStore.getState().rollFormulaAction({
+                    label: action.label,
+                    formula: action.formula,
+                    characterId: character.id,
+                  });
+                  setCastFeedback(null);
+                }}
+                className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-[2px] border border-emerald-400/50 bg-emerald-900/60 px-2 font-mono text-[11px] font-bold text-emerald-100 hover:bg-emerald-800/70 touch-manipulation"
+              >
+                <Dices className="h-3.5 w-3.5 shrink-0" />
+                <span>{castFeedback.rollAction.displayText}</span>
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={() => setCastFeedback(null)}
@@ -1379,6 +1499,13 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                   const hasHigherSlotAvailable =
                     spell.level >= 1 &&
                     getAvailableCastSlots(spell.level + 1).length > 0;
+                  const defaultCardLevel =
+                    spell.level > 0 &&
+                    sheet.spellcasting.slots.every((s) => s.max === 0) &&
+                    sheet.spellcasting.pactSlots
+                      ? Math.max(spell.level, sheet.spellcasting.pactSlots.slotLevel)
+                      : spell.level;
+                  const baseDamage = getSpellDamageForLevel(spell, defaultCardLevel);
 
                   return (
                     <div
@@ -1427,9 +1554,19 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                           ) : null}
                         </div>
                         <div className="mt-0.5 text-xs text-[var(--fantasy-muted)]">
-                          {spell.isMissingFromCompendium
-                            ? 'Reference preserved • Install pack in Compendium Sources'
-                            : `${SPELL_SCHOOL_LABELS[spell.school]} • ${spell.castingTime} • ${spell.range}`}
+                          {spell.isMissingFromCompendium ? (
+                            'Reference preserved • Install pack in Compendium Sources'
+                          ) : (
+                            <>
+                              {SPELL_SCHOOL_LABELS[spell.school]} • {spell.castingTime} •{' '}
+                              {spell.range}
+                              {baseDamage && (mode === 'class' || (mode === 'known' && !isPrepared && !isCantrip)) ? (
+                                <span className="font-mono font-semibold text-[var(--fantasy-gold)]">
+                                  {' '}• {baseDamage.displayText}
+                                </span>
+                              ) : null}
+                            </>
+                          )}
                         </div>
                       </button>
 
@@ -1456,6 +1593,20 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                               className="fantasy-btn-iron mr-auto inline-flex min-h-[40px] items-center justify-center rounded-[2px] px-2.5 text-[11px] font-semibold transition-all touch-manipulation active:scale-[0.97]"
                             >
                               Unprepare
+                            </button>
+                          ) : null}
+                          {baseDamage ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleRollSpellDamage(spell, defaultCardLevel, baseDamage)
+                              }
+                              aria-label={`Roll ${spell.name} damage (${baseDamage.displayText})`}
+                              title={`Roll ${baseDamage.rollFormula} (${baseDamage.displayText})`}
+                              className="fantasy-btn-iron inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-[2px] px-2.5 font-mono text-xs font-semibold text-foreground transition-all hover:text-[var(--fantasy-gold)] touch-manipulation active:scale-[0.97]"
+                            >
+                              <Dices className="h-3.5 w-3.5 shrink-0 text-[var(--fantasy-gold)]" />
+                              <span>{baseDamage.displayText}</span>
                             </button>
                           ) : null}
                           {spell.ritual && ritualCaps.canCastPreparedRitual ? (
@@ -1501,6 +1652,20 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                               >
                                 {isCantrip ? 'Cantrip' : 'Prepared'}
                               </Badge>
+                              {baseDamage ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleRollSpellDamage(spell, defaultCardLevel, baseDamage)
+                                  }
+                                  aria-label={`Roll ${spell.name} damage (${baseDamage.displayText})`}
+                                  title={`Roll ${baseDamage.rollFormula} (${baseDamage.displayText})`}
+                                  className="fantasy-btn-iron inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-[2px] px-2.5 font-mono text-xs font-semibold text-foreground transition-all hover:text-[var(--fantasy-gold)] touch-manipulation active:scale-[0.97]"
+                                >
+                                  <Dices className="h-3.5 w-3.5 shrink-0 text-[var(--fantasy-gold)]" />
+                                  <span>{baseDamage.displayText}</span>
+                                </button>
+                              ) : null}
                               {spell.ritual && ritualCaps.canCastPreparedRitual ? (
                                 <Button
                                   type="button"
@@ -1702,23 +1867,44 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
           <DrawerBody>
             {upcastPickerSpell ? (
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {getAvailableCastSlots(upcastPickerSpell.level).map((slotOpt) => (
-                  <Button
-                    key={slotOpt.key}
-                    type="button"
-                    onClick={() =>
-                      void handleCastSpell(upcastPickerSpell, false, slotOpt.key)
-                    }
-                    className="fantasy-btn-primary min-h-[44px] justify-between rounded-[2px] px-3.5 text-xs font-semibold"
-                  >
-                    <span>{slotOpt.label}</span>
-                    {slotOpt.slotLevel > upcastPickerSpell.level ? (
-                      <Badge variant="outline" className="border-white/30 text-[10px] text-white">
-                        Upcast
-                      </Badge>
-                    ) : null}
-                  </Button>
-                ))}
+                {getAvailableCastSlots(upcastPickerSpell.level).map((slotOpt) => {
+                  const slotDamage = getSpellDamageForLevel(
+                    upcastPickerSpell,
+                    slotOpt.slotLevel,
+                  );
+                  return (
+                    <Button
+                      key={slotOpt.key}
+                      type="button"
+                      onClick={() =>
+                        void handleCastSpell(upcastPickerSpell, false, slotOpt.key)
+                      }
+                      className="fantasy-btn-primary min-h-[46px] justify-between gap-2 rounded-[2px] px-3.5 text-xs font-semibold"
+                    >
+                      <span className="truncate">{slotOpt.label}</span>
+                      {slotDamage ? (
+                        <span
+                          className={cn(
+                            'inline-flex shrink-0 items-center gap-1 font-mono text-xs font-bold',
+                            slotDamage.isScaledUp
+                              ? 'text-[var(--fantasy-gold)]'
+                              : 'text-white/90',
+                          )}
+                        >
+                          <Dices className="h-3.5 w-3.5 shrink-0 opacity-85" />
+                          <span>{slotDamage.displayText}</span>
+                        </span>
+                      ) : slotOpt.slotLevel > upcastPickerSpell.level ? (
+                        <Badge
+                          variant="outline"
+                          className="border-white/30 text-[10px] text-white"
+                        >
+                          Upcast
+                        </Badge>
+                      ) : null}
+                    </Button>
+                  );
+                })}
               </div>
             ) : null}
           </DrawerBody>

@@ -2,7 +2,10 @@ import * as React from 'react';
 import {
   Backpack,
   Check,
+  ChevronDown,
+  ChevronUp,
   Coins,
+  GripVertical,
   Loader2,
   Minus,
   Plus,
@@ -152,6 +155,16 @@ export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
   const [customQty, setCustomQty] = React.useState('1');
   const [customNotes, setCustomNotes] = React.useState('');
 
+  type DragGearItem = { kind: 'inventory' | 'custom'; id: string; equipped: boolean };
+  const [draggingGear, setDraggingGear] = React.useState<DragGearItem | null>(null);
+  const [dragOverCardKey, setDragOverCardKey] = React.useState<string | null>(null);
+  const [dragOverSection, setDragOverSection] = React.useState<'equipped' | 'unequipped' | null>(null);
+  const touchDragRef = React.useRef<{
+    item: DragGearItem;
+    overCardKey: string | null;
+    overSection: 'equipped' | 'unequipped' | null;
+  } | null>(null);
+
   React.useEffect(() => {
     if (!gearFeedback) return;
     const timer = window.setTimeout(() => setGearFeedback(null), 4500);
@@ -259,6 +272,132 @@ export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
         return !WEAPON_ARMOR_TYPES.has(item.type);
     }
   });
+
+  const equippedInventory = filteredInventory.filter((e) => e.equipped);
+  const unequippedInventory = filteredInventory.filter((e) => !e.equipped);
+  const equippedCustomItems = filteredCustomItems.filter((i) => i.equipped);
+  const unequippedCustomItems = filteredCustomItems.filter((i) => !i.equipped);
+
+  const equippedTotalCount = equippedInventory.length + equippedCustomItems.length;
+  const unequippedTotalCount = unequippedInventory.length + unequippedCustomItems.length;
+
+  const clearDragState = (): void => {
+    setDraggingGear(null);
+    setDragOverCardKey(null);
+    setDragOverSection(null);
+    touchDragRef.current = null;
+  };
+
+  const commitGearDrop = async (
+    source: DragGearItem,
+    targetKind: 'inventory' | 'custom' | null,
+    targetId: string | null,
+    targetEquipped: boolean,
+  ): Promise<void> => {
+    clearDragState();
+    if (source.kind === 'inventory') {
+      if (!api.reorderInventoryItem) return;
+      const effectiveTargetId = targetKind === 'inventory' ? targetId : null;
+      if (effectiveTargetId === source.id && source.equipped === targetEquipped) return;
+      const res = await api.reorderInventoryItem(source.id, effectiveTargetId, {
+        targetEquipped,
+      });
+      if (res && res.message) {
+        setGearFeedback({ message: res.message, isError: !res.ok });
+      }
+    } else if (source.kind === 'custom') {
+      if (!api.reorderCustomItem) return;
+      const effectiveTargetId = targetKind === 'custom' ? targetId : null;
+      if (effectiveTargetId === source.id && source.equipped === targetEquipped) return;
+      await api.reorderCustomItem(source.id, effectiveTargetId, {
+        targetEquipped,
+      });
+    }
+  };
+
+  const handleMoveInventoryAdjacent = async (
+    listInSection: typeof equippedInventory,
+    index: number,
+    delta: -1 | 1,
+  ): Promise<void> => {
+    if (!api.reorderInventoryItem) return;
+    const source = listInSection[index];
+    const neighbor = listInSection[index + delta];
+    if (!source || !neighbor) return;
+    await api.reorderInventoryItem(source.id, neighbor.id, {
+      targetEquipped: source.equipped,
+    });
+  };
+
+  const handleMoveCustomAdjacent = async (
+    listInSection: typeof equippedCustomItems,
+    index: number,
+    delta: -1 | 1,
+  ): Promise<void> => {
+    if (!api.reorderCustomItem) return;
+    const source = listInSection[index];
+    const neighbor = listInSection[index + delta];
+    if (!source || !neighbor) return;
+    await api.reorderCustomItem(source.id, neighbor.id, {
+      targetEquipped: source.equipped,
+    });
+  };
+
+  const handleHandlePointerDown = (
+    event: React.PointerEvent<HTMLButtonElement>,
+    item: DragGearItem,
+  ): void => {
+    // Only engage custom pointer-based dragging for touch/pen (desktop uses native HTML5 drag)
+    if (event.pointerType === 'mouse') return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    touchDragRef.current = { item, overCardKey: null, overSection: null };
+    setDraggingGear(item);
+  };
+
+  const handleHandlePointerMove = (
+    event: React.PointerEvent<HTMLButtonElement>,
+  ): void => {
+    const active = touchDragRef.current;
+    if (!active || event.pointerType === 'mouse') return;
+    event.preventDefault();
+    const el = document.elementFromPoint(event.clientX, event.clientY);
+    const cardEl = el?.closest<HTMLElement>('[data-gear-card-key]');
+    const secEl = el?.closest<HTMLElement>('[data-gear-section]');
+    const nextCardKey = cardEl?.dataset.gearCardKey ?? null;
+    const nextSection =
+      (secEl?.dataset.gearSection as 'equipped' | 'unequipped' | undefined) ?? null;
+    active.overCardKey = nextCardKey;
+    active.overSection = nextSection;
+    setDragOverCardKey(nextCardKey);
+    setDragOverSection(nextSection);
+  };
+
+  const handleHandlePointerUp = (
+    event: React.PointerEvent<HTMLButtonElement>,
+  ): void => {
+    const active = touchDragRef.current;
+    if (!active || event.pointerType === 'mouse') return;
+    const { item, overCardKey, overSection } = active;
+    if (overCardKey) {
+      const [kindStr, ...rest] = overCardKey.split(':');
+      const targetId = rest.join(':');
+      const targetKind = kindStr === 'custom' ? 'custom' : 'inventory';
+      const targetEquipped =
+        overSection === 'equipped'
+          ? true
+          : overSection === 'unequipped'
+            ? false
+            : item.equipped;
+      void commitGearDrop(item, targetKind, targetId, targetEquipped);
+      return;
+    }
+    if (overSection) {
+      void commitGearDrop(item, null, null, overSection === 'equipped');
+      return;
+    }
+    clearDragState();
+  };
 
   const openCurrencyDrawer = (mode: CurrencyMode = 'set'): void => {
     const c = character.state.currency;
@@ -563,334 +702,614 @@ export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
         </div>
       ) : null}
 
-      {/* Inventory Items List */}
+      {/* Inventory Items List — separated into Equipped and Unequipped by flat horizontal rule + heading */}
       {filteredInventory.length === 0 && filteredCustomItems.length === 0 ? (
         <Card className="p-6 text-center text-sm text-[var(--fantasy-muted)]">
           No items match the selected filter.
         </Card>
       ) : (
-        <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-          {filteredInventory.map((entry) => {
-            const compItem = entry.itemId ? ctx.items[entry.itemId] : undefined;
-            const unitWeight = entry.customWeight ?? compItem?.weight ?? 0;
-            const totalItemWeight = unitWeight * entry.quantity;
-            const canAttune = Boolean(compItem?.attunement) || Boolean(entry.attuned);
+        <div className="space-y-5">
+          {(
+            [
+              {
+                key: 'equipped' as const,
+                title: 'Equipped',
+                targetEquipped: true,
+                invList: equippedInventory,
+                customList: equippedCustomItems,
+                total: equippedTotalCount,
+                visible: true,
+              },
+              {
+                key: 'unequipped' as const,
+                title: 'Unequipped',
+                targetEquipped: false,
+                invList: unequippedInventory,
+                customList: unequippedCustomItems,
+                total: unequippedTotalCount,
+                visible: filter !== 'equipped',
+              },
+            ] as const
+          )
+            .filter((sec) => sec.visible && (sec.total > 0 || draggingGear !== null))
+            .map((section) => {
+              const isDropTargetSection =
+                draggingGear !== null && dragOverSection === section.key;
 
-            return (
-              <Card key={entry.id} className="rounded-[3px] p-3">
-                <div className="space-y-2.5">
-                  <div className="flex items-start justify-between gap-2">
-                    {entry.itemId ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          openEntityPreview('item', entry.itemId as string)
-                        }
-                        className="min-h-[44px] min-w-0 flex-1 rounded-[2px] text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      >
-                        <div className="truncate text-sm font-semibold text-foreground underline-offset-2 hover:underline">
-                          {entry.name}
-                        </div>
-                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                          {compItem ? (
-                            <Badge variant="item">
-                              {ITEM_TYPE_LABELS[compItem.type]}
-                            </Badge>
-                          ) : null}
-                          {compItem && compItem.rarity !== 'none' ? (
-                            <Badge variant="outline">
-                              {ITEM_RARITY_LABELS[compItem.rarity]}
-                            </Badge>
-                          ) : null}
-                          <Badge variant="secondary" className="font-mono">
-                            {formatWeight(totalItemWeight)} lb
-                          </Badge>
-                        </div>
-                      </button>
-                    ) : (
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-sm font-semibold text-foreground">
-                          {entry.name}
-                        </div>
-                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                          <Badge variant="secondary" className="font-mono">
-                            {formatWeight(totalItemWeight)} lb
-                          </Badge>
-                        </div>
-                      </div>
-                    )}
-
-                    {pendingDeleteId === entry.id ? (
-                      <div className="flex shrink-0 items-center gap-1">
-                        <Button
-                          type="button"
-                          size="sm"
-                          aria-label={`Confirm delete ${entry.name}`}
-                          onClick={() => {
-                            setPendingDeleteId(null);
-                            void api.removeInventoryItem(entry.id);
-                          }}
-                          className="fantasy-btn-danger min-h-[36px] rounded-[2px] px-2 text-[11px] font-bold"
-                        >
-                          Delete
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="secondary"
-                          aria-label={`Cancel delete ${entry.name}`}
-                          onClick={() => setPendingDeleteId(null)}
-                          className="fantasy-btn-iron min-h-[36px] rounded-[2px] px-2 text-[11px]"
-                        >
-                          Cancel
-                        </Button>
-                      </div>
-                    ) : (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`Delete ${entry.name}`}
-                        onClick={() => setPendingDeleteId(entry.id)}
-                        className="shrink-0 text-[var(--fantasy-muted)] hover:text-red-400"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
-                    )}
+              return (
+                <section
+                  key={section.key}
+                  aria-label={section.title}
+                  data-gear-section={section.key}
+                  onDragOver={(event) => {
+                    if (!draggingGear) return;
+                    event.preventDefault();
+                    if (dragOverSection !== section.key) {
+                      setDragOverSection(section.key);
+                    }
+                  }}
+                  onDrop={(event) => {
+                    if (!draggingGear) return;
+                    event.preventDefault();
+                    void commitGearDrop(draggingGear, null, null, section.targetEquipped);
+                  }}
+                  className={cn(
+                    'space-y-2.5 transition-colors',
+                    isDropTargetSection && 'rounded-[3px] ring-1 ring-[var(--fantasy-gold)]/55 ring-offset-2 ring-offset-transparent',
+                  )}
+                >
+                  {/* Flat section heading + horizontal divider line */}
+                  <div className="flex items-center gap-2.5 px-0.5">
+                    <h3 className="font-fantasy shrink-0 text-xs font-semibold uppercase tracking-widest text-[var(--fantasy-gold)]">
+                      {section.title} ({section.total})
+                    </h3>
+                    <div className="h-px flex-1 bg-[var(--fantasy-border-outer)]/75" />
                   </div>
 
-                  {/* Controls row: Equip / Attune / Quantity */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--fantasy-border-outer)]/60 pt-2">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        aria-pressed={entry.equipped}
-                        onClick={async () => {
-                          const res = await api.toggleEquipItem(entry.id);
-                          if (res && res.message) {
-                            setGearFeedback({ message: res.message, isError: !res.ok });
-                          }
-                        }}
-                        className={cn(
-                          'inline-flex min-h-[44px] items-center gap-1.5 px-2.5 py-1 text-xs transition-all touch-manipulation',
-                          entry.equipped
-                            ? 'fantasy-btn-emerald'
-                            : 'fantasy-btn-iron',
-                        )}
-                      >
-                        {entry.equipped ? (
-                          <Check className="h-3.5 w-3.5 text-emerald-300" />
-                        ) : (
-                          <Shield className="h-3.5 w-3.5" />
-                        )}
-                        <span>{entry.equipped ? 'Equipped' : 'Equip'}</span>
-                      </button>
+                  {section.total === 0 ? (
+                    <div className="rounded-[3px] border border-dashed border-[var(--fantasy-border-outer)]/70 px-3 py-4 text-center text-xs text-[var(--fantasy-muted)]">
+                      Drop an item here to {section.targetEquipped ? 'equip' : 'unequip'} it
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+                      {section.invList.map((entry, idx) => {
+                        const compItem = entry.itemId ? ctx.items[entry.itemId] : undefined;
+                        const unitWeight = entry.customWeight ?? compItem?.weight ?? 0;
+                        const totalItemWeight = unitWeight * entry.quantity;
+                        const canAttune =
+                          Boolean(compItem?.attunement) || Boolean(entry.attuned);
+                        const cardKey = `inventory:${entry.id}`;
+                        const dragItem: DragGearItem = {
+                          kind: 'inventory',
+                          id: entry.id,
+                          equipped: entry.equipped,
+                        };
+                        const isDraggingSelf =
+                          draggingGear?.kind === 'inventory' &&
+                          draggingGear.id === entry.id;
+                        const isDropTarget =
+                          dragOverCardKey === cardKey && !isDraggingSelf;
+                        const canReorderInv = Boolean(api.reorderInventoryItem);
 
-                      {canAttune ? (
-                        <button
-                          type="button"
-                          aria-pressed={Boolean(entry.attuned)}
-                          onClick={async () => {
-                            const res = await api.toggleAttuneItem(entry.id);
-                            if (res && res.message) {
-                              setGearFeedback({ message: res.message, isError: !res.ok });
-                            }
-                          }}
-                          className={cn(
-                            'inline-flex min-h-[44px] items-center gap-1.5 px-2.5 py-1 text-xs transition-all touch-manipulation',
-                            entry.attuned
-                              ? 'fantasy-btn-arcane'
-                              : 'fantasy-btn-iron',
-                          )}
-                        >
-                          <Sparkles
+                        return (
+                          <Card
+                            key={entry.id}
+                            data-gear-card-key={cardKey}
+                            draggable={canReorderInv}
+                            onDragStart={(event) => {
+                              if (!canReorderInv) return;
+                              event.dataTransfer.effectAllowed = 'move';
+                              event.dataTransfer.setData('text/plain', cardKey);
+                              setDraggingGear(dragItem);
+                            }}
+                            onDragOver={(event) => {
+                              if (!draggingGear) return;
+                              event.preventDefault();
+                              event.stopPropagation();
+                              if (dragOverCardKey !== cardKey) setDragOverCardKey(cardKey);
+                              if (dragOverSection !== section.key)
+                                setDragOverSection(section.key);
+                            }}
+                            onDrop={(event) => {
+                              if (!draggingGear) return;
+                              event.preventDefault();
+                              event.stopPropagation();
+                              void commitGearDrop(
+                                draggingGear,
+                                'inventory',
+                                entry.id,
+                                section.targetEquipped,
+                              );
+                            }}
+                            onDragEnd={clearDragState}
                             className={cn(
-                              'h-3.5 w-3.5',
-                              entry.attuned
-                                ? 'text-violet-200'
-                                : 'text-[var(--fantasy-gold)]',
+                              'rounded-[3px] p-3 transition-all',
+                              isDraggingSelf && 'opacity-50',
+                              isDropTarget &&
+                                'ring-2 ring-[var(--fantasy-gold)]/85',
                             )}
-                          />
-                          <span>{entry.attuned ? 'Attuned' : 'Attune'}</span>
-                        </button>
-                      ) : null}
-                    </div>
+                          >
+                            <div className="space-y-2.5">
+                              <div className="flex items-start justify-between gap-1.5">
+                                {canReorderInv ? (
+                                  <button
+                                    type="button"
+                                    aria-label={`Drag to reorder ${entry.name}`}
+                                    title="Drag to reorder or move between Equipped and Unequipped"
+                                    onPointerDown={(e) =>
+                                      handleHandlePointerDown(e, dragItem)
+                                    }
+                                    onPointerMove={handleHandlePointerMove}
+                                    onPointerUp={handleHandlePointerUp}
+                                    onPointerCancel={clearDragState}
+                                    className="mt-1 flex min-h-[36px] w-6 shrink-0 cursor-grab items-center justify-center rounded-[2px] text-[var(--fantasy-muted)]/75 hover:bg-white/5 hover:text-[var(--fantasy-gold)] active:cursor-grabbing touch-none"
+                                  >
+                                    <GripVertical className="h-4 w-4" />
+                                  </button>
+                                ) : null}
 
-                    {/* Quantity Stepper */}
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        aria-label={`Decrease quantity of ${entry.name}`}
-                        onClick={() =>
-                          void api.setItemQuantity(
-                            entry.id,
-                            Math.max(0, entry.quantity - 1),
-                          )
-                        }
-                        disabled={entry.quantity <= 0}
-                        className="fantasy-btn-iron flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[2px] transition-colors disabled:opacity-40 touch-manipulation"
-                      >
-                        <Minus className="h-4 w-4" />
-                      </button>
-                      <span className="min-w-[2.25rem] text-center font-mono text-sm font-bold text-foreground">
-                        {entry.quantity}
-                      </span>
-                      <button
-                        type="button"
-                        aria-label={`Increase quantity of ${entry.name}`}
-                        onClick={() =>
-                          void api.setItemQuantity(entry.id, entry.quantity + 1)
-                        }
-                        className="fantasy-btn-iron flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[2px] transition-colors touch-manipulation"
-                      >
-                        <Plus className="h-4 w-4" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </Card>
-            );
-          })}
+                                {entry.itemId ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      openEntityPreview('item', entry.itemId as string)
+                                    }
+                                    className="min-h-[44px] min-w-0 flex-1 rounded-[2px] text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                  >
+                                    <div className="truncate text-sm font-semibold text-foreground underline-offset-2 hover:underline">
+                                      {entry.name}
+                                    </div>
+                                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                      {compItem ? (
+                                        <Badge variant="item">
+                                          {ITEM_TYPE_LABELS[compItem.type]}
+                                        </Badge>
+                                      ) : null}
+                                      {compItem && compItem.rarity !== 'none' ? (
+                                        <Badge variant="outline">
+                                          {ITEM_RARITY_LABELS[compItem.rarity]}
+                                        </Badge>
+                                      ) : null}
+                                      <Badge variant="secondary" className="font-mono">
+                                        {formatWeight(totalItemWeight)} lb
+                                      </Badge>
+                                    </div>
+                                  </button>
+                                ) : (
+                                  <div className="min-w-0 flex-1">
+                                    <div className="truncate text-sm font-semibold text-foreground">
+                                      {entry.name}
+                                    </div>
+                                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                      <Badge variant="secondary" className="font-mono">
+                                        {formatWeight(totalItemWeight)} lb
+                                      </Badge>
+                                    </div>
+                                  </div>
+                                )}
 
-          {filteredCustomItems.length > 0 ? (
-            <div className="space-y-2 pt-1 md:col-span-2">
-              <h3 className="font-fantasy px-0.5 text-xs font-bold uppercase tracking-wider text-[var(--fantasy-gold)]">
-                Custom Items
-              </h3>
-              <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-                {filteredCustomItems.map((customItem) => {
-                  const customDelKey = `custom:${customItem.id}`;
-                  return (
-                    <Card key={`custom-${customItem.id}`} className="rounded-[3px] p-3">
-                      <div className="space-y-2.5">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0 space-y-1">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="truncate text-sm font-semibold text-foreground">
-                                {customItem.name}
-                              </span>
-                              <Badge variant="outline">Custom</Badge>
-                              {customItem.attuned ? (
-                                <Badge variant="default">Attuned</Badge>
-                              ) : null}
-                            </div>
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <Badge variant="item">
-                                {ITEM_TYPE_LABELS[customItem.type]}
-                              </Badge>
-                              <Badge variant="secondary" className="font-mono">
-                                {formatWeight(customItem.weight * customItem.quantity)} lb
-                              </Badge>
-                            </div>
-                            {customItem.entries.length > 0 && typeof customItem.entries[0] === 'string' ? (
-                              <p className="text-xs text-[var(--fantasy-muted)]">
-                                {customItem.entries[0]}
-                              </p>
-                            ) : null}
-                          </div>
-
-                          {api.removeCustomItem ? (
-                            pendingDeleteId === customDelKey ? (
-                              <div className="flex shrink-0 items-center gap-1">
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  aria-label={`Confirm delete ${customItem.name}`}
-                                  onClick={() => {
-                                    setPendingDeleteId(null);
-                                    void api.removeCustomItem?.(customItem.id);
-                                  }}
-                                  className="fantasy-btn-danger min-h-[36px] rounded-[2px] px-2 text-[11px] font-bold"
-                                >
-                                  Delete
-                                </Button>
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="secondary"
-                                  onClick={() => setPendingDeleteId(null)}
-                                  className="fantasy-btn-iron min-h-[36px] rounded-[2px] px-2 text-[11px]"
-                                >
-                                  Cancel
-                                </Button>
+                                {pendingDeleteId === entry.id ? (
+                                  <div className="flex shrink-0 items-center gap-1">
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      aria-label={`Confirm delete ${entry.name}`}
+                                      onClick={() => {
+                                        setPendingDeleteId(null);
+                                        void api.removeInventoryItem(entry.id);
+                                      }}
+                                      className="fantasy-btn-danger min-h-[36px] rounded-[2px] px-2 text-[11px] font-bold"
+                                    >
+                                      Delete
+                                    </Button>
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="secondary"
+                                      aria-label={`Cancel delete ${entry.name}`}
+                                      onClick={() => setPendingDeleteId(null)}
+                                      className="fantasy-btn-iron min-h-[36px] rounded-[2px] px-2 text-[11px]"
+                                    >
+                                      Cancel
+                                    </Button>
+                                  </div>
+                                ) : (
+                                  <div className="flex shrink-0 items-center gap-0.5">
+                                    {canReorderInv && section.invList.length > 1 ? (
+                                      <>
+                                        <button
+                                          type="button"
+                                          aria-label={`Move ${entry.name} up`}
+                                          disabled={idx === 0}
+                                          onClick={() =>
+                                            void handleMoveInventoryAdjacent(
+                                              section.invList,
+                                              idx,
+                                              -1,
+                                            )
+                                          }
+                                          className="flex h-8 w-7 items-center justify-center rounded-[2px] text-[var(--fantasy-muted)] hover:bg-white/5 hover:text-foreground disabled:opacity-25 touch-manipulation"
+                                        >
+                                          <ChevronUp className="h-3.5 w-3.5" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          aria-label={`Move ${entry.name} down`}
+                                          disabled={idx === section.invList.length - 1}
+                                          onClick={() =>
+                                            void handleMoveInventoryAdjacent(
+                                              section.invList,
+                                              idx,
+                                              1,
+                                            )
+                                          }
+                                          className="flex h-8 w-7 items-center justify-center rounded-[2px] text-[var(--fantasy-muted)] hover:bg-white/5 hover:text-foreground disabled:opacity-25 touch-manipulation"
+                                        >
+                                          <ChevronDown className="h-3.5 w-3.5" />
+                                        </button>
+                                      </>
+                                    ) : null}
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="icon"
+                                      aria-label={`Delete ${entry.name}`}
+                                      onClick={() => setPendingDeleteId(entry.id)}
+                                      className="shrink-0 text-[var(--fantasy-muted)] hover:text-red-400"
+                                    >
+                                      <Trash2 className="h-4 w-4" />
+                                    </Button>
+                                  </div>
+                                )}
                               </div>
-                            ) : (
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon"
-                                aria-label={`Delete ${customItem.name}`}
-                                onClick={() => setPendingDeleteId(customDelKey)}
-                                className="shrink-0 text-[var(--fantasy-muted)] hover:text-red-400"
-                              >
-                                <Trash2 className="h-4 w-4" />
-                              </Button>
-                            )
-                          ) : null}
-                        </div>
 
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--fantasy-border-outer)]/60 pt-2">
-                          {api.toggleEquipCustomItem ? (
-                            <button
-                              type="button"
-                              aria-pressed={customItem.equipped}
-                              onClick={() => void api.toggleEquipCustomItem?.(customItem.id)}
-                              className={cn(
-                                'inline-flex min-h-[40px] items-center gap-1.5 px-2.5 py-1 text-xs transition-all touch-manipulation',
-                                customItem.equipped ? 'fantasy-btn-emerald' : 'fantasy-btn-iron',
-                              )}
-                            >
-                              {customItem.equipped ? (
-                                <Check className="h-3.5 w-3.5 text-emerald-300" />
-                              ) : (
-                                <Shield className="h-3.5 w-3.5" />
-                              )}
-                              <span>{customItem.equipped ? 'Equipped' : 'Equip'}</span>
-                            </button>
-                          ) : null}
+                              {/* Controls row: Equip / Attune / Quantity */}
+                              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--fantasy-border-outer)]/60 pt-2">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    aria-pressed={entry.equipped}
+                                    onClick={async () => {
+                                      const res = await api.toggleEquipItem(entry.id);
+                                      if (res && res.message) {
+                                        setGearFeedback({
+                                          message: res.message,
+                                          isError: !res.ok,
+                                        });
+                                      }
+                                    }}
+                                    className={cn(
+                                      'inline-flex min-h-[44px] items-center gap-1.5 px-2.5 py-1 text-xs transition-all touch-manipulation',
+                                      entry.equipped
+                                        ? 'fantasy-btn-emerald'
+                                        : 'fantasy-btn-iron',
+                                    )}
+                                  >
+                                    {entry.equipped ? (
+                                      <Check className="h-3.5 w-3.5 text-emerald-300" />
+                                    ) : (
+                                      <Shield className="h-3.5 w-3.5" />
+                                    )}
+                                    <span>{entry.equipped ? 'Equipped' : 'Equip'}</span>
+                                  </button>
 
-                          {api.setCustomItemQuantity ? (
-                            <div className="flex items-center gap-1">
-                              <button
-                                type="button"
-                                aria-label={`Decrease quantity of ${customItem.name}`}
-                                disabled={customItem.quantity <= 0}
-                                onClick={() =>
-                                  void api.setCustomItemQuantity?.(
-                                    customItem.id,
-                                    Math.max(0, customItem.quantity - 1),
-                                  )
-                                }
-                                className="fantasy-btn-iron flex min-h-[40px] min-w-[40px] items-center justify-center rounded-[2px] disabled:opacity-40 touch-manipulation"
-                              >
-                                <Minus className="h-3.5 w-3.5" />
-                              </button>
-                              <span className="min-w-[2rem] text-center font-mono text-sm font-bold text-foreground">
-                                {customItem.quantity}
-                              </span>
-                              <button
-                                type="button"
-                                aria-label={`Increase quantity of ${customItem.name}`}
-                                onClick={() =>
-                                  void api.setCustomItemQuantity?.(
-                                    customItem.id,
-                                    customItem.quantity + 1,
-                                  )
-                                }
-                                className="fantasy-btn-iron flex min-h-[40px] min-w-[40px] items-center justify-center rounded-[2px] touch-manipulation"
-                              >
-                                <Plus className="h-3.5 w-3.5" />
-                              </button>
+                                  {canAttune ? (
+                                    <button
+                                      type="button"
+                                      aria-pressed={Boolean(entry.attuned)}
+                                      onClick={async () => {
+                                        const res = await api.toggleAttuneItem(entry.id);
+                                        if (res && res.message) {
+                                          setGearFeedback({
+                                            message: res.message,
+                                            isError: !res.ok,
+                                          });
+                                        }
+                                      }}
+                                      className={cn(
+                                        'inline-flex min-h-[44px] items-center gap-1.5 px-2.5 py-1 text-xs transition-all touch-manipulation',
+                                        entry.attuned
+                                          ? 'fantasy-btn-arcane'
+                                          : 'fantasy-btn-iron',
+                                      )}
+                                    >
+                                      <Sparkles
+                                        className={cn(
+                                          'h-3.5 w-3.5',
+                                          entry.attuned
+                                            ? 'text-violet-200'
+                                            : 'text-[var(--fantasy-gold)]',
+                                        )}
+                                      />
+                                      <span>{entry.attuned ? 'Attuned' : 'Attune'}</span>
+                                    </button>
+                                  ) : null}
+                                </div>
+
+                                {/* Quantity Stepper */}
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    aria-label={`Decrease quantity of ${entry.name}`}
+                                    onClick={() =>
+                                      void api.setItemQuantity(
+                                        entry.id,
+                                        Math.max(0, entry.quantity - 1),
+                                      )
+                                    }
+                                    disabled={entry.quantity <= 0}
+                                    className="fantasy-btn-iron flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[2px] transition-colors disabled:opacity-40 touch-manipulation"
+                                  >
+                                    <Minus className="h-4 w-4" />
+                                  </button>
+                                  <span className="min-w-[2.25rem] text-center font-mono text-sm font-bold text-foreground">
+                                    {entry.quantity}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    aria-label={`Increase quantity of ${entry.name}`}
+                                    onClick={() =>
+                                      void api.setItemQuantity(
+                                        entry.id,
+                                        entry.quantity + 1,
+                                      )
+                                    }
+                                    className="fantasy-btn-iron flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[2px] transition-colors touch-manipulation"
+                                  >
+                                    <Plus className="h-4 w-4" />
+                                  </button>
+                                </div>
+                              </div>
                             </div>
-                          ) : null}
-                        </div>
-                      </div>
-                    </Card>
-                  );
-                })}
-              </div>
-            </div>
-          ) : null}
+                          </Card>
+                        );
+                      })}
+
+                      {section.customList.map((customItem, idx) => {
+                        const customDelKey = `custom:${customItem.id}`;
+                        const cardKey = `custom:${customItem.id}`;
+                        const dragItem: DragGearItem = {
+                          kind: 'custom',
+                          id: customItem.id,
+                          equipped: customItem.equipped,
+                        };
+                        const isDraggingSelf =
+                          draggingGear?.kind === 'custom' &&
+                          draggingGear.id === customItem.id;
+                        const isDropTarget =
+                          dragOverCardKey === cardKey && !isDraggingSelf;
+                        const canReorderCustom = Boolean(api.reorderCustomItem);
+
+                        return (
+                          <Card
+                            key={`custom-${customItem.id}`}
+                            data-gear-card-key={cardKey}
+                            draggable={canReorderCustom}
+                            onDragStart={(event) => {
+                              if (!canReorderCustom) return;
+                              event.dataTransfer.effectAllowed = 'move';
+                              event.dataTransfer.setData('text/plain', cardKey);
+                              setDraggingGear(dragItem);
+                            }}
+                            onDragOver={(event) => {
+                              if (!draggingGear) return;
+                              event.preventDefault();
+                              event.stopPropagation();
+                              if (dragOverCardKey !== cardKey) setDragOverCardKey(cardKey);
+                              if (dragOverSection !== section.key)
+                                setDragOverSection(section.key);
+                            }}
+                            onDrop={(event) => {
+                              if (!draggingGear) return;
+                              event.preventDefault();
+                              event.stopPropagation();
+                              void commitGearDrop(
+                                draggingGear,
+                                'custom',
+                                customItem.id,
+                                section.targetEquipped,
+                              );
+                            }}
+                            onDragEnd={clearDragState}
+                            className={cn(
+                              'rounded-[3px] p-3 transition-all',
+                              isDraggingSelf && 'opacity-50',
+                              isDropTarget &&
+                                'ring-2 ring-[var(--fantasy-gold)]/85',
+                            )}
+                          >
+                            <div className="space-y-2.5">
+                              <div className="flex items-start justify-between gap-1.5">
+                                {canReorderCustom ? (
+                                  <button
+                                    type="button"
+                                    aria-label={`Drag to reorder ${customItem.name}`}
+                                    title="Drag to reorder or move between Equipped and Unequipped"
+                                    onPointerDown={(e) =>
+                                      handleHandlePointerDown(e, dragItem)
+                                    }
+                                    onPointerMove={handleHandlePointerMove}
+                                    onPointerUp={handleHandlePointerUp}
+                                    onPointerCancel={clearDragState}
+                                    className="mt-1 flex min-h-[36px] w-6 shrink-0 cursor-grab items-center justify-center rounded-[2px] text-[var(--fantasy-muted)]/75 hover:bg-white/5 hover:text-[var(--fantasy-gold)] active:cursor-grabbing touch-none"
+                                  >
+                                    <GripVertical className="h-4 w-4" />
+                                  </button>
+                                ) : null}
+
+                                <div className="min-w-0 flex-1 space-y-1">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="truncate text-sm font-semibold text-foreground">
+                                      {customItem.name}
+                                    </span>
+                                    <Badge variant="outline">Custom</Badge>
+                                    {customItem.attuned ? (
+                                      <Badge variant="default">Attuned</Badge>
+                                    ) : null}
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <Badge variant="item">
+                                      {ITEM_TYPE_LABELS[customItem.type]}
+                                    </Badge>
+                                    <Badge variant="secondary" className="font-mono">
+                                      {formatWeight(customItem.weight * customItem.quantity)}{' '}
+                                      lb
+                                    </Badge>
+                                  </div>
+                                  {customItem.entries.length > 0 &&
+                                  typeof customItem.entries[0] === 'string' ? (
+                                    <p className="text-xs text-[var(--fantasy-muted)]">
+                                      {customItem.entries[0]}
+                                    </p>
+                                  ) : null}
+                                </div>
+
+                                {api.removeCustomItem ? (
+                                  pendingDeleteId === customDelKey ? (
+                                    <div className="flex shrink-0 items-center gap-1">
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        aria-label={`Confirm delete ${customItem.name}`}
+                                        onClick={() => {
+                                          setPendingDeleteId(null);
+                                          void api.removeCustomItem?.(customItem.id);
+                                        }}
+                                        className="fantasy-btn-danger min-h-[36px] rounded-[2px] px-2 text-[11px] font-bold"
+                                      >
+                                        Delete
+                                      </Button>
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="secondary"
+                                        onClick={() => setPendingDeleteId(null)}
+                                        className="fantasy-btn-iron min-h-[36px] rounded-[2px] px-2 text-[11px]"
+                                      >
+                                        Cancel
+                                      </Button>
+                                    </div>
+                                  ) : (
+                                    <div className="flex shrink-0 items-center gap-0.5">
+                                      {canReorderCustom && section.customList.length > 1 ? (
+                                        <>
+                                          <button
+                                            type="button"
+                                            aria-label={`Move ${customItem.name} up`}
+                                            disabled={idx === 0}
+                                            onClick={() =>
+                                              void handleMoveCustomAdjacent(
+                                                section.customList,
+                                                idx,
+                                                -1,
+                                              )
+                                            }
+                                            className="flex h-8 w-7 items-center justify-center rounded-[2px] text-[var(--fantasy-muted)] hover:bg-white/5 hover:text-foreground disabled:opacity-25 touch-manipulation"
+                                          >
+                                            <ChevronUp className="h-3.5 w-3.5" />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            aria-label={`Move ${customItem.name} down`}
+                                            disabled={idx === section.customList.length - 1}
+                                            onClick={() =>
+                                              void handleMoveCustomAdjacent(
+                                                section.customList,
+                                                idx,
+                                                1,
+                                              )
+                                            }
+                                            className="flex h-8 w-7 items-center justify-center rounded-[2px] text-[var(--fantasy-muted)] hover:bg-white/5 hover:text-foreground disabled:opacity-25 touch-manipulation"
+                                          >
+                                            <ChevronDown className="h-3.5 w-3.5" />
+                                          </button>
+                                        </>
+                                      ) : null}
+                                      <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="icon"
+                                        aria-label={`Delete ${customItem.name}`}
+                                        onClick={() => setPendingDeleteId(customDelKey)}
+                                        className="shrink-0 text-[var(--fantasy-muted)] hover:text-red-400"
+                                      >
+                                        <Trash2 className="h-4 w-4" />
+                                      </Button>
+                                    </div>
+                                  )
+                                ) : null}
+                              </div>
+
+                              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--fantasy-border-outer)]/60 pt-2">
+                                {api.toggleEquipCustomItem ? (
+                                  <button
+                                    type="button"
+                                    aria-pressed={customItem.equipped}
+                                    onClick={() =>
+                                      void api.toggleEquipCustomItem?.(customItem.id)
+                                    }
+                                    className={cn(
+                                      'inline-flex min-h-[40px] items-center gap-1.5 px-2.5 py-1 text-xs transition-all touch-manipulation',
+                                      customItem.equipped
+                                        ? 'fantasy-btn-emerald'
+                                        : 'fantasy-btn-iron',
+                                    )}
+                                  >
+                                    {customItem.equipped ? (
+                                      <Check className="h-3.5 w-3.5 text-emerald-300" />
+                                    ) : (
+                                      <Shield className="h-3.5 w-3.5" />
+                                    )}
+                                    <span>
+                                      {customItem.equipped ? 'Equipped' : 'Equip'}
+                                    </span>
+                                  </button>
+                                ) : null}
+
+                                {api.setCustomItemQuantity ? (
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      aria-label={`Decrease quantity of ${customItem.name}`}
+                                      disabled={customItem.quantity <= 0}
+                                      onClick={() =>
+                                        void api.setCustomItemQuantity?.(
+                                          customItem.id,
+                                          Math.max(0, customItem.quantity - 1),
+                                        )
+                                      }
+                                      className="fantasy-btn-iron flex min-h-[40px] min-w-[40px] items-center justify-center rounded-[2px] disabled:opacity-40 touch-manipulation"
+                                    >
+                                      <Minus className="h-3.5 w-3.5" />
+                                    </button>
+                                    <span className="min-w-[2rem] text-center font-mono text-sm font-bold text-foreground">
+                                      {customItem.quantity}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      aria-label={`Increase quantity of ${customItem.name}`}
+                                      onClick={() =>
+                                        void api.setCustomItemQuantity?.(
+                                          customItem.id,
+                                          customItem.quantity + 1,
+                                        )
+                                      }
+                                      className="fantasy-btn-iron flex min-h-[40px] min-w-[40px] items-center justify-center rounded-[2px] touch-manipulation"
+                                    >
+                                      <Plus className="h-3.5 w-3.5" />
+                                    </button>
+                                  </div>
+                                ) : null}
+                              </div>
+                            </div>
+                          </Card>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              );
+            })}
         </div>
       )}
 
