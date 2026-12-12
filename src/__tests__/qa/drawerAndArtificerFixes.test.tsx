@@ -1,8 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ThemeSettingsSheet } from '@/components/layout/ThemeSettingsSheet';
 import { Drawer, DrawerContent } from '@/components/ui/drawer';
+import { DEFAULT_THEME_CONFIG } from '@/theme/themeConfig';
 import type {
   CharacterRecord,
   CompendiumClass,
@@ -401,28 +403,111 @@ function makeArtificerFixture(): {
 }
 
 describe('Vaul drawer grey-bleed fix & desktop centered modals', () => {
-  it('disables Vaul ::after overscroll extension in src/index.css', () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it('disables Vaul ::after overscroll extension and defines desktop modal transition in src/index.css', () => {
     const cssPath = path.resolve(process.cwd(), 'src/index.css');
     const css = fs.readFileSync(cssPath, 'utf8');
     expect(css).toContain('[data-vaul-drawer]::after');
     expect(css).toContain('content: none !important;');
     expect(css).toContain('display: none !important;');
+    expect(css).toContain('@keyframes rpgModalIn');
+    expect(css).toContain("[data-vaul-drawer][data-drawer-centered='true'][data-state='open']");
   });
 
-  it('centers DrawerContent on desktop when desktopCenter is enabled and clips corners cleanly', () => {
-    render(
+  it('centers bottom-direction DrawerContent on desktop by default and keeps top dropdowns anchored unless opted in', () => {
+    const { unmount } = render(
       <Drawer open onOpenChange={() => {}}>
-        <DrawerContent desktopCenter>
+        <DrawerContent>
           <div>Centered Modal Body</div>
         </DrawerContent>
       </Drawer>,
     );
-    const dialog = screen.getByRole('dialog');
-    expect(dialog.getAttribute('data-drawer-centered')).toBe('true');
-    expect(dialog.className).toContain('overflow-hidden');
-    expect(dialog.className).toContain('md:inset-0');
-    expect(dialog.className).toContain('md:m-auto');
-    expect(dialog.className).toContain('md:h-fit');
+    const bottomModal = screen.getByRole('dialog');
+    expect(bottomModal.getAttribute('data-drawer-centered')).toBe('true');
+    expect(bottomModal.className).toContain('overflow-hidden');
+    expect(bottomModal.className).toContain('md:inset-0');
+    expect(bottomModal.className).toContain('md:m-auto');
+    expect(bottomModal.className).toContain('md:h-fit');
+    unmount();
+
+    const { unmount: unmountTop } = render(
+      <Drawer direction="top" open onOpenChange={() => {}}>
+        <DrawerContent>
+          <div>Top Switcher Dropdown</div>
+        </DrawerContent>
+      </Drawer>,
+    );
+    const topDropdown = screen.getByRole('dialog');
+    expect(topDropdown.getAttribute('data-drawer-direction')).toBe('top');
+    expect(topDropdown.getAttribute('data-drawer-centered')).toBeNull();
+    unmountTop();
+
+    render(
+      <Drawer direction="top" open onOpenChange={() => {}}>
+        <DrawerContent desktopCenter>
+          <div>Top Mobile / Centered Desktop Dialog</div>
+        </DrawerContent>
+      </Drawer>,
+    );
+    const hybridDialog = screen.getByRole('dialog');
+    expect(hybridDialog.getAttribute('data-drawer-direction')).toBe('top');
+    expect(hybridDialog.getAttribute('data-drawer-centered')).toBe('true');
+    expect(hybridDialog.className).toContain('md:inset-0');
+  });
+
+  it('anchors ThemeSettingsSheet to top on mobile and right on desktop for spatial flow + live preview', () => {
+    const originalMatchMedia = window.matchMedia;
+    const mockMatchMedia = (matches: boolean): void => {
+      Object.defineProperty(window, 'matchMedia', {
+        writable: true,
+        configurable: true,
+        value: vi.fn().mockImplementation((query: string) => ({
+          matches,
+          media: query,
+          onchange: null,
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+          addListener: vi.fn(),
+          removeListener: vi.fn(),
+          dispatchEvent: vi.fn(),
+        })),
+      });
+    };
+
+    try {
+      mockMatchMedia(false);
+      const { unmount } = render(
+        <ThemeSettingsSheet
+          open={true}
+          onOpenChange={() => {}}
+          config={DEFAULT_THEME_CONFIG}
+          onChange={() => {}}
+        />,
+      );
+      expect(screen.getByRole('dialog').getAttribute('data-drawer-direction')).toBe('top');
+      unmount();
+
+      mockMatchMedia(true);
+      render(
+        <ThemeSettingsSheet
+          open={true}
+          onOpenChange={() => {}}
+          config={DEFAULT_THEME_CONFIG}
+          onChange={() => {}}
+        />,
+      );
+      expect(screen.getByRole('dialog').getAttribute('data-drawer-direction')).toBe('right');
+    } finally {
+      Object.defineProperty(window, 'matchMedia', {
+        writable: true,
+        configurable: true,
+        value: originalMatchMedia,
+      });
+    }
   });
 });
 

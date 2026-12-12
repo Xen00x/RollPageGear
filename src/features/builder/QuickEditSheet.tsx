@@ -2021,7 +2021,7 @@ export function QuickEditSheet({
 
   return (
     <Drawer open={open} onOpenChange={onOpenChange}>
-      <DrawerContent className="h-[90dvh]">
+      <DrawerContent className="h-[90dvh] md:h-[84dvh] md:max-h-[84dvh]">
         <DrawerHeader>
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0 space-y-1">

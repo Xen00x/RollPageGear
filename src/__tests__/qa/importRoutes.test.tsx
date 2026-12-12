@@ -17,6 +17,9 @@ it.each(['Sheet', 'Actions', 'Spells', 'Gear'])('offers both import formats from
   render(<App />);
   fireEvent.click(screen.getByRole('tab', { name: tab }));
   fireEvent.click(await screen.findByRole('button', { name: 'Import Character' }));
+  const importDialog = await screen.findByRole('dialog');
+  expect(importDialog.getAttribute('data-drawer-direction')).toBe('top');
+  expect(importDialog.getAttribute('data-drawer-centered')).toBe('true');
   expect(screen.getByRole('button', { name: /RollPageGear Backup/ })).toBeVisible();
   expect(screen.getByRole('button', { name: /External Sheet \/ AI Import/ })).toBeVisible();
 });

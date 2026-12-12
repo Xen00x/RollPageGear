@@ -1674,7 +1674,7 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
           if (!open) setUpcastPickerSpell(null);
         }}
       >
-        <DrawerContent>
+        <DrawerContent className="md:max-w-lg">
           <DrawerHeader>
             <div className="flex items-start justify-between gap-3">
               <div className="space-y-1">
@@ -1821,6 +1821,7 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
             </div>
           </DrawerHeader>
           <form
+            className="flex min-h-0 flex-1 flex-col"
             onSubmit={async (e) => {
               e.preventDefault();
               const trimmed = customSpellName.trim();

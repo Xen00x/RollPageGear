@@ -17,6 +17,7 @@ import { type RollHistoryRecord } from '@/db/schemas';
 import { userDb } from '@/db/userDb';
 import { type AdvantageMode, type DiceRollResult } from '@/features/dice/diceEngine';
 import { useRollStore } from '@/features/dice/rollStore';
+import { useIsDesktopViewport } from '@/hooks/useIsDesktopViewport';
 import { cn } from '@/lib/utils';
 
 const QUICK_DICE = [4, 6, 8, 10, 12, 20, 100] as const;
@@ -91,33 +92,6 @@ function SpotlightBreakdown({ roll }: { roll: DiceRollResult }): React.JSX.Eleme
       ) : null}
     </div>
   );
-}
-
-function useIsDesktopViewport(): boolean {
-  const [isDesktop, setIsDesktop] = React.useState<boolean>(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-      return false;
-    }
-    return window.matchMedia('(min-width: 768px)').matches;
-  });
-
-  React.useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-      return;
-    }
-    const mq = window.matchMedia('(min-width: 768px)');
-    const onChange = (event: MediaQueryListEvent): void => {
-      setIsDesktop(event.matches);
-    };
-    setIsDesktop(mq.matches);
-    if (typeof mq.addEventListener === 'function') {
-      mq.addEventListener('change', onChange);
-      return () => mq.removeEventListener('change', onChange);
-    }
-    return undefined;
-  }, []);
-
-  return isDesktop;
 }
 
 export function DiceTraySheet(): React.JSX.Element {

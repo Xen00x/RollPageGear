@@ -111,7 +111,10 @@ export function QuickSearchSheet({
 
   return (
     <Drawer direction="top" open={open} onOpenChange={onOpenChange}>
-      <DrawerContent desktopCenter className="md:max-w-2xl">
+      <DrawerContent
+        desktopCenter
+        className="md:top-[12vh] md:bottom-auto md:my-0 md:max-h-[76dvh] md:max-w-2xl"
+      >
         <DrawerHeader>
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">

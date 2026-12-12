@@ -470,8 +470,8 @@ export function BackupSheet({
     parsedBackup && parsedBackup.ok ? parsedBackup.characters.length : 0;
 
   return (
-    <Drawer open={open} onOpenChange={onOpenChange}>
-      <DrawerContent className="h-[90dvh]">
+    <Drawer direction="top" open={open} onOpenChange={onOpenChange}>
+      <DrawerContent desktopCenter className="h-[88dvh] md:h-[84dvh] md:max-h-[84dvh]">
         <DrawerHeader>
           <div className="flex items-start justify-between gap-3">
             <div className="space-y-1">

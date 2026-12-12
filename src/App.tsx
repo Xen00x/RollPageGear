@@ -1,5 +1,7 @@
 import * as React from 'react';
+import { HardDriveDownload, X } from 'lucide-react';
 import { AppShell, type CharacterHeaderSummary } from '@/components/layout/AppShell';
+import { Button } from '@/components/ui/button';
 import { compendiumClient } from '@/db/compendiumClient';
 import type { CharacterRecord } from '@/db/schemas';
 import { CompendiumShellView } from '@/features/compendium/CompendiumShellView';
@@ -350,13 +352,31 @@ export function App(): React.JSX.Element {
         ) : null}
       </React.Suspense>
 
-      <Drawer open={importMenu} onOpenChange={setImportMenuOpen}>
-        <DrawerContent>
+      <Drawer direction="top" open={importMenu} onOpenChange={setImportMenuOpen}>
+        <DrawerContent desktopCenter className="md:max-w-lg">
           <DrawerHeader>
-            <DrawerTitle>Import Character</DrawerTitle>
-            <DrawerDescription>Choose your file format.</DrawerDescription>
+            <div className="flex items-start justify-between gap-2">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <HardDriveDownload className="h-5 w-5 text-[var(--fantasy-gold)]" />
+                  <DrawerTitle>Import Character</DrawerTitle>
+                </div>
+                <DrawerDescription>Choose your file format.</DrawerDescription>
+              </div>
+              <DrawerClose asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Close Import Character"
+                  className="shrink-0 text-[var(--fantasy-muted)] hover:text-foreground"
+                >
+                  <X className="h-5 w-5" />
+                </Button>
+              </DrawerClose>
+            </div>
           </DrawerHeader>
-          <DrawerBody className="space-y-2.5 pb-6">
+          <DrawerBody className="space-y-2.5 pb-4">
             <button
               type="button"
               className="fantasy-btn-iron flex min-h-[56px] w-full flex-col items-start gap-0.5 rounded-[2px] px-3.5 py-3 text-left"

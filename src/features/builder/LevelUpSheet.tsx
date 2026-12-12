@@ -1329,7 +1329,7 @@ export function LevelUpSheet({
   if (!character || !sheet) {
     return (
       <Drawer open={open} onOpenChange={onOpenChange}>
-        <DrawerContent className="h-[90dvh]">
+        <DrawerContent className="md:max-w-md">
           {renderHeader('Level Up', 'No character selected')}
           <DrawerBody className="flex flex-col items-center justify-center text-center">
             <p className="text-sm text-muted-foreground">
@@ -1351,7 +1351,7 @@ export function LevelUpSheet({
   if (sheet.totalLevel >= 20) {
     return (
       <Drawer open={open} onOpenChange={onOpenChange}>
-        <DrawerContent className="h-[90dvh]">
+        <DrawerContent className="md:max-w-md">
           {renderHeader(
             'Maximum Level',
             `${character.name} has already reached level 20`,
@@ -1379,7 +1379,7 @@ export function LevelUpSheet({
 
   return (
     <Drawer open={open} onOpenChange={onOpenChange}>
-      <DrawerContent className="h-[90dvh]">
+      <DrawerContent className="h-[90dvh] md:h-[84dvh] md:max-h-[84dvh]">
         {renderHeader(
           `Level Up: ${character.name}`,
           `Level ${sheet.totalLevel} → ${sheet.totalLevel + 1}`,

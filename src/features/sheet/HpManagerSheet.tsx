@@ -159,7 +159,7 @@ export function HpManagerSheet({
 
   return (
     <Drawer open={open} onOpenChange={onOpenChange}>
-      <DrawerContent>
+      <DrawerContent className="md:max-w-lg">
         <DrawerHeader>
           <div className="flex items-start justify-between gap-3">
             <div className="space-y-1">

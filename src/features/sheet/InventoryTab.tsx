@@ -918,7 +918,10 @@ export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
             </div>
           </DrawerHeader>
 
-          <form onSubmit={(e) => void handleSaveCurrency(e)}>
+          <form
+            className="flex min-h-0 flex-1 flex-col"
+            onSubmit={(e) => void handleSaveCurrency(e)}
+          >
             <DrawerBody className="space-y-3">
               <div
                 role="group"
@@ -1004,7 +1007,7 @@ export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
 
       {/* Item Picker Vaul Drawer */}
       <Drawer open={isPickerOpen} onOpenChange={setIsPickerOpen}>
-        <DrawerContent>
+        <DrawerContent className="h-[85dvh] md:h-[76dvh] md:max-h-[76dvh]">
           <DrawerHeader>
             <div className="flex items-start justify-between gap-3">
               <div className="space-y-1">
@@ -1168,7 +1171,10 @@ export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
             </div>
           </DrawerHeader>
 
-          <form onSubmit={(e) => void handleCreateCustomItem(e)}>
+          <form
+            className="flex min-h-0 flex-1 flex-col"
+            onSubmit={(e) => void handleCreateCustomItem(e)}
+          >
             <DrawerBody className="space-y-3">
               <label className="block space-y-1">
                 <span className="text-xs font-semibold uppercase tracking-wider text-[var(--fantasy-muted)]">

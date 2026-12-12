@@ -11,6 +11,7 @@ import {
   DrawerTitle,
 } from '@/components/ui/drawer';
 import { Button } from '@/components/ui/button';
+import { useIsDesktopViewport } from '@/hooks/useIsDesktopViewport';
 import { cn } from '@/lib/utils';
 import {
   THEME_ACCENTS,
@@ -225,9 +226,17 @@ export function ThemeSettingsSheet({
     applyAndPersist({ ...config, border });
   };
 
+  const isDesktop = useIsDesktopViewport();
+  const drawerDirection = isDesktop ? 'right' : 'top';
+
   return (
-    <Drawer open={open} onOpenChange={onOpenChange}>
-      <DrawerContent>
+    <Drawer
+      key={drawerDirection}
+      direction={drawerDirection}
+      open={open}
+      onOpenChange={onOpenChange}
+    >
+      <DrawerContent overlayClassName="md:bg-black/35 md:backdrop-blur-none">
         <DrawerHeader>
           <div className="flex items-start justify-between gap-2">
             <div>

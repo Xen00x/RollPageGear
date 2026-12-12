@@ -1176,7 +1176,7 @@ export function CharacterWizardSheet({
 
   return (
     <Drawer open={open} onOpenChange={onOpenChange}>
-      <DrawerContent className="h-[92dvh] max-h-[92dvh]">
+      <DrawerContent className="h-[92dvh] max-h-[92dvh] md:h-[86dvh] md:max-h-[86dvh] md:max-w-3xl">
         <DrawerHeader className="space-y-2.5 pb-3">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0 space-y-0.5">

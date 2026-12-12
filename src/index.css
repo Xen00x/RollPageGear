@@ -698,6 +698,43 @@
   width: 0 !important;
 }
 
+/* Smooth in-place modal transition on desktop for centered dialogs (avoids flying up from bottom edge) */
+@keyframes rpgModalIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes rpgModalOut {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.985);
+  }
+}
+
+@media (min-width: 768px) {
+  [data-vaul-drawer][data-drawer-centered='true'][data-state='open'] {
+    animation-name: rpgModalIn !important;
+    animation-duration: 0.2s !important;
+    animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1) !important;
+  }
+
+  [data-vaul-drawer][data-drawer-centered='true'][data-state='closed'] {
+    animation-name: rpgModalOut !important;
+    animation-duration: 0.15s !important;
+    animation-timing-function: cubic-bezier(0.4, 0, 1, 1) !important;
+  }
+}
+
 /* Subtle dark-fantasy scrollbars for PC / mouse / trackpad browsers */
 @media (pointer: fine) {
   * {

@@ -327,7 +327,7 @@ export function AiImportSheet({
 
   return (
     <Drawer open={open} onOpenChange={onOpenChange}>
-      <DrawerContent className="h-[92dvh] max-h-[92dvh]">
+      <DrawerContent className="h-[92dvh] max-h-[92dvh] md:h-[84dvh] md:max-h-[84dvh]">
         <DrawerHeader>
           <div className="flex items-start justify-between gap-3">
             <div className="space-y-1">
