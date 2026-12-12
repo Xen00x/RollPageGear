@@ -175,7 +175,7 @@ export function resolvePendingChoices(
     });
   }
 
-  // 2. Edition-specific Ability Bonuses (2024 background vs 2014 Tasha vs 2014 flexible species)
+  // 2. Edition-specific Ability Bonuses (2024 background vs 2014 flexible origin vs 2014 flexible species)
   if (character.edition === '2024') {
     if (character.choices.backgroundId) {
       const key = 'background:ability';

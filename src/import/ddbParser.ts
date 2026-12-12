@@ -437,7 +437,7 @@ function processDdbModifier(
 ): void {
   if (!isRecord(mod)) return;
   // Note: in D&D Beyond v5 JSON, `data.modifiers[group]` contains only active modifiers on the character;
-  // `isGranted: false` indicates a player-selected choice (ASIs, skills, expertise, Tasha bonuses) rather than disabled.
+  // `isGranted: false` indicates a player-selected choice (ASIs, skills, expertise, flexible ability bonuses) rather than disabled.
 
   const modType = getString(mod.type)?.toLowerCase();
   const rawSubType = getString(mod.subType)?.toLowerCase();

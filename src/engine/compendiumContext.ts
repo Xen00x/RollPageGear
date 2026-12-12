@@ -192,7 +192,7 @@ export async function loadCompendiumContext(
 
   const resolvedSpellsRecord = toRecord(spellRows);
 
-  // Resolve SRD <-> Full-Compendium aliased spell IDs (e.g. hideous-laughter_phb <-> tashas-hideous-laughter_phb)
+  // Resolve SRD <-> Full-Compendium aliased spell IDs (e.g. hideous-laughter_phb <-> <name>s-hideous-laughter_phb)
   // and any name-based subclass bonusSpells (e.g. "heroism", "branding smite")
   const missingDirectSpellIds = spellIds.filter(
     (id) => !resolvedSpellsRecord[id] && !rawBonusSpellRefs.includes(id),

@@ -57,7 +57,7 @@ function serializeMapToTokens(
 
 /**
  * Mobile touch-friendly widget (>= 44px touch targets) for allocating ability score bonuses
- * such as 2024 Background (+2/+1 or +1/+1/+1), Tasha rules, or ASI (+2 / +1/+1).
+ * such as 2024 Background (+2/+1 or +1/+1/+1), 2014 flexible origin rules, or ASI (+2 / +1/+1).
  */
 export function AbilityAllocationControl({
   tokens,

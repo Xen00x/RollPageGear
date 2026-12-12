@@ -650,7 +650,7 @@ function matchEntitySlot(
     if (baseFeat !== qLower) exactAll = findExactMatches(summaries, baseFeat);
   }
 
-  // SRD <-> Named-wizard spell alias fallback (e.g. "Tasha's Hideous Laughter" -> "Hideous Laughter")
+  // SRD <-> Named-prefix spell alias fallback (e.g. "Wizard's Hideous Laughter" -> "Hideous Laughter")
   if (exactAll.length === 0 && entityType === 'spell') {
     const stripped = stripPossessiveDisplayName(trimmed);
     if (stripped) {

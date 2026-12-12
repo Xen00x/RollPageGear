@@ -34,7 +34,7 @@ function splitEntityId(id: string): { base: string; sourceSuffix: string } {
 
 /**
  * Strips leading possessive name prefix from a display name for fallback matching
- * (e.g. "Tasha's Hideous Laughter" -> "hideous laughter").
+ * (e.g. "Wizard's Hideous Laughter" -> "hideous laughter").
  */
 export function stripPossessiveDisplayName(name: string): string | null {
   const trimmed = name.trim();

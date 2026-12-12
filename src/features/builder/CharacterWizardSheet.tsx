@@ -1962,7 +1962,7 @@ export function CharacterWizardSheet({
                   />
                 )}
 
-              {/* 2014 Tasha Ability Bonus Allocation */}
+              {/* 2014 Flexible Origin Ability Bonus Allocation */}
               {draft.edition === '2014' && draft.useTashaAbilityRules && (
                 <AbilityAllocationControl
                   tokens={draft.selections['tasha:ability'] ?? []}
