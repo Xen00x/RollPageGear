@@ -992,7 +992,7 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
         </div>
       ) : null}
 
-      {/* Unified Spellbook Frame: 3 Mode Tabs + Per-Class Quotas + Item Spells */}
+      {/* Unified Spellbook Frame: 3 Mode Tabs + Flat Divided Quota Columns + Item Spells */}
       <section aria-label="Spellbook" className="space-y-2">
         <div className="flex items-center justify-between gap-2 px-0.5">
           <div className="flex items-center gap-2">
@@ -1000,6 +1000,14 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
             <h3 className="font-fantasy text-xs font-semibold uppercase tracking-widest text-[var(--fantasy-gold)]">
               Spellbook
             </h3>
+            {spellQuota && spellQuota.perClass.length === 1 && spellQuota.perClass[0] ? (
+              <span className="font-fantasy text-[11px] font-medium tracking-wider text-[var(--fantasy-muted)]">
+                · {spellQuota.perClass[0].className} {spellQuota.perClass[0].level}
+                {spellQuota.perClass[0].maxSpellLevel > 0
+                  ? ` (Max Lv. ${spellQuota.perClass[0].maxSpellLevel})`
+                  : ''}
+              </span>
+            ) : null}
           </div>
           {spellQuota &&
           (mode === 'class' ||
@@ -1076,7 +1084,7 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
             </button>
           </div>
 
-          {/* Per-Class Quota Rows (Cantrips · Prepared · Spellbook/Known) */}
+          {/* Per-Class Quota Columns (flat typography separated by vertical hairline dividers — no nested boxes) */}
           {spellQuota && spellQuota.perClass.length > 0 ? (
             <div className="divide-y divide-[var(--fantasy-border-outer)]/45">
               {spellQuota.perClass.map((clsQ) => {
@@ -1093,74 +1101,78 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                   : clsQ.model === 'known'
                     ? clsQ.maxPreparedOrKnown
                     : null;
+
+                const statCols: Array<{ label: string; value: string; over?: boolean }> = [];
+                if (cantripMax > 0) {
+                  statCols.push({
+                    label: 'Cantrips',
+                    value: isSingleClass
+                      ? `${spellQuota.currentCantrips} / ${cantripMax}`
+                      : String(cantripMax),
+                    over: isSingleClass && spellQuota.currentCantrips > cantripMax,
+                  });
+                }
+                if (prepMax !== null) {
+                  statCols.push({
+                    label: clsQ.model === 'known' ? 'Known' : 'Prepared',
+                    value: isSingleClass
+                      ? `${spellQuota.currentPreparedLeveled} / ${prepMax}`
+                      : String(prepMax),
+                    over: isSingleClass && spellQuota.currentPreparedLeveled > prepMax,
+                  });
+                }
+                if (isClsWizard) {
+                  statCols.push({
+                    label: 'Known',
+                    value: isSingleClass
+                      ? String(spellQuota.currentKnownLeveled)
+                      : `${clsQ.spellbookExpectedSize ?? 6}+`,
+                  });
+                } else if (knownMax !== null && clsQ.model !== 'known') {
+                  statCols.push({
+                    label: 'Known',
+                    value: isSingleClass
+                      ? `${spellQuota.currentKnownLeveled} / ${knownMax}`
+                      : String(knownMax),
+                    over: isSingleClass && spellQuota.currentKnownLeveled > knownMax,
+                  });
+                }
+
+                if (statCols.length === 0) return null;
+
                 return (
-                  <div
-                    key={clsQ.classId}
-                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
-                  >
-                    <div className="flex items-center gap-1.5 font-mono text-[11px] font-semibold text-[var(--fantasy-gold)]">
-                      <span>
+                  <div key={clsQ.classId} className="px-2 py-2.5">
+                    {!isSingleClass ? (
+                      <div className="font-fantasy mb-2 px-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--fantasy-muted)]">
                         {clsQ.className} {clsQ.level}
-                      </span>
-                      {clsQ.maxSpellLevel > 0 ? (
-                        <span className="font-normal text-[var(--fantasy-muted)]">
-                          · Max Lv.{clsQ.maxSpellLevel}
-                        </span>
-                      ) : null}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {cantripMax > 0 ? (
-                        <Badge
-                          variant={
-                            isSingleClass && spellQuota.currentCantrips > cantripMax
-                              ? 'destructive'
-                              : 'outline'
-                          }
-                          className="font-mono text-[11px]"
-                        >
-                          Cantrips:{' '}
-                          {isSingleClass
-                            ? `${spellQuota.currentCantrips} / ${cantripMax}`
-                            : cantripMax}
-                        </Badge>
-                      ) : null}
-                      {prepMax !== null ? (
-                        <Badge
-                          variant={
-                            isSingleClass && spellQuota.currentPreparedLeveled > prepMax
-                              ? 'destructive'
-                              : 'outline'
-                          }
-                          className="font-mono text-[11px]"
-                        >
-                          {clsQ.model === 'known' ? 'Known' : 'Prepared'}:{' '}
-                          {isSingleClass
-                            ? `${spellQuota.currentPreparedLeveled} / ${prepMax}`
-                            : prepMax}
-                        </Badge>
-                      ) : null}
-                      {isClsWizard ? (
-                        <Badge variant="outline" className="font-mono text-[11px]">
-                          Spellbook:{' '}
-                          {isSingleClass
-                            ? `${spellQuota.currentKnownLeveled}${clsQ.spellbookExpectedSize ? ` (${clsQ.spellbookExpectedSize}+)` : ''}`
-                            : `${clsQ.spellbookExpectedSize ?? 6}+`}
-                        </Badge>
-                      ) : knownMax !== null && clsQ.model !== 'known' ? (
-                        <Badge
-                          variant={
-                            isSingleClass && spellQuota.currentKnownLeveled > knownMax
-                              ? 'destructive'
-                              : 'outline'
-                          }
-                          className="font-mono text-[11px]"
-                        >
-                          Known:{' '}
-                          {isSingleClass
-                            ? `${spellQuota.currentKnownLeveled} / ${knownMax}`
-                            : knownMax}
-                        </Badge>
-                      ) : null}
+                        {clsQ.maxSpellLevel > 0 ? ` · Max Lv. ${clsQ.maxSpellLevel}` : ''}
+                      </div>
+                    ) : null}
+                    <div
+                      className={cn(
+                        'grid divide-x divide-[var(--fantasy-border-outer)]/55',
+                        statCols.length === 1
+                          ? 'grid-cols-1'
+                          : statCols.length === 2
+                            ? 'grid-cols-2'
+                            : 'grid-cols-3',
+                      )}
+                    >
+                      {statCols.map((col) => (
+                        <div key={col.label} className="flex flex-col items-center gap-0.5 px-2 py-0.5 text-center">
+                          <span className="font-fantasy text-[11px] font-semibold uppercase tracking-widest text-[var(--fantasy-gold)]/85">
+                            {col.label}
+                          </span>
+                          <span
+                            className={cn(
+                              'text-base font-semibold tabular-nums leading-tight',
+                              col.over ? 'text-red-400' : 'text-foreground',
+                            )}
+                          >
+                            {col.value}
+                          </span>
+                        </div>
+                      ))}
                     </div>
                   </div>
                 );
@@ -1169,9 +1181,9 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
           ) : null}
 
           {spellQuota && spellQuota.itemGrantedSpells.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-1.5 px-3 py-2 text-xs">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--fantasy-muted)]">
-                Item Spells:
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 px-3.5 py-2 text-xs">
+              <span className="font-fantasy text-[10px] font-semibold uppercase tracking-widest text-[var(--fantasy-muted)]">
+                Item Spells
               </span>
               {spellQuota.itemGrantedSpells.map((gs, idx) => (
                 <button
@@ -1187,10 +1199,13 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                       character.edition,
                     )
                   }
-                  className="inline-flex items-center rounded-[2px] border border-[var(--fantasy-border-outer)] bg-black/35 px-2 py-0.5 text-[11px] font-semibold text-[var(--fantasy-gold)] transition-colors hover:border-[var(--fantasy-accent)] hover:bg-white/5 touch-manipulation"
+                  className="text-xs font-medium text-[var(--fantasy-gold)] underline decoration-[var(--fantasy-border-outer)] decoration-dotted underline-offset-4 transition-colors hover:decoration-[var(--fantasy-accent)] touch-manipulation"
                 >
-                  {gs.spellName} ({gs.itemName}
-                  {gs.chargeCost ? ` · ${gs.chargeCost} chg` : gs.usesPerDay ? ` · ${gs.usesPerDay}/day` : gs.castMode === 'atWill' ? ' · At Will' : ''})
+                  {gs.spellName}{' '}
+                  <span className="text-[var(--fantasy-muted)]">
+                    ({gs.itemName}
+                    {gs.chargeCost ? ` · ${gs.chargeCost} chg` : gs.usesPerDay ? ` · ${gs.usesPerDay}/day` : gs.castMode === 'atWill' ? ' · At Will' : ''})
+                  </span>
                 </button>
               ))}
             </div>
