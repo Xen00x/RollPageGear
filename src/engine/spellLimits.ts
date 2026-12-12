@@ -1169,8 +1169,78 @@ export function computeCharacterSpellQuota(
   }
 
   const itemGrantedSpells = collectActiveItemGrantedSpells(character, ctx);
+  const seenItemSpellKeys = new Set<string>();
   for (const gs of itemGrantedSpells) {
-    bonusGrantedSpellNames.add(canonicalSpellKey(gs.spellName));
+    const key = canonicalSpellKey(gs.spellName);
+    seenItemSpellKeys.add(key);
+    bonusGrantedSpellNames.add(key);
+  }
+
+  // Imported racial / feat bonus spells and item-granted spells never count against class quotas
+  for (const id of character.choices.selections['bonus:spells'] ?? []) {
+    bonusSpellIds.add(id);
+    const sp = spellsById.get(id) ?? ctx.spells[id];
+    bonusGrantedSpellNames.add(
+      canonicalSpellKey(sp ? sp.name : id.replace(/_[a-z0-9]+$/i, '').replace(/-/g, ' ')),
+    );
+  }
+  for (const id of character.choices.selections['item:spells'] ?? []) {
+    bonusSpellIds.add(id);
+    const sp = spellsById.get(id) ?? ctx.spells[id];
+    const displayName = sp
+      ? sp.name
+      : id
+          .replace(/_[a-z0-9]+$/i, '')
+          .replace(/-/g, ' ')
+          .replace(/\b\w/g, (c) => c.toUpperCase());
+    const key = canonicalSpellKey(displayName);
+    bonusGrantedSpellNames.add(key);
+    if (!seenItemSpellKeys.has(key)) {
+      seenItemSpellKeys.add(key);
+      itemGrantedSpells.push({
+        spellName: displayName,
+        castMode: 'limited',
+        itemId: id,
+        itemName: 'Magic Item',
+        attuned: true,
+      });
+    }
+  }
+
+  // Species innate cantrips (e.g. High Elf Cantrip, Forest Gnome, Tiefling, Drow) and Feat innate spells (Fey/Shadow Touched)
+  let innateExtraCantrips = 0;
+  if (
+    ctx.species?.traits.some((t) =>
+      /\bcantrip\b|natural illusionist|infernal legacy|drow magic|elven lineage|gnomish lineage|fiendish legacy/i.test(
+        t.name,
+      ),
+    )
+  ) {
+    innateExtraCantrips += 1;
+  }
+  const activeFeatIds = new Set<string>();
+  if (ctx.background?.originFeatId) activeFeatIds.add(ctx.background.originFeatId);
+  for (const [selKey, selVals] of Object.entries(character.choices.selections)) {
+    if (selKey === 'species:originFeat' || selKey === 'import:feats' || selKey.startsWith('asi:')) {
+      for (const tok of selVals) {
+        if (tok.startsWith('feat:')) activeFeatIds.add(tok.slice(5));
+        else if (selKey === 'species:originFeat') activeFeatIds.add(tok);
+      }
+    }
+  }
+  for (const fid of activeFeatIds) {
+    const featName = (ctx.feats[fid]?.name ?? fid).toLowerCase();
+    if (featName.includes('fey touched') || featName.includes('fey-touched')) {
+      bonusGrantedSpellNames.add('misty step');
+    } else if (featName.includes('shadow touched') || featName.includes('shadow-touched')) {
+      bonusGrantedSpellNames.add('invisibility');
+    } else if (featName.includes('magic initiate') || featName.includes('magic-initiate')) {
+      innateExtraCantrips += 2;
+    } else if (featName.includes('telekinetic')) {
+      bonusGrantedSpellNames.add('mage hand');
+    } else if (featName.includes('telepathic')) {
+      bonusGrantedSpellNames.add('detect thoughts');
+    }
   }
 
   const activeKnownIds =
@@ -1263,9 +1333,11 @@ export function computeCharacterSpellQuota(
     };
   }
 
+  const effectiveExtraCantrips = Math.max(activeBonusCantrips, innateExtraCantrips);
+
   return {
     hasKnownLimit: !anyUncappedKnownLeveled,
-    maxCantrips: totalMaxCantrips + activeBonusCantrips,
+    maxCantrips: totalMaxCantrips + effectiveExtraCantrips,
     maxKnownLeveled: anyUncappedKnownLeveled
       ? null
       : totalMaxKnownLeveled + activeBonusLeveled,

@@ -61,7 +61,10 @@ export interface ActiveCharacterApi {
   applyDamage: (amount: number, options?: Omit<ApplyDamageOptions, 'maxHp'>) => Promise<void>;
   applyHeal: (amount: number, options?: { revive?: boolean }) => Promise<void>;
   setTempHp: (amount: number) => Promise<void>;
-  setWeaponAbilityOverride?: (attackId: string, ability: 'str' | 'dex') => Promise<void>;
+  setWeaponAbilityOverride?: (
+    attackId: string,
+    ability: 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha',
+  ) => Promise<void>;
   updateTurnState?: (patch: Partial<TurnState>) => Promise<void>;
   resetTurnState?: () => Promise<void>;
   setRulesMode?: (mode: RulesMode) => Promise<void>;
@@ -305,7 +308,7 @@ export function useActiveCharacter(): ActiveCharacterApi {
   );
 
   const setWeaponAbilityOverride = React.useCallback(
-    async (attackId: string, ability: 'str' | 'dex') => {
+    async (attackId: string, ability: 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha') => {
       await updateState((prev) => ({
         ...prev,
         weaponAbilityOverrides: {

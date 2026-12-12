@@ -407,6 +407,7 @@ export const InventoryEntrySchema = z.object({
   equipped: z.boolean(),
   attuned: z.boolean().optional(),
   customWeight: z.number().min(0).optional(),
+  magicBonus: z.number().int().optional(),
   notes: z.string().optional(),
 });
 export type InventoryEntry = z.infer<typeof InventoryEntrySchema>;
@@ -531,7 +532,7 @@ export const CharacterRecordSchema = z.object({
     heroicInspiration: z.boolean().optional(),
     resourceUses: z.record(z.string(), z.number().int().min(0)).optional(),
     lifeStatus: LifeStatusSchema.optional(),
-    weaponAbilityOverrides: z.record(z.string(), z.enum(['str', 'dex'])).optional(),
+    weaponAbilityOverrides: z.record(z.string(), AbilityKeySchema).optional(),
     turnState: TurnStateSchema.optional(),
   }),
   custom: z.object({

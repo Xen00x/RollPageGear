@@ -673,7 +673,7 @@ export function ActionsTab({ api }: ActionsTabProps): React.JSX.Element {
                         aria-label={`Attack ability for ${attack.name}`}
                         className="flex shrink-0 items-center gap-1"
                       >
-                        {(['str', 'dex'] as const).map((ab) => {
+                        {(attack.allowedAbilities ?? (['str', 'dex'] as const)).map((ab) => {
                           const selected = attack.ability === ab;
                           return (
                             <button

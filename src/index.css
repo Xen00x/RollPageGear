@@ -689,6 +689,15 @@
   }
 }
 
+/* Disable Vaul's 200%-tall ::after overscroll extension so it never bleeds past rounded drawer corners */
+[data-vaul-drawer]::after,
+[data-vaul-drawer]:not([data-vaul-custom-container='true'])::after {
+  content: none !important;
+  display: none !important;
+  height: 0 !important;
+  width: 0 !important;
+}
+
 /* Subtle dark-fantasy scrollbars for PC / mouse / trackpad browsers */
 @media (pointer: fine) {
   * {

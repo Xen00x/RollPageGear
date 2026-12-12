@@ -324,32 +324,57 @@ interface ParsedSpellEntry {
   level?: number;
   school?: SpellSchool;
   prepared?: boolean;
+  source?: 'class' | 'race' | 'feat' | 'item' | 'background';
   description?: string;
 }
 
+const DDB_TOOL_PATTERN =
+  /\b(tools?|supplies|kit|utensils|instruments?|vehicles?|dice|cards|chess|bagpipes|drum|dulcimer|flute|horn|lute|lyre|pan flute|shawm|viol)\b/i;
+
+function extractItemNameMagicBonus(itemName: string): number | undefined {
+  const suffix = itemName.match(/,\s*\+(\d+)\b/);
+  if (suffix?.[1]) {
+    const val = Number.parseInt(suffix[1], 10);
+    if (Number.isFinite(val) && val > 0 && val <= 5) return val;
+  }
+  const prefix = itemName.match(/^\+(\d+)\s+/);
+  if (prefix?.[1]) {
+    const val = Number.parseInt(prefix[1], 10);
+    if (Number.isFinite(val) && val > 0 && val <= 5) return val;
+  }
+  return undefined;
+}
+
 function collectSpells(data: Record<string, unknown>): ParsedSpellEntry[] {
-  const rawSpellEntries: unknown[] = [];
+  const rawSpellEntries: Array<{
+    entry: unknown;
+    source: 'class' | 'race' | 'feat' | 'item' | 'background';
+  }> = [];
+
+  if (Array.isArray(data.classSpells)) {
+    for (const classBlock of data.classSpells) {
+      if (isRecord(classBlock) && Array.isArray(classBlock.spells)) {
+        for (const sp of classBlock.spells) {
+          rawSpellEntries.push({ entry: sp, source: 'class' });
+        }
+      }
+    }
+  }
 
   if (isRecord(data.spells)) {
     for (const group of DDB_SPELL_GROUPS) {
       const list = data.spells[group];
       if (Array.isArray(list)) {
-        rawSpellEntries.push(...list);
-      }
-    }
-  }
-
-  if (Array.isArray(data.classSpells)) {
-    for (const classBlock of data.classSpells) {
-      if (isRecord(classBlock) && Array.isArray(classBlock.spells)) {
-        rawSpellEntries.push(...classBlock.spells);
+        for (const sp of list) {
+          rawSpellEntries.push({ entry: sp, source: group });
+        }
       }
     }
   }
 
   const byName = new Map<string, ParsedSpellEntry>();
 
-  for (const entry of rawSpellEntries) {
+  for (const { entry, source } of rawSpellEntries) {
     if (!isRecord(entry) || !isRecord(entry.definition)) continue;
     const def = entry.definition;
     const name = getString(def.name);
@@ -380,6 +405,7 @@ function collectSpells(data: Record<string, unknown>): ParsedSpellEntry[] {
         ...(level !== undefined ? { level } : {}),
         ...(school !== undefined ? { school } : {}),
         prepared,
+        source,
         ...(description ? { description } : {}),
       });
     }
@@ -391,6 +417,9 @@ function collectSpells(data: Record<string, unknown>): ParsedSpellEntry[] {
 interface ModifierCollectorState {
   skillSet: Set<SkillKey>;
   expertiseSet: Set<SkillKey>;
+  languages: Set<string>;
+  tools: Set<string>;
+  toolExpertise: Set<string>;
   emittedSaveProficiencies: Set<AbilityKey>;
   originAbilityBonuses: Record<AbilityKey, number>;
   customModifiers: StatModifier[];
@@ -417,7 +446,15 @@ function processDdbModifier(
   const subType = rawSubType.replace(/[\s_]+/g, '-');
   const sourceLabel = sourceLabelOverride ?? buildModifierSourceLabel(group, mod);
 
-  // Extract proficiency and expertise before checking numeric value (DDB sets value/fixedValue to null).
+  // Extract languages, proficiencies, and expertise before checking numeric value (DDB sets value/fixedValue to null).
+  if (modType === 'language') {
+    const langLabel = getString(mod.friendlySubtypeName) ?? capitalize(rawSubType.replace(/-/g, ' '));
+    if (langLabel && !langLabel.toLowerCase().startsWith('choose')) {
+      state.languages.add(langLabel);
+    }
+    return;
+  }
+
   if (modType === 'proficiency') {
     const skillKey = DDB_SKILL_SUBTYPE_MAP[subType] ?? DDB_SKILL_SUBTYPE_MAP[rawSubType];
     if (skillKey) {
@@ -434,6 +471,12 @@ function processDdbModifier(
         operation: 'proficiency',
         sourceLabel,
       });
+      return;
+    }
+
+    const friendlyName = getString(mod.friendlySubtypeName) ?? capitalize(rawSubType.replace(/-/g, ' '));
+    if (friendlyName && DDB_TOOL_PATTERN.test(friendlyName) && !friendlyName.toLowerCase().startsWith('choose')) {
+      state.tools.add(friendlyName);
     }
     return;
   }
@@ -443,6 +486,12 @@ function processDdbModifier(
     if (skillKey) {
       state.expertiseSet.add(skillKey);
       state.skillSet.add(skillKey);
+      return;
+    }
+    const friendlyName = getString(mod.friendlySubtypeName) ?? capitalize(rawSubType.replace(/-/g, ' '));
+    if (friendlyName && DDB_TOOL_PATTERN.test(friendlyName)) {
+      state.tools.add(friendlyName);
+      state.toolExpertise.add(friendlyName);
     }
     return;
   }
@@ -682,6 +731,9 @@ export function parseDndBeyondJson(rawText: string): ParseImportResult {
   const modifierState: ModifierCollectorState = {
     skillSet: new Set<SkillKey>(),
     expertiseSet: new Set<SkillKey>(),
+    languages: new Set<string>(),
+    tools: new Set<string>(),
+    toolExpertise: new Set<string>(),
     emittedSaveProficiencies: new Set<AbilityKey>(),
     originAbilityBonuses: {
       str: 0,
@@ -750,8 +802,82 @@ export function parseDndBeyondJson(rawText: string): ParseImportResult {
     if (total !== 2) warnings.push(parsedClasses[slot.classIndex]!.name + ' level ' + slot.level + ': could not verify both ASI points.');
   }
 
+  // Custom proficiencies (e.g. DDB custom tool expertise such as Thieves' Tools proficiencyLevel=4)
+  if (Array.isArray(data.customProficiencies)) {
+    for (const entry of data.customProficiencies) {
+      if (!isRecord(entry)) continue;
+      const profName = getString(entry.name);
+      if (!profName) continue;
+      const profType = getFiniteNumber(entry.type);
+      const profLevel = getFiniteNumber(entry.proficiencyLevel);
+      if (profType === 3) {
+        modifierState.languages.add(profName);
+        continue;
+      }
+      const normKey = profName.toLowerCase().replace(/[\s_]+/g, '-');
+      const skillKey = DDB_SKILL_SUBTYPE_MAP[normKey];
+      if (skillKey) {
+        if (profLevel === 4) {
+          modifierState.expertiseSet.add(skillKey);
+          modifierState.skillSet.add(skillKey);
+        } else if (profLevel === undefined || profLevel >= 3) {
+          modifierState.skillSet.add(skillKey);
+        }
+      } else {
+        modifierState.tools.add(profName);
+        if (profLevel === 4) {
+          modifierState.toolExpertise.add(profName);
+        }
+      }
+    }
+  }
+
   // Spells
   const spells = collectSpells(data);
+
+  // Character value overrides (e.g. typeId 8 custom item name, typeId 12 to-hit bonus, typeId 10 damage bonus)
+  const itemCharValues = new Map<
+    string,
+    { customName?: string; attackBonus?: number; damageBonus?: number }
+  >();
+  if (Array.isArray(data.characterValues)) {
+    for (const cv of data.characterValues) {
+      if (!isRecord(cv)) continue;
+      const valueId = cv.valueId !== undefined && cv.valueId !== null ? String(cv.valueId) : null;
+      const typeId = getFiniteNumber(cv.typeId);
+      if (!valueId || typeId === undefined) continue;
+      const rec = itemCharValues.get(valueId) ?? {};
+      if (typeId === 8) {
+        const customName = getString(cv.value);
+        if (customName) rec.customName = customName;
+      } else if (typeId === 12) {
+        const num = getFiniteNumber(cv.value);
+        if (num !== undefined) rec.attackBonus = Math.trunc(num);
+      } else if (typeId === 10) {
+        const num = getFiniteNumber(cv.value);
+        if (num !== undefined) rec.damageBonus = Math.trunc(num);
+      }
+      itemCharValues.set(valueId, rec);
+    }
+  }
+
+  // Detect extradimensional storage containers (Bag of Holding, Handy Haversack, Portable Hole)
+  const extradimensionalContainerIds = new Set<number>();
+  if (Array.isArray(data.inventory)) {
+    for (const entry of data.inventory) {
+      if (!isRecord(entry)) continue;
+      const def = isRecord(entry.definition) ? entry.definition : undefined;
+      const id = getFiniteNumber(entry.id);
+      const nameStr = (def ? getString(def.name) : undefined) ?? getString(entry.name) ?? '';
+      if (
+        id !== undefined &&
+        (def?.isContainer === true || /bag of holding|handy haversack|portable hole/i.test(nameStr)) &&
+        /bag of holding|handy haversack|portable hole/i.test(nameStr)
+      ) {
+        extradimensionalContainerIds.add(id);
+      }
+    }
+  }
 
   // Inventory (+ homebrew item grantedModifiers when equipped)
   const inventory: NonNullable<ImportPayload['inventory']> = [];
@@ -759,8 +885,13 @@ export function parseDndBeyondJson(rawText: string): ParseImportResult {
     for (const entry of data.inventory) {
       if (!isRecord(entry)) continue;
       const def = isRecord(entry.definition) ? entry.definition : undefined;
-      const itemName = (def ? getString(def.name) : undefined) ?? getString(entry.name);
-      if (!itemName) continue;
+      const baseItemName = (def ? getString(def.name) : undefined) ?? getString(entry.name);
+      if (!baseItemName) continue;
+
+      const entryIdKey =
+        entry.id !== undefined && entry.id !== null ? String(entry.id) : undefined;
+      const cvOverride = entryIdKey ? itemCharValues.get(entryIdKey) : undefined;
+      const itemName = cvOverride?.customName ?? baseItemName;
 
       const rawQty = getFiniteNumber(entry.quantity);
       const quantity = rawQty !== undefined ? Math.max(1, Math.trunc(rawQty)) : 1;
@@ -772,6 +903,42 @@ export function parseDndBeyondJson(rawText: string): ParseImportResult {
       const rawDesc = def ? getString(def.description) : getString(entry.description);
       const description = rawDesc ? stripHtml(rawDesc) : undefined;
 
+      // Extract magic enhancement bonus (+1/+2/+3) from characterValues, grantedModifiers, or name
+      let magicBonus: number | undefined;
+      if (
+        cvOverride?.attackBonus !== undefined &&
+        cvOverride.attackBonus > 0 &&
+        (cvOverride.damageBonus === undefined || cvOverride.damageBonus === cvOverride.attackBonus)
+      ) {
+        magicBonus = cvOverride.attackBonus;
+      } else if (Array.isArray(def?.grantedModifiers)) {
+        for (const gm of def.grantedModifiers) {
+          if (!isRecord(gm)) continue;
+          const gmType = getString(gm.type)?.toLowerCase();
+          const gmSub = getString(gm.subType)?.toLowerCase();
+          const gmVal = getFiniteNumber(gm.fixedValue) ?? getFiniteNumber(gm.value);
+          if (
+            gmType === 'bonus' &&
+            gmVal !== undefined &&
+            gmVal > 0 &&
+            (gmSub === 'magic' ||
+              ((itemType === 'armor' || itemType === 'shield') && gmSub === 'armor-class'))
+          ) {
+            magicBonus = Math.max(magicBonus ?? 0, Math.trunc(gmVal));
+          }
+        }
+      }
+      if (
+        magicBonus === undefined &&
+        (itemType === 'weapon' || itemType === 'armor' || itemType === 'shield')
+      ) {
+        magicBonus = extractItemNameMagicBonus(itemName) ?? extractItemNameMagicBonus(baseItemName);
+      }
+
+      const containerEntityId = getFiniteNumber(entry.containerEntityId);
+      const inExtradimensionalContainer =
+        containerEntityId !== undefined && extradimensionalContainerIds.has(containerEntityId);
+
       inventory.push({
         name: itemName,
         quantity,
@@ -779,6 +946,8 @@ export function parseDndBeyondJson(rawText: string): ParseImportResult {
         ...(attuned !== undefined ? { attuned } : {}),
         ...(itemType !== undefined ? { type: itemType } : {}),
         ...(weight !== undefined ? { weight } : {}),
+        ...(magicBonus !== undefined ? { magicBonus } : {}),
+        ...(inExtradimensionalContainer ? { inExtradimensionalContainer: true } : {}),
         ...(description ? { description } : {}),
       });
 
@@ -852,6 +1021,11 @@ export function parseDndBeyondJson(rawText: string): ParseImportResult {
     ...(abilityBonuses.length > 0 ? { abilityBonuses } : {}),
     skills: Array.from(modifierState.skillSet),
     expertise: Array.from(modifierState.expertiseSet),
+    ...(modifierState.languages.size > 0 ? { languages: Array.from(modifierState.languages) } : {}),
+    ...(modifierState.tools.size > 0 ? { toolProficiencies: Array.from(modifierState.tools) } : {}),
+    ...(modifierState.toolExpertise.size > 0
+      ? { toolExpertise: Array.from(modifierState.toolExpertise) }
+      : {}),
     feats,
     ddbSlots: Array.from(slots.values()),
     ddbFeatBonuses: featBonuses,

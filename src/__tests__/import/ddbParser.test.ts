@@ -464,6 +464,7 @@ describe('ddbParser', () => {
         level: 0,
         school: 'evocation',
         prepared: true,
+        source: 'class',
         description: 'You hurl a mote of fire at a creature or an object within range.',
       });
       const detectMagic = payload.spells?.find((s) => s.name === 'Detect Magic');

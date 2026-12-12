@@ -90,21 +90,37 @@ const DrawerOverlay = React.forwardRef<
 ));
 DrawerOverlay.displayName = 'DrawerOverlay';
 
+export interface DrawerContentProps
+  extends React.ComponentPropsWithoutRef<typeof DrawerPrimitive.Content> {
+  /** Center the drawer vertically and horizontally on desktop (`md+`) instead of anchoring to an edge. */
+  desktopCenter?: boolean;
+}
+
 const DrawerContent = React.forwardRef<
   React.ComponentRef<typeof DrawerPrimitive.Content>,
-  React.ComponentPropsWithoutRef<typeof DrawerPrimitive.Content>
->(({ className, children, onCloseAutoFocus, ...props }, ref) => {
+  DrawerContentProps
+>(({ className, children, onCloseAutoFocus, desktopCenter = false, ...props }, ref) => {
   const openerRef = React.useContext(DrawerFocusContext);
   const direction = React.useContext(DrawerDirectionContext);
 
   const directionClasses =
     direction === 'top'
-      ? 'fixed inset-x-0 top-0 md:top-2 z-50 mx-auto mb-16 flex w-full max-w-2xl max-h-[86dvh] flex-col rounded-b-[4px] md:rounded-[4px] border-b md:border border-[var(--fantasy-border-outer)] bg-[var(--fantasy-surface)] text-foreground shadow-[0_14px_40px_rgba(0,0,0,0.85),inset_0_-1px_0_var(--fantasy-border-inner)] pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 focus:outline-none'
+      ? cn(
+          'fixed inset-x-0 top-0 z-50 mx-auto mb-16 flex w-full max-w-2xl max-h-[86dvh] flex-col overflow-hidden rounded-b-[6px] border-b border-[var(--fantasy-border-outer)] bg-[var(--fantasy-surface)] text-foreground shadow-[0_14px_40px_rgba(0,0,0,0.85),inset_0_-1px_0_var(--fantasy-border-inner)] pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 focus:outline-none',
+          desktopCenter
+            ? 'md:inset-0 md:m-auto md:h-fit md:max-h-[84dvh] md:rounded-[6px] md:border md:pt-3 md:pb-3 md:shadow-[0_24px_64px_rgba(0,0,0,0.9),inset_0_1px_0_var(--fantasy-border-inner)]'
+            : 'md:top-3 md:mb-0 md:rounded-[6px] md:border',
+        )
       : direction === 'right'
-        ? 'fixed inset-y-0 right-0 z-50 flex h-full w-full max-w-md flex-col border-l border-[var(--fantasy-border-outer)] bg-[var(--fantasy-surface)] text-foreground shadow-[-14px_0_40px_rgba(0,0,0,0.85),inset_1px_0_0_var(--fantasy-border-inner)] pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] focus:outline-none'
+        ? 'fixed inset-y-0 right-0 z-50 flex h-full w-full max-w-md flex-col overflow-hidden border-l border-[var(--fantasy-border-outer)] bg-[var(--fantasy-surface)] text-foreground shadow-[-14px_0_40px_rgba(0,0,0,0.85),inset_1px_0_0_var(--fantasy-border-inner)] pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] focus:outline-none'
         : direction === 'left'
-          ? 'fixed inset-y-0 left-0 z-50 flex h-full w-full max-w-md flex-col border-r border-[var(--fantasy-border-outer)] bg-[var(--fantasy-surface)] text-foreground shadow-[14px_0_40px_rgba(0,0,0,0.85),inset_-1px_0_0_var(--fantasy-border-inner)] pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] focus:outline-none'
-          : 'fixed inset-x-0 bottom-0 md:bottom-4 z-50 mx-auto mt-16 flex w-full max-w-2xl max-h-[90dvh] md:max-h-[86dvh] flex-col rounded-t-[4px] md:rounded-[4px] border-t md:border border-[var(--fantasy-border-outer)] bg-[var(--fantasy-surface)] text-foreground shadow-[0_-12px_40px_rgba(0,0,0,0.8),inset_0_1px_0_var(--fantasy-border-inner)] md:shadow-[0_18px_56px_rgba(0,0,0,0.85),inset_0_1px_0_var(--fantasy-border-inner)] pb-[max(0.75rem,env(safe-area-inset-bottom))] focus:outline-none';
+          ? 'fixed inset-y-0 left-0 z-50 flex h-full w-full max-w-md flex-col overflow-hidden border-r border-[var(--fantasy-border-outer)] bg-[var(--fantasy-surface)] text-foreground shadow-[14px_0_40px_rgba(0,0,0,0.85),inset_-1px_0_0_var(--fantasy-border-inner)] pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] focus:outline-none'
+          : cn(
+              'fixed inset-x-0 bottom-0 z-50 mx-auto mt-16 flex w-full max-w-2xl max-h-[90dvh] flex-col overflow-hidden rounded-t-[6px] border-t border-[var(--fantasy-border-outer)] bg-[var(--fantasy-surface)] text-foreground shadow-[0_-12px_40px_rgba(0,0,0,0.8),inset_0_1px_0_var(--fantasy-border-inner)] pb-[max(0.75rem,env(safe-area-inset-bottom))] focus:outline-none',
+              desktopCenter
+                ? 'md:inset-0 md:m-auto md:h-fit md:max-h-[84dvh] md:rounded-[6px] md:border md:pt-3 md:pb-3 md:shadow-[0_24px_64px_rgba(0,0,0,0.9),inset_0_1px_0_var(--fantasy-border-inner)]'
+                : 'md:bottom-4 md:max-h-[86dvh] md:rounded-[6px] md:border md:shadow-[0_18px_56px_rgba(0,0,0,0.85),inset_0_1px_0_var(--fantasy-border-inner)]',
+            );
 
   return (
     <DrawerPortal>
@@ -112,6 +128,7 @@ const DrawerContent = React.forwardRef<
       <DrawerPrimitive.Content
         ref={ref}
         data-drawer-direction={direction}
+        data-drawer-centered={desktopCenter ? 'true' : undefined}
         onCloseAutoFocus={(event) => {
           onCloseAutoFocus?.(event);
           if (!event.defaultPrevented && openerRef) {

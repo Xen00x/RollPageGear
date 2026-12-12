@@ -1083,6 +1083,44 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
               );
             })
           )}
+          {(sheet.toolChecks ?? []).length > 0 ? (
+            <>
+              <div className="flex items-center justify-between bg-black/30 px-3.5 py-1.5 text-[10px] font-bold uppercase tracking-widest text-[var(--fantasy-muted)]">
+                <span>Tool Checks</span>
+                {sheet.hasToolExpertise ? (
+                  <span className="text-[var(--fantasy-gold)]">Tool Expertise (2×PB)</span>
+                ) : null}
+              </div>
+              {(sheet.toolChecks ?? []).map((tool) => (
+                <button
+                  key={`tool-${tool.name}`}
+                  type="button"
+                  onClick={() =>
+                    useRollStore.getState().rollCheckAction({
+                      label: tool.name,
+                      bonus: tool.bonus,
+                      characterId: character.id,
+                    })
+                  }
+                  className="flex min-h-[44px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left transition-colors hover:bg-white/5 active:bg-white/10 touch-manipulation"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <ProficiencyDot level={tool.proficiencyLevel} />
+                    <span className="truncate text-sm font-medium text-foreground">
+                      <span className="sr-only">Tool: </span>
+                      {tool.name}
+                    </span>
+                    <span className="shrink-0 text-[11px] font-semibold uppercase text-[var(--fantasy-muted)]">
+                      {ABILITY_SHORT[tool.ability]}
+                    </span>
+                  </div>
+                  <span className="min-w-[2.75rem] rounded-md border border-[var(--fantasy-border-outer)] bg-black/45 px-2 py-1 text-center font-mono text-sm font-bold text-[var(--fantasy-gold)]">
+                    {formatMod(tool.bonus)}
+                  </span>
+                </button>
+              ))}
+            </>
+          ) : null}
         </div>
       </section>
 
@@ -1171,7 +1209,7 @@ export function OverviewTab({ api }: OverviewTabProps): React.JSX.Element {
             {sheet.proficiencies.tools.length > 0 ? (
               <div>
                 <span className="font-bold uppercase tracking-wider text-[var(--fantasy-muted)]">
-                  Tools:{' '}
+                  Tools{sheet.hasToolExpertise ? ' (Expertise)' : ''}:{' '}
                 </span>
                 <span className="text-foreground">
                   {sheet.proficiencies.tools.join(', ')}

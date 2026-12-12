@@ -648,6 +648,30 @@ function matchEntitySlot(
     if (baseFeat !== qLower) exactAll = findExactMatches(summaries, baseFeat);
   }
 
+  if (exactAll.length === 0 && entityType === 'item') {
+    const plusSuffix = qLower.match(/^(.+?),\s*(\+\d+)$/);
+    if (plusSuffix?.[1] && plusSuffix[2]) {
+      const base = plusSuffix[1].trim();
+      const plus = plusSuffix[2];
+      exactAll = findExactMatches(summaries, `${plus} ${base}`);
+      if (exactAll.length === 0) {
+        exactAll = findExactMatches(summaries, `${plus} ${base} armor`);
+      }
+      if (exactAll.length === 0) {
+        exactAll = findExactMatches(summaries, base);
+      }
+      if (exactAll.length === 0) {
+        exactAll = findExactMatches(summaries, `${base} armor`);
+      }
+    }
+    if (exactAll.length === 0) {
+      const parenSuffix = qLower.match(/^(.+?)\s*\(([^)]+)\)$/);
+      if (parenSuffix?.[1] && parenSuffix[2]) {
+        exactAll = findExactMatches(summaries, `${parenSuffix[2].trim()} ${parenSuffix[1].trim()}`);
+      }
+    }
+  }
+
   const exactResolved = resolveExactPool(
     key,
     entityType,
@@ -902,8 +926,9 @@ export async function buildCharacterFromImport(
     .map((_, idx) => selectionsByKey[`item:${idx}`] ?? null)
     .filter((id): id is string => typeof id === 'string' && id.length > 0);
 
-  const [classRows, backgroundDef, itemRows] = await Promise.all([
+  const [classRows, speciesDef, backgroundDef, itemRows] = await Promise.all([
     matchedClassIds.length > 0 ? db.classes.bulkGet(matchedClassIds) : Promise.resolve([]),
+    speciesId ? db.species.get(speciesId) : Promise.resolve(undefined),
     backgroundId ? db.backgrounds.get(backgroundId) : Promise.resolve(undefined),
     matchedItemIds.length > 0 ? db.items.bulkGet(matchedItemIds) : Promise.resolve([]),
   ]);
@@ -960,18 +985,39 @@ export async function buildCharacterFromImport(
     }
   }
 
-  // Skills & Expertise
+  // Skills & Expertise (exclude background and species granted skills from class starting skill picks)
   const primaryClass = classes[0];
   const primaryClassId = primaryClass?.classId;
+  const primaryClassDef = primaryClassId ? classById.get(primaryClassId) : undefined;
   const bgSkills = new Set(backgroundDef?.skillProficiencies ?? []);
+  const speciesSkills = new Set(speciesDef?.skillProficiencies ?? []);
 
   if (payload.skills && payload.skills.length > 0) {
     const remainingSkills = Array.from(
-      new Set(payload.skills.filter((sk) => !bgSkills.has(sk))),
+      new Set(
+        payload.skills.filter((sk) => !bgSkills.has(sk) && !speciesSkills.has(sk)),
+      ),
     );
     if (remainingSkills.length > 0) {
       if (primaryClassId) {
-        selections[`class:skills:${primaryClassId}`] = remainingSkills;
+        const classAllowed = new Set(primaryClassDef?.skillChoices.from ?? []);
+        const classSkillLimit = primaryClassDef?.skillChoices.count ?? remainingSkills.length;
+        if (classSkillLimit > 0 && remainingSkills.length > classSkillLimit) {
+          const preferred = remainingSkills.filter(
+            (sk) => classAllowed.size === 0 || classAllowed.has(sk),
+          );
+          const classPicks = preferred.slice(0, classSkillLimit);
+          const classPickSet = new Set(classPicks);
+          const extraSkills = remainingSkills.filter((sk) => !classPickSet.has(sk));
+          if (classPicks.length > 0) {
+            selections[`class:skills:${primaryClassId}`] = classPicks;
+          }
+          if (extraSkills.length > 0) {
+            selections['skilled'] = extraSkills;
+          }
+        } else {
+          selections[`class:skills:${primaryClassId}`] = remainingSkills;
+        }
       } else {
         selections['skilled'] = remainingSkills;
       }
@@ -991,8 +1037,11 @@ export async function buildCharacterFromImport(
     }
   }
 
+  if (payload.toolExpertise && payload.toolExpertise.length > 0) {
+    selections['tool:expertise'] = Array.from(new Set(payload.toolExpertise));
+  }
+
   // Feats (matched -> ASI slot or originFeat; unmatched -> custom.features)
-  const primaryClassDef = primaryClassId ? classById.get(primaryClassId) : undefined;
   const unlockedAsiLevels = primaryClass
     ? (primaryClassDef?.asiLevels ?? [4, 8, 12, 16, 19]).filter(
         (lvl) => lvl <= primaryClass.level,
@@ -1048,8 +1097,11 @@ export async function buildCharacterFromImport(
     }
   }
 
-  // Spells (matched -> preparedSpellIds; unmatched -> custom.spells)
+  // Spells (separate class prepared/known vs racial/feat bonus vs item-granted spells)
   const preparedSpellIdSet = new Set<string>();
+  const knownSpellIdSet = new Set<string>();
+  const bonusSpellIdSet = new Set<string>();
+  const itemSpellIdSet = new Set<string>();
   const spells = payload.spells ?? [];
   for (let i = 0; i < spells.length; i += 1) {
     const spell = spells[i];
@@ -1057,7 +1109,18 @@ export async function buildCharacterFromImport(
     const matchedSpellId = selectionsByKey[`spell:${i}`] ?? null;
 
     if (matchedSpellId) {
-      preparedSpellIdSet.add(matchedSpellId);
+      if (spell.source === 'item') {
+        itemSpellIdSet.add(matchedSpellId);
+      } else if (spell.source === 'race' || spell.source === 'feat') {
+        bonusSpellIdSet.add(matchedSpellId);
+        preparedSpellIdSet.add(matchedSpellId);
+        knownSpellIdSet.add(matchedSpellId);
+      } else {
+        knownSpellIdSet.add(matchedSpellId);
+        if (spell.prepared !== false || spell.level === 0) {
+          preparedSpellIdSet.add(matchedSpellId);
+        }
+      }
     } else {
       customSpells.push({
         id: generateId('cspell'),
@@ -1073,6 +1136,12 @@ export async function buildCharacterFromImport(
       });
     }
   }
+  if (bonusSpellIdSet.size > 0) {
+    selections['bonus:spells'] = Array.from(bonusSpellIdSet);
+  }
+  if (itemSpellIdSet.size > 0) {
+    selections['item:spells'] = Array.from(itemSpellIdSet);
+  }
 
   // Inventory (matched -> choices.inventory; unmatched -> custom.items)
   const inventory: InventoryEntry[] = [];
@@ -1087,14 +1156,27 @@ export async function buildCharacterFromImport(
       const defaultEquipped = compItem
         ? compItem.type === 'weapon' || compItem.type === 'armor' || compItem.type === 'shield'
         : false;
+      const effectiveBonusOverride =
+        invItem.magicBonus !== undefined && invItem.magicBonus !== compItem?.magicBonus
+          ? invItem.magicBonus
+          : undefined;
+      const keepImportedName =
+        effectiveBonusOverride !== undefined ||
+        /,\s*\+\d+\b/.test(invItem.name) ||
+        (compItem !== undefined &&
+          normalizeName(invItem.name) !== normalizeName(compItem.name) &&
+          invItem.name.trim().length > 0 &&
+          /\([^)]+\)/.test(invItem.name));
+      const resolvedWeight = invItem.inExtradimensionalContainer ? 0 : invItem.weight;
       inventory.push({
         id: generateId('inv'),
         itemId: matchedItemId,
-        name: compItem?.name ?? invItem.name,
+        name: keepImportedName ? invItem.name : (compItem?.name ?? invItem.name),
         quantity: invItem.quantity ?? 1,
         equipped: invItem.equipped ?? defaultEquipped,
         ...(invItem.attuned !== undefined ? { attuned: invItem.attuned } : {}),
-        ...(invItem.weight !== undefined ? { customWeight: invItem.weight } : {}),
+        ...(resolvedWeight !== undefined ? { customWeight: resolvedWeight } : {}),
+        ...(effectiveBonusOverride !== undefined ? { magicBonus: effectiveBonusOverride } : {}),
         ...(invItem.description ? { notes: invItem.description } : {}),
       });
     } else {
@@ -1102,7 +1184,7 @@ export async function buildCharacterFromImport(
         id: generateId('citem'),
         name: invItem.name,
         type: invItem.type ?? 'gear',
-        weight: invItem.weight ?? 0,
+        weight: invItem.inExtradimensionalContainer ? 0 : (invItem.weight ?? 0),
         quantity: invItem.quantity ?? 1,
         equipped: invItem.equipped ?? false,
         entries: [invItem.description?.trim() || `Imported item: ${invItem.name}`],
@@ -1146,7 +1228,16 @@ export async function buildCharacterFromImport(
       classes,
       selections,
       preparedSpellIds: Array.from(preparedSpellIdSet),
+      ...(knownSpellIdSet.size > preparedSpellIdSet.size
+        ? { knownSpellIds: Array.from(knownSpellIdSet) }
+        : {}),
       inventory,
+      ...(payload.languages && payload.languages.length > 0
+        ? { languages: Array.from(new Set(payload.languages)) }
+        : {}),
+      ...(payload.toolProficiencies && payload.toolProficiencies.length > 0
+        ? { toolProficiencies: Array.from(new Set(payload.toolProficiencies)) }
+        : {}),
     },
     state: {
       currentHp: payload.currentHp ?? 0,

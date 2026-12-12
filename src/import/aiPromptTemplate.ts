@@ -29,6 +29,9 @@ export const ImportPayloadSchema = z.object({
   abilityBonuses: z.array(z.string()).optional(),
   skills: z.array(SkillKeySchema).optional(),
   expertise: z.array(SkillKeySchema).optional(),
+  languages: z.array(z.string().min(1)).optional(),
+  toolProficiencies: z.array(z.string().min(1)).optional(),
+  toolExpertise: z.array(z.string().min(1)).optional(),
   ddbSlots: z.array(z.object({
     classIndex: z.number().int().nonnegative(),
     level: z.number().int().min(1).max(20),
@@ -49,6 +52,7 @@ export const ImportPayloadSchema = z.object({
         level: z.number().int().min(0).max(9).optional(),
         school: SpellSchoolSchema.optional(),
         prepared: z.boolean().optional(),
+        source: z.enum(['class', 'race', 'feat', 'item', 'background']).optional(),
         description: z.string().optional(),
       }),
     )
@@ -62,6 +66,8 @@ export const ImportPayloadSchema = z.object({
         attuned: z.boolean().optional(),
         type: ItemTypeSchema.optional(),
         weight: z.number().min(0).optional(),
+        magicBonus: z.number().int().optional(),
+        inExtradimensionalContainer: z.boolean().optional(),
         description: z.string().optional(),
       }),
     )

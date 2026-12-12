@@ -609,7 +609,7 @@ export function EntityPreviewSheet({
         if (!open) onClose();
       }}
     >
-      <DrawerContent>
+      <DrawerContent desktopCenter>
         <DrawerHeader>
           {navStack.length > 0 ? (
             <div className="mb-1 flex items-center">

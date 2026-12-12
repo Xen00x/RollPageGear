@@ -1034,10 +1034,24 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                 Item Spells:
               </span>
               {spellQuota.itemGrantedSpells.map((gs, idx) => (
-                <Badge key={`${gs.itemId}-${gs.spellName}-${idx}`} variant="item" className="text-[11px]">
+                <button
+                  key={`${gs.itemId}-${gs.spellName}-${idx}`}
+                  type="button"
+                  onClick={() =>
+                    void openEntityByReference(
+                      {
+                        kind: 'spell',
+                        name: gs.spellName,
+                        displayText: gs.spellName,
+                      },
+                      character.edition,
+                    )
+                  }
+                  className="inline-flex items-center rounded-[2px] border border-[var(--fantasy-border-outer)] bg-black/35 px-2 py-0.5 text-[11px] font-semibold text-[var(--fantasy-gold)] transition-colors hover:border-[var(--fantasy-accent)] hover:bg-white/5 touch-manipulation"
+                >
                   {gs.spellName} ({gs.itemName}
                   {gs.chargeCost ? ` · ${gs.chargeCost} chg` : gs.usesPerDay ? ` · ${gs.usesPerDay}/day` : gs.castMode === 'atWill' ? ' · At Will' : ''})
-                </Badge>
+                </button>
               ))}
             </div>
           ) : null}

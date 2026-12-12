@@ -84,13 +84,23 @@ export interface ComputedResource {
   sourceLabel: string;
 }
 
+export interface ComputedToolCheck {
+  name: string;
+  ability: AbilityKey;
+  bonus: number;
+  proficiencyLevel: 'proficient' | 'expertise';
+  sources: BreakdownItem[];
+}
+
 export interface ComputedAttack {
   id: string;
   name: string;
   itemId: string | null;
   ability: AbilityKey;
-  /** True when the player can legally choose between STR and DEX (Finesse / Monk Martial Arts). */
+  /** True when the player can legally choose between multiple attack abilities (Finesse / Monk Martial Arts / Battle Ready). */
   canChooseAbility?: boolean;
+  /** Explicit selectable abilities when `canChooseAbility` is true (defaults to `['str', 'dex']`). */
+  allowedAbilities?: AbilityKey[];
   proficient: boolean;
   attackBonus: number;
   /** Minimum d20 roll for a critical hit (20 by default; 19 Improved Critical; 18 Superior Critical). */
@@ -138,6 +148,8 @@ export interface ComputedCharacterSheet {
   abilities: Record<AbilityKey, ComputedAbility>;
   saves: Record<AbilityKey, ComputedSave>;
   skills: Record<SkillKey, ComputedSkill>;
+  toolChecks?: ComputedToolCheck[];
+  hasToolExpertise?: boolean;
   passivePerception: number;
   passiveInvestigation: number;
   passiveInsight: number;
@@ -338,6 +350,25 @@ function getUnlockedClasses(
   });
 }
 
+function resolveClassAsiLevels(
+  cls: UnlockedClassInfo,
+  selections: Record<string, string[]>,
+): number[] {
+  if (cls.classDef?.asiLevels && cls.classDef.asiLevels.length > 0) {
+    return cls.classDef.asiLevels;
+  }
+  const prefix = `asi:${cls.classId}:`;
+  const levels = new Set<number>();
+  for (const key of Object.keys(selections)) {
+    if (!key.startsWith(prefix)) continue;
+    const lvl = Number(key.slice(prefix.length));
+    if (Number.isInteger(lvl) && lvl >= 1 && lvl <= cls.level) {
+      levels.add(lvl);
+    }
+  }
+  return Array.from(levels).sort((a, b) => a - b);
+}
+
 function collectActiveFeats(
   character: CharacterRecord,
   ctx: CompendiumContext,
@@ -370,7 +401,7 @@ function collectActiveFeats(
   }
 
   for (const cls of unlockedClasses) {
-    const asiLevels = cls.classDef?.asiLevels ?? [];
+    const asiLevels = resolveClassAsiLevels(cls, character.choices.selections);
     for (const asiLvl of asiLevels) {
       if (asiLvl > cls.level) continue;
       const asiKey = `asi:${cls.classId}:${asiLvl}`;
@@ -617,6 +648,18 @@ function collectEffectiveWeaponAndArmorProficiencies(
         pushUnique(weapons, weaponSeen, ['Martial']);
       }
     }
+
+    // Artificer Battle Smith Lv 3+ (Battle Ready -> Martial weapons; Tool Proficiency -> Smith's Tools)
+    if (
+      clsName === 'artificer' &&
+      cls.level >= 3 &&
+      (cls.subclassDef?.name.toLowerCase().includes('battle smith') ||
+        (cls.subclassId?.toLowerCase().includes('battle-smith') ?? false) ||
+        cls.features.some((f) => f.name.trim().toLowerCase() === 'battle ready'))
+    ) {
+      pushUnique(weapons, weaponSeen, ['Martial']);
+      pushUnique(tools, toolSeen, ["Smith's Tools"]);
+    }
   }
 
   // Species weapon & armor proficiencies (e.g. 2014 Dwarf Combat Training, High Elf Weapon Training)
@@ -825,6 +868,20 @@ export function computeCharacterSheet(
   const rangerClass = unlockedClasses.find((c) => getClassNameLower(c) === 'ranger');
   const rogueClass = unlockedClasses.find((c) => getClassNameLower(c) === 'rogue');
   const sorcererClass = unlockedClasses.find((c) => getClassNameLower(c) === 'sorcerer');
+  const artificerClass = unlockedClasses.find((c) => getClassNameLower(c) === 'artificer');
+  const hasBattleReady = Boolean(
+    artificerClass &&
+      artificerClass.level >= 3 &&
+      (artificerClass.subclassDef?.name.toLowerCase().includes('battle smith') ||
+        (artificerClass.subclassId?.toLowerCase().includes('battle-smith') ?? false) ||
+        artificerClass.features.some((f) => f.name.trim().toLowerCase() === 'battle ready')),
+  );
+  const hasToolExpertise = Boolean(
+    (artificerClass && artificerClass.level >= 6) ||
+      unlockedClasses.some((c) =>
+        c.features.some((f) => f.name.trim().toLowerCase() === 'tool expertise'),
+      ),
+  );
   const championClass = unlockedClasses.find(
     (c) =>
       (c.subclassDef?.name.trim().toLowerCase() === 'champion' ||
@@ -995,7 +1052,7 @@ export function computeCharacterSheet(
 
   // ASIs from unlocked class levels (standard ASI cap: 20)
   for (const cls of unlockedClasses) {
-    const asiLevels = cls.classDef?.asiLevels ?? [];
+    const asiLevels = resolveClassAsiLevels(cls, character.choices.selections);
     for (const asiLvl of asiLevels) {
       if (asiLvl > cls.level) continue;
       const asiSel = character.choices.selections[`asi:${cls.classId}:${asiLvl}`] ?? [];
@@ -1282,7 +1339,9 @@ export function computeCharacterSheet(
   const dexMod = abilities.dex.modifier;
   const acSources: BreakdownItem[] = [];
   let equippedArmor: CompendiumItem | null = null;
+  let equippedArmorEntry: (typeof character.choices.inventory)[number] | null = null;
   let equippedShield: CompendiumItem | null = null;
+  let equippedShieldEntry: (typeof character.choices.inventory)[number] | null = null;
 
   const hasRobeOfTheArchmagi =
     character.choices.inventory.some((inv) => {
@@ -1303,9 +1362,15 @@ export function computeCharacterSheet(
     if (!item?.armor) continue;
     if (item.attunement && !inv.attuned) continue;
     if (item.type === 'shield' || item.armor.category === 'shield') {
-      if (!equippedShield) equippedShield = item;
+      if (!equippedShield) {
+        equippedShield = item;
+        equippedShieldEntry = inv;
+      }
     } else if (item.type === 'armor') {
-      if (!equippedArmor) equippedArmor = item;
+      if (!equippedArmor) {
+        equippedArmor = item;
+        equippedArmorEntry = inv;
+      }
     }
   }
 
@@ -1314,10 +1379,10 @@ export function computeCharacterSheet(
 
   if (equippedArmor?.armor) {
     const armor = equippedArmor.armor;
-    const magicBonus = equippedArmor.magicBonus ?? 0;
+    const magicBonus = equippedArmorEntry?.magicBonus ?? equippedArmor.magicBonus ?? 0;
     acValue = armor.baseAc + magicBonus;
     acSources.push({
-      label: equippedArmor.name,
+      label: equippedArmorEntry?.name || equippedArmor.name,
       value: armor.baseAc + magicBonus,
     });
 
@@ -1433,9 +1498,11 @@ export function computeCharacterSheet(
   }
 
   if (equippedShield?.armor) {
-    const shieldBonus = equippedShield.armor.baseAc + (equippedShield.magicBonus ?? 0);
+    const shieldBonus =
+      equippedShield.armor.baseAc +
+      (equippedShieldEntry?.magicBonus ?? equippedShield.magicBonus ?? 0);
     acValue += shieldBonus;
-    acSources.push({ label: equippedShield.name, value: shieldBonus });
+    acSources.push({ label: equippedShieldEntry?.name || equippedShield.name, value: shieldBonus });
   }
 
   if (activeToggles.has('shield_spell')) {
@@ -2467,23 +2534,42 @@ export function computeCharacterSheet(
     const isTwoHandedProp = propsLower.includes('two-handed');
     const isHeavy = propsLower.includes('heavy');
     const eligibleMonkWeapon = martialArtsActive && isMonkWeapon(item, edition);
-    // Finesse allows choosing STR or DEX even on ranged finesse weapons (e.g. Dart).
-    const canChooseAbility = isFinesse || (!isRanged && eligibleMonkWeapon);
+    const magicBonus = inv.magicBonus ?? item.magicBonus ?? 0;
+    const isMagicWeapon = magicBonus > 0 || item.rarity !== 'none';
+    const battleReadyIntEligible = hasBattleReady && isMagicWeapon;
+
+    // Finesse allows choosing STR or DEX; Battle Ready allows choosing INT on magic weapons.
+    const allowedAbilitiesSet = new Set<AbilityKey>();
+    if (isFinesse || (!isRanged && eligibleMonkWeapon)) {
+      allowedAbilitiesSet.add('str');
+      allowedAbilitiesSet.add('dex');
+    } else {
+      allowedAbilitiesSet.add(isRanged ? 'dex' : 'str');
+    }
+    if (battleReadyIntEligible) {
+      allowedAbilitiesSet.add('int');
+    }
+    const allowedAbilities = Array.from(allowedAbilitiesSet);
+    const canChooseAbility = allowedAbilities.length > 1;
 
     const abilityOverride = character.state.weaponAbilityOverrides?.[inv.id];
-    const ability: AbilityKey = canChooseAbility
-      ? abilityOverride === 'str' || abilityOverride === 'dex'
-        ? abilityOverride
-        : abilities.dex.modifier >= abilities.str.modifier
-          ? 'dex'
-          : 'str'
-      : isRanged
-        ? 'dex'
-        : 'str';
+    let ability: AbilityKey;
+    if (abilityOverride && allowedAbilitiesSet.has(abilityOverride)) {
+      ability = abilityOverride;
+    } else {
+      let bestAb = allowedAbilities[0] ?? (isRanged ? 'dex' : 'str');
+      let bestMod = abilities[bestAb].modifier;
+      for (const candidateAb of allowedAbilities.slice(1)) {
+        if (abilities[candidateAb].modifier > bestMod) {
+          bestAb = candidateAb;
+          bestMod = abilities[candidateAb].modifier;
+        }
+      }
+      ability = bestAb;
+    }
 
     const abilityMod = abilities[ability].modifier;
     const proficient = isProficientWithWeapon(item, effectiveProfs.weapons);
-    const magicBonus = item.magicBonus ?? 0;
 
     let attackBonus = abilityMod + (proficient ? proficiencyBonus : 0) + magicBonus;
     let damageBonus = abilityMod + magicBonus;
@@ -2577,7 +2663,7 @@ export function computeCharacterSheet(
       name: inv.name || item.name,
       itemId: item.id,
       ability,
-      ...(canChooseAbility ? { canChooseAbility: true } : {}),
+      ...(canChooseAbility ? { canChooseAbility: true, allowedAbilities } : {}),
       proficient,
       attackBonus,
       ...(championCritThreshold < 20 ? { critThreshold: championCritThreshold } : {}),
@@ -2676,6 +2762,9 @@ export function computeCharacterSheet(
         addResistance('Poison', true);
       }
       if (tName.includes('hellish resistance')) addResistance('fire');
+      if (/fey ancestry/i.test(trait.name)) {
+        immunitySet.add('magical sleep');
+      }
     }
   }
 
@@ -2687,16 +2776,44 @@ export function computeCharacterSheet(
     immunitySet.add('disease');
   }
 
-  let totalWeight = 0;
+  let extradimensionalCapacity = 0;
+  let equippedWeight = 0;
+  let unequippedWeight = 0;
   for (const inv of character.choices.inventory) {
     if (inv.quantity <= 0) continue;
-    const itemWeight =
-      inv.customWeight ?? (inv.itemId ? ctx.items[inv.itemId]?.weight ?? 0 : 0);
-    totalWeight += itemWeight * inv.quantity;
+    const compItem = inv.itemId ? ctx.items[inv.itemId] : undefined;
+    const itemNameLower = (compItem?.name ?? inv.name).toLowerCase();
+    if (itemNameLower.includes('bag of holding')) {
+      extradimensionalCapacity += 500 * inv.quantity;
+    } else if (itemNameLower.includes('handy haversack')) {
+      extradimensionalCapacity += 120 * inv.quantity;
+    } else if (itemNameLower.includes('portable hole')) {
+      extradimensionalCapacity += 1000 * inv.quantity;
+    }
+    const itemWeight = inv.customWeight ?? compItem?.weight ?? 0;
+    const lineWeight = itemWeight * inv.quantity;
+    if (inv.equipped) {
+      equippedWeight += lineWeight;
+    } else {
+      unequippedWeight += lineWeight;
+    }
   }
   for (const customItem of character.custom.items) {
     if (customItem.quantity <= 0) continue;
-    totalWeight += customItem.weight * customItem.quantity;
+    const itemNameLower = customItem.name.toLowerCase();
+    if (itemNameLower.includes('bag of holding')) {
+      extradimensionalCapacity += 500 * customItem.quantity;
+    } else if (itemNameLower.includes('handy haversack')) {
+      extradimensionalCapacity += 120 * customItem.quantity;
+    } else if (itemNameLower.includes('portable hole')) {
+      extradimensionalCapacity += 1000 * customItem.quantity;
+    }
+    const lineWeight = customItem.weight * customItem.quantity;
+    if (customItem.equipped) {
+      equippedWeight += lineWeight;
+    } else {
+      unequippedWeight += lineWeight;
+    }
   }
   // RAW (SRD 5.1 & 5.2.1): 50 coins of any denomination weigh 1 pound
   const totalCoins =
@@ -2705,9 +2822,12 @@ export function computeCharacterSheet(
     (character.state.currency.ep ?? 0) +
     (character.state.currency.gp ?? 0) +
     (character.state.currency.pp ?? 0);
-  if (totalCoins > 0) {
-    totalWeight += totalCoins / 50;
-  }
+  const coinWeight = totalCoins > 0 ? totalCoins / 50 : 0;
+  const storableWeight = unequippedWeight + coinWeight;
+  let totalWeight =
+    extradimensionalCapacity > 0
+      ? equippedWeight + Math.max(0, storableWeight - extradimensionalCapacity)
+      : equippedWeight + storableWeight;
 
   let maxAttunement = 3;
   for (const cls of unlockedClasses) {
@@ -2977,6 +3097,39 @@ export function computeCharacterSheet(
         );
       }
     }
+
+    if (classNameLower === 'artificer' || cls.classId.startsWith('artificer_')) {
+      if (cls.level >= 7) {
+        pushResource(
+          'flash_of_genius',
+          'Flash of Genius',
+          Math.max(1, abilities.int.modifier),
+          'long',
+          'Artificer',
+        );
+      }
+      if (
+        (subNameLower.includes('battle smith') || subIdLower.includes('battle-smith')) &&
+        cls.level >= 9
+      ) {
+        pushResource(
+          'arcane_jolt',
+          'Arcane Jolt',
+          Math.max(1, abilities.int.modifier),
+          'long',
+          cls.subclassDef?.name ?? 'Battle Smith',
+        );
+      }
+      if (cls.level >= 11) {
+        pushResource(
+          'spell_storing_item',
+          'Spell-Storing Item',
+          Math.max(2, abilities.int.modifier * 2),
+          'long',
+          'Artificer',
+        );
+      }
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -3014,11 +3167,14 @@ export function computeCharacterSheet(
   pushProfUnique(toolProfs, toolSeen, explicitTools);
   pushProfUnique(toolProfs, toolSeen, ctx.background?.toolProficiencies);
   pushProfUnique(toolProfs, toolSeen, effectiveProfs.tools);
+  const hasConcreteArtisanTool = toolProfs.some(
+    (t) => !t.toLowerCase().includes('of your choice') && !t.toLowerCase().includes("thieves' tools"),
+  );
   for (let idx = 0; idx < unlockedClasses.length; idx += 1) {
     const cls = unlockedClasses[idx]!;
     if (idx === 0) {
       const classTools = cls.classDef?.toolProficiencies.filter((t) => {
-        if (explicitTools.length === 0) return true;
+        if (explicitTools.length === 0 && !hasConcreteArtisanTool) return true;
         return !t.toLowerCase().includes('of your choice');
       });
       pushProfUnique(toolProfs, toolSeen, classTools);
@@ -3028,6 +3184,96 @@ export function computeCharacterSheet(
         pushProfUnique(toolProfs, toolSeen, character.choices.selections[feature.choiceSpec.id]);
       }
     }
+  }
+
+  // Tool Checks (with Artificer Lv 6 Tool Expertise & explicit tool expertise)
+  const explicitToolExpertiseSet = new Set<string>(
+    (character.choices.selections['tool:expertise'] ?? []).map((t) => t.trim().toLowerCase()),
+  );
+  for (const mod of modifiers) {
+    if (mod.operation === 'expertise' && mod.target.trim().toLowerCase().startsWith('tool.')) {
+      explicitToolExpertiseSet.add(mod.target.trim().toLowerCase().slice('tool.'.length));
+    }
+  }
+  const inferToolAbility = (toolNameLower: string): AbilityKey => {
+    if (
+      toolNameLower.includes('thieves') ||
+      toolNameLower.includes('tinker') ||
+      toolNameLower.includes('forgery') ||
+      toolNameLower.includes('cobbler') ||
+      toolNameLower.includes('jeweler') ||
+      toolNameLower.includes('weaver') ||
+      toolNameLower.includes('woodcarver')
+    ) {
+      return 'dex';
+    }
+    if (
+      toolNameLower.includes('smith') ||
+      toolNameLower.includes('carpenter') ||
+      toolNameLower.includes('mason')
+    ) {
+      return 'str';
+    }
+    if (
+      toolNameLower.includes('herbalism') ||
+      toolNameLower.includes('cartographer') ||
+      toolNameLower.includes('navigator') ||
+      toolNameLower.includes('cook') ||
+      toolNameLower.includes('painter') ||
+      toolNameLower.includes('potter')
+    ) {
+      return 'wis';
+    }
+    if (
+      toolNameLower.includes('disguise') ||
+      toolNameLower.includes('musical') ||
+      toolNameLower.includes('lute') ||
+      toolNameLower.includes('flute') ||
+      toolNameLower.includes('lyre') ||
+      toolNameLower.includes('drum') ||
+      toolNameLower.includes('horn') ||
+      toolNameLower.includes('viol')
+    ) {
+      return 'cha';
+    }
+    return 'int';
+  };
+  const formatToolDisplayName = (raw: string): string =>
+    raw
+      .trim()
+      .replace(/(^|\s)([a-z])/g, (m) => m.toUpperCase());
+
+  const toolChecks: ComputedToolCheck[] = [];
+  for (const rawTool of toolProfs) {
+    const lower = rawTool.trim().toLowerCase();
+    if (!lower || lower.includes('of your choice')) continue;
+    const ability = inferToolAbility(lower);
+    const abMod = abilities[ability].modifier;
+    const isExpert = hasToolExpertise || explicitToolExpertiseSet.has(lower);
+    const profAdd = isExpert ? proficiencyBonus * 2 : proficiencyBonus;
+    const sources: BreakdownItem[] = [
+      { label: ABILITY_LABELS[ability], value: abMod },
+      {
+        label: isExpert ? 'Tool Expertise (2×PB)' : 'Proficiency',
+        value: profAdd,
+      },
+    ];
+    let bonus = abMod + profAdd;
+    for (const cm of checkAllModifiers) {
+      bonus += cm.value;
+      sources.push({ label: cm.label, value: cm.value });
+    }
+    if (exhaustionPenalty !== 0) {
+      bonus += exhaustionPenalty;
+      sources.push({ label: `Exhaustion Lv. ${exhaustionLevel}`, value: exhaustionPenalty });
+    }
+    toolChecks.push({
+      name: formatToolDisplayName(rawTool),
+      ability,
+      bonus,
+      proficiencyLevel: isExpert ? 'expertise' : 'proficient',
+      sources,
+    });
   }
 
   const explicitLanguages = character.choices.languages ?? [];
@@ -3077,6 +3323,8 @@ export function computeCharacterSheet(
     abilities,
     saves,
     skills,
+    toolChecks,
+    ...(hasToolExpertise ? { hasToolExpertise: true } : {}),
     passivePerception: skills.perception.passive,
     passiveInvestigation: skills.investigation.passive,
     passiveInsight: skills.insight.passive,
