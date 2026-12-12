@@ -45,3 +45,27 @@ it('carries v5 JSON from backup into the external converter', async () => {
   const matchingInputs = screen.getAllByDisplayValue(raw);
   expect(matchingInputs.some((el) => el.getAttribute('placeholder') !== 'Paste BackupBundle or CharacterRecord JSON...')).toBe(true);
 });
+
+it('opens a focused RollPageGear Backup import dialog directly without storage/export clutter and supports Back/full switch', async () => {
+  vi.spyOn(compendiumClient, 'sync').mockImplementation(() => new Promise(() => {}));
+  render(<App />);
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Import Character' }));
+  fireEvent.click(await screen.findByRole('button', { name: /RollPageGear Backup/ }));
+
+  // Focused import dialog is shown immediately without scrolling through storage/export cards
+  expect(await screen.findByText('Import RollPageGear Backup')).toBeVisible();
+  expect(screen.getByRole('button', { name: /Choose \.json File/i })).toBeVisible();
+  expect(screen.getByRole('button', { name: /Paste JSON/i })).toBeVisible();
+  expect(screen.queryByText('Persistent Storage')).not.toBeInTheDocument();
+  expect(screen.queryByText('Compendium Library Sources')).not.toBeInTheDocument();
+
+  // Back returns to format chooser
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+  expect(await screen.findByText('Choose your file format.')).toBeVisible();
+
+  // Opening Backup from header still opens full Backup & Storage view
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  fireEvent.click(screen.getByRole('button', { name: /Open Backup & Export/i }));
+  expect(await screen.findByText('Persistent Storage')).toBeVisible();
+});

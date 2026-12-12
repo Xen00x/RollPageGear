@@ -75,7 +75,7 @@ export function CharacterSwitcherSheet({
 }: CharacterSwitcherSheetProps): React.JSX.Element {
   const setWizardOpen = useAppStore((s) => s.setWizardOpen);
   const setAiImportOpen = useAppStore((s) => s.setAiImportOpen);
-  const setBackupOpen = useAppStore((s) => s.setBackupOpen);
+  const openBackupImport = useAppStore((s) => s.openBackupImport);
   const [view, setView] = React.useState<'list' | 'create'>('list');
   const [hasDraft, setHasDraft] = React.useState(false);
   const [maxHpById, setMaxHpById] = React.useState<Record<string, number>>({});
@@ -145,8 +145,7 @@ export function CharacterSwitcherSheet({
   };
 
   const handleOpenBackup = (): void => {
-    onOpenChange(false);
-    setBackupOpen(true);
+    openBackupImport();
   };
 
   const [pendingDeleteId, setPendingDeleteId] = React.useState<string | null>(null);

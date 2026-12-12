@@ -8,6 +8,7 @@ import { DEFAULT_THEME_CONFIG, type ThemeConfig } from '@/theme/themeConfig';
 export type AppTab = 'overview' | 'actions' | 'spells' | 'inventory' | 'compendium';
 export type EditionFilter = 'all' | Edition;
 export type SyncStatus = 'idle' | 'syncing' | 'ready' | 'error';
+export type BackupViewMode = 'full' | 'import';
 
 export interface EntityPreviewTarget {
   entityType: CompendiumEntityType;
@@ -32,6 +33,8 @@ export interface AppState {
   setImportMenuOpen: (open: boolean) => void;
   openExternalImport: (draft?: string) => void;
   isBackupOpen: boolean;
+  backupViewMode: BackupViewMode;
+  openBackupImport: () => void;
   themeConfig: ThemeConfig;
   isThemeSettingsOpen: boolean;
   isCompendiumSourceOpen: boolean;
@@ -50,7 +53,7 @@ export interface AppState {
   setLevelUpOpen: (open: boolean) => void;
   setQuickEditOpen: (open: boolean) => void;
   setAiImportOpen: (open: boolean) => void;
-  setBackupOpen: (open: boolean) => void;
+  setBackupOpen: (open: boolean, mode?: BackupViewMode) => void;
   setThemeConfig: (config: ThemeConfig) => void;
   setThemeSettingsOpen: (open: boolean) => void;
   setCompendiumSourceOpen: (open: boolean) => void;
@@ -79,6 +82,14 @@ export const useAppStore = create<AppState>((set) => ({
   setImportMenuOpen: (isImportMenuOpen) => set({ isImportMenuOpen }),
   openExternalImport: (draft = '') => set({ externalImportDraft: draft, isAiImportOpen: true, isImportMenuOpen: false, isBackupOpen: false }),
   isBackupOpen: false,
+  backupViewMode: 'full',
+  openBackupImport: () =>
+    set({
+      isBackupOpen: true,
+      backupViewMode: 'import',
+      isImportMenuOpen: false,
+      isCharacterSwitcherOpen: false,
+    }),
   themeConfig: DEFAULT_THEME_CONFIG,
   isThemeSettingsOpen: false,
   isCompendiumSourceOpen: false,
@@ -97,7 +108,11 @@ export const useAppStore = create<AppState>((set) => ({
   setLevelUpOpen: (isLevelUpOpen) => set({ isLevelUpOpen }),
   setQuickEditOpen: (isQuickEditOpen) => set({ isQuickEditOpen }),
   setAiImportOpen: (isAiImportOpen) => set({ isAiImportOpen, externalImportDraft: null }),
-  setBackupOpen: (isBackupOpen) => set({ isBackupOpen }),
+  setBackupOpen: (isBackupOpen, mode) =>
+    set((state) => ({
+      isBackupOpen,
+      backupViewMode: isBackupOpen ? (mode ?? 'full') : state.backupViewMode,
+    })),
   setThemeConfig: (themeConfig) => set({ themeConfig }),
   setThemeSettingsOpen: (isThemeSettingsOpen) => set({ isThemeSettingsOpen }),
   setCompendiumSourceOpen: (isCompendiumSourceOpen) =>

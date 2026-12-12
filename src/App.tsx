@@ -132,7 +132,9 @@ export function App(): React.JSX.Element {
   const isAiImportOpen = useAppStore((s) => s.isAiImportOpen);
   const setAiImportOpen = useAppStore((s) => s.setAiImportOpen);
   const isBackupOpen = useAppStore((s) => s.isBackupOpen);
+  const backupViewMode = useAppStore((s) => s.backupViewMode);
   const setBackupOpen = useAppStore((s) => s.setBackupOpen);
+  const openBackupImport = useAppStore((s) => s.openBackupImport);
   const isCompendiumSourceOpen = useAppStore((s) => s.isCompendiumSourceOpen);
   const setCompendiumSourceOpen = useAppStore((s) => s.setCompendiumSourceOpen);
   const isLicensesOpen = useAppStore((s) => s.isLicensesOpen);
@@ -320,6 +322,12 @@ export function App(): React.JSX.Element {
           <BackupSheet
             open={isBackupOpen}
             onOpenChange={setBackupOpen}
+            mode={backupViewMode}
+            onBackToImportMenu={() => {
+              setBackupOpen(false);
+              setImportMenuOpen(true);
+            }}
+            onSwitchToFullMode={() => setBackupOpen(true, 'full')}
             activeCharacter={api.character}
             allCharacters={api.characters}
             cloudSync={cloudSync}
@@ -380,10 +388,7 @@ export function App(): React.JSX.Element {
             <button
               type="button"
               className="fantasy-btn-iron flex min-h-[56px] w-full flex-col items-start gap-0.5 rounded-[2px] px-3.5 py-3 text-left"
-              onClick={() => {
-                setImportMenuOpen(false);
-                setBackupOpen(true);
-              }}
+              onClick={() => openBackupImport()}
             >
               <span className="text-xs font-bold">RollPageGear Backup (.json)</span>
               <span className="font-sans text-xs font-normal normal-case tracking-normal text-[var(--fantasy-muted)]">

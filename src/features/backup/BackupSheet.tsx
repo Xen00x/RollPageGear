@@ -64,6 +64,9 @@ import { useAppStore } from '@/store/appStore';
 export interface BackupSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  mode?: 'full' | 'import';
+  onBackToImportMenu?: () => void;
+  onSwitchToFullMode?: () => void;
   activeCharacter: CharacterRecord | null;
   allCharacters: CharacterRecord[];
   cloudSync?: CloudBackupSyncState;
@@ -142,11 +145,15 @@ function getCharacterLevel(character: CharacterRecord): number {
 export function BackupSheet({
   open,
   onOpenChange,
+  mode = 'full',
+  onBackToImportMenu,
+  onSwitchToFullMode,
   activeCharacter,
   allCharacters,
   cloudSync,
   onImported,
 }: BackupSheetProps): React.JSX.Element {
+  const isImportOnly = mode === 'import';
   const setCompendiumSourceOpen = useAppStore((s) => s.setCompendiumSourceOpen);
   const { canInstall, isInstalled, promptInstall } = usePwaInstall();
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -471,16 +478,31 @@ export function BackupSheet({
 
   return (
     <Drawer direction="top" open={open} onOpenChange={onOpenChange}>
-      <DrawerContent desktopCenter className="h-[88dvh] md:h-[84dvh] md:max-h-[84dvh]">
+      <DrawerContent
+        desktopCenter
+        className={
+          isImportOnly
+            ? 'max-h-[88dvh] md:max-h-[84dvh] md:max-w-lg'
+            : 'h-[88dvh] md:h-[84dvh] md:max-h-[84dvh]'
+        }
+      >
         <DrawerHeader>
           <div className="flex items-start justify-between gap-3">
             <div className="space-y-1">
               <div className="flex items-center gap-2">
-                <HardDriveDownload className="h-5 w-5 text-[var(--fantasy-gold)]" />
-                <DrawerTitle>Backup &amp; Storage</DrawerTitle>
+                {isImportOnly ? (
+                  <Upload className="h-5 w-5 text-[var(--fantasy-gold)]" />
+                ) : (
+                  <HardDriveDownload className="h-5 w-5 text-[var(--fantasy-gold)]" />
+                )}
+                <DrawerTitle>
+                  {isImportOnly ? 'Import RollPageGear Backup' : 'Backup & Storage'}
+                </DrawerTitle>
               </div>
               <DrawerDescription>
-                Offline storage persistence, file export &amp; JSON backup (PC, Tablet, Android, iOS)
+                {isImportOnly
+                  ? 'Select a .json backup file or paste JSON exported from RollPageGear.'
+                  : 'Offline storage persistence, file export & JSON backup (PC, Tablet, Android, iOS)'}
               </DrawerDescription>
             </div>
 
@@ -488,7 +510,9 @@ export function BackupSheet({
               <Button
                 variant="ghost"
                 size="icon"
-                aria-label="Close Backup & Storage"
+                aria-label={
+                  isImportOnly ? 'Close Import RollPageGear Backup' : 'Close Backup & Storage'
+                }
                 className="shrink-0 text-muted-foreground hover:text-foreground"
               >
                 <X className="h-5 w-5" />
@@ -498,6 +522,8 @@ export function BackupSheet({
         </DrawerHeader>
 
         <DrawerBody className="space-y-4">
+          {!isImportOnly ? (
+            <>
           {/* Quick Link to Compendium Library Sources */}
           <section className="fantasy-card flex items-center justify-between gap-3 rounded-[3px] p-3.5">
             <div className="min-w-0">
@@ -1061,15 +1087,23 @@ export function BackupSheet({
               </div>
             ) : null}
           </section>
+            </>
+          ) : null}
 
           {/* Section 3: Import */}
-          <section className="fantasy-card space-y-3 rounded-[3px] p-3.5">
-            <div className="flex items-center gap-2">
-              <Upload className="h-4 w-4 text-[var(--fantasy-gold)]" />
-              <h3 className="font-fantasy text-sm font-bold text-[var(--fantasy-gold)]">
-                Import JSON
-              </h3>
-            </div>
+          <section
+            className={
+              isImportOnly ? 'space-y-3' : 'fantasy-card space-y-3 rounded-[3px] p-3.5'
+            }
+          >
+            {!isImportOnly ? (
+              <div className="flex items-center gap-2">
+                <Upload className="h-4 w-4 text-[var(--fantasy-gold)]" />
+                <h3 className="font-fantasy text-sm font-bold text-[var(--fantasy-gold)]">
+                  Import JSON
+                </h3>
+              </div>
+            ) : null}
 
             <input
               ref={fileInputRef}
@@ -1083,11 +1117,19 @@ export function BackupSheet({
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <Button
                 type="button"
-                variant="outline"
+                variant={isImportOnly ? 'default' : 'outline'}
                 onClick={() => fileInputRef.current?.click()}
-                className="min-h-[44px] justify-start gap-2"
+                className={cn(
+                  'min-h-[44px] justify-start gap-2',
+                  isImportOnly && 'fantasy-btn-primary rounded-[2px] font-bold',
+                )}
               >
-                <FileJson className="h-4 w-4 shrink-0 text-[var(--fantasy-gold)]" />
+                <FileJson
+                  className={cn(
+                    'h-4 w-4 shrink-0',
+                    isImportOnly ? 'text-current' : 'text-[var(--fantasy-gold)]',
+                  )}
+                />
                 <span className="truncate">
                   {selectedFileName ?? 'Choose .json File'}
                 </span>
@@ -1317,40 +1359,75 @@ export function BackupSheet({
               </div>
             ) : null}
           </section>
-          {/* Legal & Licenses Quick Link */}
-          <section className="fantasy-card flex items-center justify-between gap-3 rounded-[3px] p-3.5">
-            <div className="min-w-0">
-              <h3 className="font-fantasy text-sm font-bold text-[var(--fantasy-gold)]">
-                Licenses &amp; Credits
-              </h3>
-              <p className="text-xs text-muted-foreground">
-                MIT, SRD 5.1/5.2 CC BY 4.0 attribution, fonts, and open-source notices.
-              </p>
+          {isImportOnly && onSwitchToFullMode ? (
+            <div className="border-t border-[var(--fantasy-border-outer)]/50 pt-2.5 text-center">
+              <button
+                type="button"
+                onClick={onSwitchToFullMode}
+                className="text-xs text-muted-foreground underline-offset-4 hover:text-[var(--fantasy-gold)] hover:underline"
+              >
+                Need Cloud Folder Sync or Export? Open full Backup &amp; Storage
+              </button>
             </div>
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => {
-                onOpenChange(false);
-                useAppStore.getState().setLicensesOpen(true);
-              }}
-              className="fantasy-btn-iron min-h-[44px] shrink-0 rounded-[2px] px-3 text-xs font-bold"
-            >
-              View
-            </Button>
-          </section>
+          ) : null}
+          {!isImportOnly ? (
+            /* Legal & Licenses Quick Link */
+            <section className="fantasy-card flex items-center justify-between gap-3 rounded-[3px] p-3.5">
+              <div className="min-w-0">
+                <h3 className="font-fantasy text-sm font-bold text-[var(--fantasy-gold)]">
+                  Licenses &amp; Credits
+                </h3>
+                <p className="text-xs text-muted-foreground">
+                  MIT, SRD 5.1/5.2 CC BY 4.0 attribution, fonts, and open-source notices.
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => {
+                  onOpenChange(false);
+                  useAppStore.getState().setLicensesOpen(true);
+                }}
+                className="fantasy-btn-iron min-h-[44px] shrink-0 rounded-[2px] px-3 text-xs font-bold"
+              >
+                View
+              </Button>
+            </section>
+          ) : null}
         </DrawerBody>
 
         <DrawerFooter>
-          <DrawerClose asChild>
-            <Button
-              type="button"
-              variant="secondary"
-              className="min-h-[44px] w-full"
-            >
-              Close
-            </Button>
-          </DrawerClose>
+          {isImportOnly && onBackToImportMenu ? (
+            <div className="grid grid-cols-2 gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={onBackToImportMenu}
+                className="fantasy-btn-iron min-h-[44px] rounded-[2px] text-xs font-bold"
+              >
+                Back
+              </Button>
+              <DrawerClose asChild>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="min-h-[44px] w-full"
+                >
+                  Close
+                </Button>
+              </DrawerClose>
+            </div>
+          ) : (
+            <DrawerClose asChild>
+              <Button
+                type="button"
+                variant="secondary"
+                className="min-h-[44px] w-full"
+              >
+                Close
+              </Button>
+            </DrawerClose>
+          )}
         </DrawerFooter>
       </DrawerContent>
     </Drawer>
