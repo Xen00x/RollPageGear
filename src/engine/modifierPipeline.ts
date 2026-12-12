@@ -1627,6 +1627,11 @@ export function computeCharacterSheet(
   let acValue = 0;
   let stealthDisadvantage = false;
 
+  const isEquippedArmorMithral = Boolean(
+    equippedArmor &&
+      /\bmithral\b/i.test(equippedArmorEntry?.name || equippedArmor.name),
+  );
+
   if (equippedArmor?.armor) {
     const armor = equippedArmor.armor;
     const magicBonus = equippedArmorEntry?.magicBonus ?? equippedArmor.magicBonus ?? 0;
@@ -1646,7 +1651,7 @@ export function computeCharacterSheet(
         acSources.push({ label: 'Dexterity', value: dexPart });
       }
     }
-    stealthDisadvantage = Boolean(armor.stealthDisadvantage);
+    stealthDisadvantage = isEquippedArmorMithral ? false : Boolean(armor.stealthDisadvantage);
 
     if (fightingStyles.has('defense')) {
       acValue += 1;
@@ -2535,7 +2540,8 @@ export function computeCharacterSheet(
     equippedArmor?.armor?.category === 'heavy' &&
     equippedArmor.armor.strRequirement !== undefined &&
     abilities.str.score < equippedArmor.armor.strRequirement &&
-    !isDwarf2014
+    !isDwarf2014 &&
+    !isEquippedArmorMithral
   ) {
     walkSpeed = Math.max(0, walkSpeed - 10);
     speedSources.push({
@@ -3126,9 +3132,9 @@ export function computeCharacterSheet(
       maxAttunement = Math.max(maxAttunement, 4);
     }
   }
-  const attunedUsed = character.choices.inventory.filter(
-    (entry) => entry.attuned === true,
-  ).length;
+  const attunedUsed =
+    character.choices.inventory.filter((entry) => entry.attuned === true).length +
+    character.custom.items.filter((ci) => ci.attuned === true).length;
 
   // -------------------------------------------------------------------------
   // 11. Class & Subclass Resources
@@ -3502,10 +3508,34 @@ export function computeCharacterSheet(
       .trim()
       .replace(/(^|\s)([a-z])/g, (m) => m.toUpperCase());
 
+  // Suppress generic background "(Choice)" tool placeholders once the character has a concrete tool in that category
+  const hasResolvedArtisanTool = toolProfs.some((t) =>
+    /(supplies|tools|utensils)/i.test(t) &&
+    !/artisan'?s tools|thieves'? tools|\(choice\)|of your choice/i.test(t),
+  );
+  const hasResolvedGamingSet = toolProfs.some((t) =>
+    /(dice|dragonchess|playing card|three-dragon ante|cards)/i.test(t) &&
+    !/\(choice\)|of your choice/i.test(t),
+  );
+  const hasResolvedInstrument = toolProfs.some((t) =>
+    /(bagpipes|drum|dulcimer|flute|lute|lyre|horn|pan flute|shawm|viol)/i.test(t) &&
+    !/\(choice\)|of your choice/i.test(t),
+  );
+  for (let i = toolProfs.length - 1; i >= 0; i -= 1) {
+    const lower = toolProfs[i]!.trim().toLowerCase();
+    if (
+      (hasResolvedArtisanTool && /artisan'?s tools\s*\(choice\)/i.test(lower)) ||
+      (hasResolvedGamingSet && /gaming set\s*\(choice\)/i.test(lower)) ||
+      (hasResolvedInstrument && /musical instrument\s*\(choice\)/i.test(lower))
+    ) {
+      toolProfs.splice(i, 1);
+    }
+  }
+
   const toolChecks: ComputedToolCheck[] = [];
   for (const rawTool of toolProfs) {
     const lower = rawTool.trim().toLowerCase();
-    if (!lower || lower.includes('of your choice')) continue;
+    if (!lower || lower.includes('of your choice') || lower.includes('(choice)')) continue;
     const ability = inferToolAbility(lower);
     const abMod = abilities[ability].modifier;
     const isExpert = hasToolExpertise || explicitToolExpertiseSet.has(lower);

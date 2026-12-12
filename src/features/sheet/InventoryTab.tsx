@@ -770,6 +770,9 @@ export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
                                 {customItem.name}
                               </span>
                               <Badge variant="outline">Custom</Badge>
+                              {customItem.attuned ? (
+                                <Badge variant="default">Attuned</Badge>
+                              ) : null}
                             </div>
                             <div className="flex flex-wrap items-center gap-1.5">
                               <Badge variant="item">

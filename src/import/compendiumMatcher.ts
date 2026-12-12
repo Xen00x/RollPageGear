@@ -23,6 +23,7 @@ import {
   type StatModifier,
 } from '@/db/schemas';
 import { CompendiumSearchIndex } from '@/db/searchIndex';
+import { stripPossessiveDisplayName } from '@/engine/compendiumAliases';
 import { loadCompendiumContext } from '@/engine/compendiumContext';
 import { computeCharacterSheet } from '@/engine/modifierPipeline';
 import { OFFICIAL_WOTC_SOURCES } from '@/etl/normalizer';
@@ -630,6 +631,7 @@ function matchEntitySlot(
   summaries: EntitySummary[],
   summaryByTypedId: Map<string, EntitySummary>,
   classHint?: string,
+  options?: { isHomebrew?: boolean; itemType?: string },
 ): MatchItem {
   const trimmed = queryName.trim();
   const qLower = trimmed.toLowerCase();
@@ -648,7 +650,15 @@ function matchEntitySlot(
     if (baseFeat !== qLower) exactAll = findExactMatches(summaries, baseFeat);
   }
 
-  if (exactAll.length === 0 && entityType === 'item') {
+  // SRD <-> Named-wizard spell alias fallback (e.g. "Tasha's Hideous Laughter" -> "Hideous Laughter")
+  if (exactAll.length === 0 && entityType === 'spell') {
+    const stripped = stripPossessiveDisplayName(trimmed);
+    if (stripped) {
+      exactAll = findExactMatches(summaries, stripped.toLowerCase());
+    }
+  }
+
+  if (exactAll.length === 0 && entityType === 'item' && !options?.isHomebrew) {
     const plusSuffix = qLower.match(/^(.+?),\s*(\+\d+)$/);
     if (plusSuffix?.[1] && plusSuffix[2]) {
       const base = plusSuffix[1].trim();
@@ -662,6 +672,39 @@ function matchEntitySlot(
       }
       if (exactAll.length === 0) {
         exactAll = findExactMatches(summaries, `${base} armor`);
+      }
+    }
+    // DDB reversed comma format: "Clothes, Traveler's" -> "Traveler's Clothes", "Rope, Hempen (50 feet)" -> "Hempen Rope (50 feet)"
+    if (exactAll.length === 0) {
+      const commaMatch = qLower.match(/^([^,]+),\s*([^(]+?)(?:\s*(\([^)]+\)))?$/);
+      if (commaMatch?.[1] && commaMatch[2] && !commaMatch[2].trim().startsWith('+')) {
+        const flipped = `${commaMatch[2].trim()} ${commaMatch[1].trim()}${commaMatch[3] ? ` ${commaMatch[3].trim()}` : ''}`;
+        exactAll = findExactMatches(summaries, flipped);
+      }
+    }
+    // DDB Potion parenthetical tier: "Potion of Healing (Greater)" -> "Potion of Greater Healing"
+    if (exactAll.length === 0) {
+      const potionMatch = qLower.match(/^potion of healing\s*\((greater|superior|supreme)\)$/);
+      if (potionMatch?.[1]) {
+        exactAll = findExactMatches(summaries, `potion of ${potionMatch[1]} healing`);
+      }
+    }
+    // DDB Mithral armor: "Mithral Half Plate" -> base armor ("Half Plate Armor") while preserving Mithral name/rules
+    if (exactAll.length === 0 && qLower.startsWith('mithral ')) {
+      const baseArmor = qLower.slice('mithral '.length).trim();
+      exactAll = findExactMatches(summaries, baseArmor);
+      if (exactAll.length === 0) {
+        exactAll = findExactMatches(summaries, `${baseArmor} armor`);
+      }
+    }
+    // DDB short armor name ("Studded Leather" -> "Studded Leather Armor") & ammo ("Crossbow Bolts" -> "Crossbow Bolts (20)")
+    if (exactAll.length === 0) {
+      exactAll = findExactMatches(summaries, `${qLower} armor`);
+    }
+    if (exactAll.length === 0) {
+      exactAll = findExactMatches(summaries, `${qLower} (20)`);
+      if (exactAll.length === 0) {
+        exactAll = findExactMatches(summaries, `${qLower} (50)`);
       }
     }
     if (exactAll.length === 0) {
@@ -704,6 +747,19 @@ function matchEntitySlot(
     classHint,
   );
   if (nearExactResolved) return nearExactResolved;
+
+  // Homebrew items without an exact compendium match stay cleanly unmatched (custom items)
+  // rather than falsely binding to unrelated official weapons/gear (e.g. "Shattered Sun Blade" -> "Sun Blade").
+  if (options?.isHomebrew && entityType === 'item') {
+    return {
+      key,
+      entityType,
+      queryName: trimmed,
+      status: 'unmatched',
+      selectedId: null,
+      candidates: [],
+    };
+  }
 
   // 3. MiniSearch + name-relevance fuzzy/partial matching (preferred edition first, fallback 'all')
   const candidateMap = new Map<string, { candidate: MatchCandidate; className?: string }>();
@@ -769,12 +825,37 @@ function matchEntitySlot(
     };
   }
 
+  // Guard against false-positive item auto-binding:
+  // - Single-word mundane gear query ("Helm") must not auto-bind to a multi-word magic/wondrous item ("Dread Helm").
+  // - Destructive/custom prefix ("Shattered Sun Blade", "Broken ...", "Cursed ...") must not auto-bind.
+  const topCandidate = sortedCandidates[0];
+  let autoSelectId: string | null = topCandidate?.id ?? null;
+  if (entityType === 'item' && topCandidate) {
+    const qTokens = normalizeName(trimmed).split(' ').filter(Boolean);
+    const cTokens = normalizeName(topCandidate.name).split(' ').filter(Boolean);
+    const hasCustomPrefix = /^(shattered|broken|damaged|cracked|ruined|cursed|homebrew)\b/i.test(
+      trimmed,
+    );
+    const mundaneGearToMagicWondrous =
+      options?.itemType === 'gear' &&
+      qTokens.length === 1 &&
+      cTokens.length > 1 &&
+      cTokens[0] !== qTokens[0] &&
+      /\b(wondrous|ring|wand|staff|rod)\b/i.test(topCandidate.subtitle);
+    if (
+      (hasCustomPrefix && !normalizeName(topCandidate.name).includes(qTokens[0] ?? '')) ||
+      mundaneGearToMagicWondrous
+    ) {
+      autoSelectId = null;
+    }
+  }
+
   return {
     key,
     entityType,
     queryName: trimmed,
-    status: 'ambiguous',
-    selectedId: sortedCandidates[0]?.id ?? null,
+    status: autoSelectId === null ? 'unmatched' : 'ambiguous',
+    selectedId: autoSelectId,
     candidates: sortedCandidates,
   };
 }
@@ -805,6 +886,7 @@ export async function matchImportPayload(
     entityType: CompendiumEntityType,
     queryName: string,
     classHint?: string,
+    options?: { isHomebrew?: boolean; itemType?: string },
   ): void => {
     items.push(
       matchEntitySlot(
@@ -816,6 +898,7 @@ export async function matchImportPayload(
         summariesByType[entityType],
         summaryByTypedId,
         classHint,
+        options,
       ),
     );
   };
@@ -855,7 +938,10 @@ export async function matchImportPayload(
   for (let i = 0; i < inventory.length; i += 1) {
     const item = inventory[i];
     if (!item) continue;
-    pushMatch(`item:${i}`, 'item', item.name);
+    pushMatch(`item:${i}`, 'item', item.name, undefined, {
+      isHomebrew: item.isHomebrew,
+      itemType: item.type,
+    });
   }
 
   const counts = { exact: 0, ambiguous: 0, unmatched: 0 };
@@ -1163,6 +1249,7 @@ export async function buildCharacterFromImport(
       const keepImportedName =
         effectiveBonusOverride !== undefined ||
         /,\s*\+\d+\b/.test(invItem.name) ||
+        /\bmithral\b/i.test(invItem.name) ||
         (compItem !== undefined &&
           normalizeName(invItem.name) !== normalizeName(compItem.name) &&
           invItem.name.trim().length > 0 &&
@@ -1187,6 +1274,7 @@ export async function buildCharacterFromImport(
         weight: invItem.inExtradimensionalContainer ? 0 : (invItem.weight ?? 0),
         quantity: invItem.quantity ?? 1,
         equipped: invItem.equipped ?? false,
+        ...(invItem.attuned ? { attuned: true } : {}),
         entries: [invItem.description?.trim() || `Imported item: ${invItem.name}`],
       });
     }
@@ -1244,7 +1332,7 @@ export async function buildCharacterFromImport(
     state: {
       currentHp: payload.currentHp ?? 0,
       tempHp: payload.tempHp ?? 0,
-      usedSpellSlots: {},
+      usedSpellSlots: payload.usedSpellSlots ? { ...payload.usedSpellSlots } : {},
       hitDiceUsed: {},
       deathSaves: {
         successes: 0,

@@ -428,6 +428,7 @@ export const CustomItemSchema = z.object({
   weight: z.number().min(0),
   quantity: z.number().int().min(0),
   equipped: z.boolean(),
+  attuned: z.boolean().optional(),
   entries: z.array(EntryNodeSchema),
   modifiers: z.array(StatModifierSchema).optional(),
 });

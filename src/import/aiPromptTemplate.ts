@@ -67,6 +67,7 @@ export const ImportPayloadSchema = z.object({
         type: ItemTypeSchema.optional(),
         weight: z.number().min(0).optional(),
         magicBonus: z.number().int().optional(),
+        isHomebrew: z.boolean().optional(),
         inExtradimensionalContainer: z.boolean().optional(),
         description: z.string().optional(),
       }),
@@ -84,6 +85,7 @@ export const ImportPayloadSchema = z.object({
   modifiers: z.array(StatModifierSchema).optional(),
   currentHp: z.number().int().min(0).optional(),
   tempHp: z.number().int().min(0).optional(),
+  usedSpellSlots: z.record(z.string(), z.number().int().min(0)).optional(),
   ignoreEncumbrance: z.boolean().optional(),
   ignoreCoinWeight: z.boolean().optional(),
   currency: z

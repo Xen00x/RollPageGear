@@ -896,7 +896,12 @@ export function parseDndBeyondJson(rawText: string): ParseImportResult {
       const rawQty = getFiniteNumber(entry.quantity);
       const quantity = rawQty !== undefined ? Math.max(1, Math.trunc(rawQty)) : 1;
       const equipped = typeof entry.equipped === 'boolean' ? entry.equipped : undefined;
-      const attuned = typeof entry.isAttuned === 'boolean' ? entry.isAttuned : undefined;
+      const canAttune = def?.canAttune;
+      const attuned =
+        typeof entry.isAttuned === 'boolean' && canAttune !== false
+          ? entry.isAttuned
+          : undefined;
+      const isHomebrew = def?.isHomebrew === true ? true : undefined;
       const itemType = mapDdbItemType(def);
       const rawWeight = def ? getFiniteNumber(def.weight) : getFiniteNumber(entry.weight);
       const weight = rawWeight !== undefined && rawWeight >= 0 ? rawWeight : undefined;
@@ -947,6 +952,7 @@ export function parseDndBeyondJson(rawText: string): ParseImportResult {
         ...(itemType !== undefined ? { type: itemType } : {}),
         ...(weight !== undefined ? { weight } : {}),
         ...(magicBonus !== undefined ? { magicBonus } : {}),
+        ...(isHomebrew ? { isHomebrew: true } : {}),
         ...(inExtradimensionalContainer ? { inExtradimensionalContainer: true } : {}),
         ...(description ? { description } : {}),
       });
@@ -1004,6 +1010,19 @@ export function parseDndBeyondJson(rawText: string): ParseImportResult {
   const rawTempHp = getFiniteNumber(data.temporaryHitPoints);
   const tempHp = rawTempHp !== undefined ? Math.max(0, Math.trunc(rawTempHp)) : undefined;
 
+  // Expended spell slots (levels 1..9)
+  const usedSpellSlots: Record<string, number> = {};
+  if (Array.isArray(data.spellSlots)) {
+    for (const slot of data.spellSlots) {
+      if (!isRecord(slot)) continue;
+      const lvl = getFiniteNumber(slot.level);
+      const used = getFiniteNumber(slot.used);
+      if (lvl !== undefined && lvl >= 1 && lvl <= 9 && used !== undefined && used > 0) {
+        usedSpellSlots[String(Math.trunc(lvl))] = Math.trunc(used);
+      }
+    }
+  }
+
   const classes = parsedClasses.map(({ name: className, subclass, level, hpPerLevel }) => ({
     name: className,
     subclass,
@@ -1041,6 +1060,7 @@ export function parseDndBeyondJson(rawText: string): ParseImportResult {
       : {}),
     ...(currentHp !== undefined ? { currentHp } : {}),
     ...(tempHp !== undefined ? { tempHp } : {}),
+    ...(Object.keys(usedSpellSlots).length > 0 ? { usedSpellSlots } : {}),
     ...(ignoreEncumbrance ? { ignoreEncumbrance: true } : {}),
     ...(ignoreCoinWeight ? { ignoreCoinWeight: true } : {}),
     ...(currency !== undefined ? { currency } : {}),

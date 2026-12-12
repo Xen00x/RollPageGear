@@ -1,5 +1,9 @@
 import { compendiumDb, type CompendiumDB } from '@/db/compendiumDb';
 import {
+  resolveAliasedItemById,
+  resolveAliasedSpellById,
+} from '@/engine/compendiumAliases';
+import {
   buildSpellNameIndex,
   resolveBonusSpellRef,
 } from '@/engine/spellLimits';
@@ -84,6 +88,21 @@ export async function loadCompendiumContext(
   const subclasses = toRecord(subclassRows);
   const items = toRecord(itemRows);
 
+  // Resolve any SRD <-> Full-Compendium aliased item IDs (e.g. handy-haversack_dmg <-> named counterpart)
+  const missingItemIds = itemIds.filter((id) => !items[id]);
+  if (missingItemIds.length > 0) {
+    const editionItemList = await db.items
+      .where('edition')
+      .equals(character.edition)
+      .toArray();
+    for (const missingId of missingItemIds) {
+      const aliased = resolveAliasedItemById(missingId, editionItemList);
+      if (aliased) {
+        items[missingId] = aliased;
+      }
+    }
+  }
+
   // Collect referenced feat IDs from background, species:originFeat, ASI/feat selections, and feat ChoiceSpecs
   const featIdSet = new Set<string>();
   if (background?.originFeatId) {
@@ -136,11 +155,13 @@ export async function loadCompendiumContext(
     }
   }
 
-  // Collect spell IDs from prepared spells, known spells, and unlocked subclass bonusSpells
+  // Collect spell IDs from prepared spells, known spells, bonus/item selections, and unlocked subclass bonusSpells
   const spellIdSet = new Set<string>(
     [
       ...character.choices.preparedSpellIds,
       ...(character.choices.knownSpellIds ?? []),
+      ...(character.choices.selections['bonus:spells'] ?? []),
+      ...(character.choices.selections['item:spells'] ?? []),
     ].filter((id) => id.length > 0),
   );
   const rawBonusSpellRefs: string[] = [];
@@ -171,27 +192,42 @@ export async function loadCompendiumContext(
 
   const resolvedSpellsRecord = toRecord(spellRows);
 
-  // Resolve any name-based subclass bonusSpells (e.g. "heroism", "branding smite")
+  // Resolve SRD <-> Full-Compendium aliased spell IDs (e.g. hideous-laughter_phb <-> tashas-hideous-laughter_phb)
+  // and any name-based subclass bonusSpells (e.g. "heroism", "branding smite")
+  const missingDirectSpellIds = spellIds.filter(
+    (id) => !resolvedSpellsRecord[id] && !rawBonusSpellRefs.includes(id),
+  );
   const unresolvedBonusRefs = rawBonusSpellRefs.filter(
     (ref) => !resolvedSpellsRecord[ref],
   );
-  if (unresolvedBonusRefs.length > 0) {
+  if (missingDirectSpellIds.length > 0 || unresolvedBonusRefs.length > 0) {
     const editionSpellList = await db.spells
       .where('edition')
       .equals(character.edition)
       .toArray();
-    const byId = new Map<string, CompendiumSpell>();
-    for (const sp of Object.values(resolvedSpellsRecord)) byId.set(sp.id, sp);
-    for (const sp of editionSpellList) byId.set(sp.id, sp);
-    const byName = buildSpellNameIndex(byId.values());
-    const allowCrossEdition =
-      (character.rulesConfig.rulesMode ?? 'strict') !== 'strict';
-    for (const ref of unresolvedBonusRefs) {
-      const matched = resolveBonusSpellRef(ref, byId, byName, character.edition, {
-        allowCrossEdition,
-      });
-      if (matched) {
-        resolvedSpellsRecord[matched.id] = matched;
+    for (const missingId of missingDirectSpellIds) {
+      const aliased = resolveAliasedSpellById(missingId, editionSpellList);
+      if (aliased) {
+        resolvedSpellsRecord[missingId] = aliased;
+      }
+    }
+    if (unresolvedBonusRefs.length > 0) {
+      const byId = new Map<string, CompendiumSpell>();
+      for (const [k, sp] of Object.entries(resolvedSpellsRecord)) {
+        byId.set(k, sp);
+        byId.set(sp.id, sp);
+      }
+      for (const sp of editionSpellList) byId.set(sp.id, sp);
+      const byName = buildSpellNameIndex(byId.values());
+      const allowCrossEdition =
+        (character.rulesConfig.rulesMode ?? 'strict') !== 'strict';
+      for (const ref of unresolvedBonusRefs) {
+        const matched = resolveBonusSpellRef(ref, byId, byName, character.edition, {
+          allowCrossEdition,
+        });
+        if (matched) {
+          resolvedSpellsRecord[matched.id] = matched;
+        }
       }
     }
   }

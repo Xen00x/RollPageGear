@@ -240,7 +240,8 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
 
   const mergedCompendiumSpells = React.useMemo(() => {
     const byId = new Map<string, CompendiumSpell>();
-    for (const sp of Object.values(ctx.spells)) {
+    for (const [key, sp] of Object.entries(ctx.spells)) {
+      byId.set(key, sp);
       byId.set(sp.id, sp);
     }
     for (const sp of editionSpells ?? []) {
