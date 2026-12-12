@@ -1,5 +1,6 @@
 import { execSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { fileURLToPath, URL } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
@@ -26,8 +27,12 @@ function resolveAppVersion(): string {
 }
 
 function stagingHtmlMetaPlugin(appEnv: string): Plugin {
+  let outDir = 'dist';
   return {
     name: 'rollpagegear-staging-meta',
+    configResolved(config) {
+      outDir = config.build.outDir;
+    },
     transformIndexHtml(html) {
       if (appEnv !== 'staging') return html;
       const prefixedHtml = html.replace(
@@ -45,6 +50,10 @@ function stagingHtmlMetaPlugin(appEnv: string): Plugin {
           },
         ],
       };
+    },
+    closeBundle() {
+      if (appEnv !== 'staging') return;
+      writeFileSync(resolve(outDir, 'robots.txt'), 'User-agent: *\nDisallow: /\n', 'utf8');
     },
   };
 }
@@ -78,11 +87,17 @@ export default defineConfig(({ mode }) => {
         ],
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,json,woff2,txt}'],
+          globIgnores: ['robots.txt', 'sitemap.xml'],
           maximumFileSizeToCacheInBytes: 25 * 1024 * 1024,
           cleanupOutdatedCaches: true,
           clientsClaim: true,
           skipWaiting: true,
-          navigateFallbackDenylist: [/^\/assets\//, /^\/compendium\//],
+          navigateFallbackDenylist: [
+            /^\/assets\//,
+            /^\/compendium\//,
+            /^\/robots\.txt$/,
+            /^\/sitemap\.xml$/,
+          ],
         },
         manifest: {
           name: isStaging ? 'RollPageGear (Staging)' : 'RollPageGear',

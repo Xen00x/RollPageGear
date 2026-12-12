@@ -31,6 +31,7 @@ const ALLOWED_TOP_LEVEL_ENTRIES = new Set([
   'og-image.png',
   'og-image.svg',
   'robots.txt',
+  'sitemap.xml',
   '_headers',
   '_redirects',
 ]);

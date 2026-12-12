@@ -27,6 +27,12 @@
 /compendium/manifest.json
   Cache-Control: no-cache
 
+/robots.txt
+  Cache-Control: public, max-age=3600
+
+/sitemap.xml
+  Cache-Control: public, max-age=3600
+
 /LICENSE
   Content-Type: text/plain; charset=utf-8
 

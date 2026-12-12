@@ -25,23 +25,89 @@
       sizes="192x192"
       href="/icons/icon-192.png"
     />
+    <link rel="canonical" href="https://rollpagegear.com/" />
+    <meta name="application-name" content="RollPageGear" />
     <meta
       name="description"
-      content="RollPageGear — Character Sheets for 5e 2014+2024. Offline-first PWA with dice roller and custom compendium."
+      content="Free interactive D&D 5e character sheet for 2014 & 2024 rules. Offline-first PWA with dice roller, spell tracker, level-up builder, and custom compendium."
     />
+    <meta property="og:site_name" content="RollPageGear" />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://rollpagegear.com/" />
-    <meta property="og:title" content="RollPageGear — Character Sheets for 5e 2014+2024" />
+    <meta
+      property="og:title"
+      content="RollPageGear — Free Interactive D&D 5e Character Sheet (2014 & 2024)"
+    />
     <meta
       property="og:description"
-      content="Offline-first character sheets, dice roller, and custom compendium for 5e 2014+2024."
+      content="Free interactive D&D 5e character sheet for 2014 & 2024 rules. Offline-first PWA with dice roller, spell tracker, level-up builder, and custom compendium."
     />
     <meta property="og:image" content="https://rollpagegear.com/icons/icon-512.png" />
+    <meta property="og:image:alt" content="RollPageGear crest icon" />
     <meta name="twitter:card" content="summary" />
-    <title>RollPageGear — Character Sheets for 5e 2014+2024</title>
+    <meta
+      name="twitter:title"
+      content="RollPageGear — Free Interactive D&D 5e Character Sheet (2014 & 2024)"
+    />
+    <meta
+      name="twitter:description"
+      content="Free interactive D&D 5e character sheet for 2014 & 2024 rules. Offline-first PWA with dice roller, spell tracker, level-up builder, and custom compendium."
+    />
+    <meta name="twitter:image" content="https://rollpagegear.com/icons/icon-512.png" />
+    <title>RollPageGear — Free Interactive D&D 5e Character Sheet (2014 & 2024)</title>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "RollPageGear",
+        "alternateName": ["RollPageGear 5e Character Sheet", "RPG 5e Sheet"],
+        "url": "https://rollpagegear.com/",
+        "image": "https://rollpagegear.com/icons/icon-512.png",
+        "applicationCategory": "GameApplication",
+        "operatingSystem": "Any",
+        "browserRequirements": "Requires JavaScript. Works offline as a Progressive Web App.",
+        "description": "Free interactive 5e character sheet compatible with D&D 5e (2014 and 2024 SRD rules), featuring a built-in dice roller, spell slot tracker, character builder, local backup, and custom compendium import.",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "featureList": [
+          "Interactive 5e character sheet for 2014 and 2024 rules",
+          "Cryptographic dice roller with advantage, disadvantage, and critical hit scaling",
+          "Spellbook and spell slot tracker with upcast damage scaling",
+          "Step-by-step character creation wizard and level-up builder",
+          "Offline-first Progressive Web App with local IndexedDB storage and backup sync",
+          "Custom compendium and homebrew pack import"
+        ]
+      }
+    </script>
   </head>
   <body class="bg-[#131112] text-[#f3ead8] antialiased selection:bg-slate-400/30 selection:text-slate-100">
-    <div id="root"></div>
+    <div id="root">
+      <main class="mx-auto flex min-h-screen max-w-2xl flex-col justify-center gap-4 px-6 py-12 text-[#f3ead8]">
+        <h1 class="text-2xl font-bold tracking-wide">
+          RollPageGear — Free Interactive D&amp;D 5e Character Sheet
+        </h1>
+        <p class="text-sm leading-relaxed text-[#f3ead8]/80">
+          Offline-first interactive character sheet for 5e (2014 &amp; 2024 SRD rules) with an integrated dice roller, spell tracker, step-by-step character builder, local backup sync, and custom compendium support. No account or server required.
+        </p>
+        <ul class="list-disc space-y-1 pl-5 text-sm text-[#f3ead8]/75">
+          <li>Interactive 5e character sheet with automatic modifiers, AC, attacks, skills, and saves</li>
+          <li>Built-in dice roller for ability checks, saving throws, weapon attacks, and upcast spells</li>
+          <li>Character wizard, multiclass level-up builder, and quick edit tools</li>
+          <li>Works fully offline as a Progressive Web App with local JSON backup and cloud file sync</li>
+        </ul>
+        <p class="text-xs text-[#f3ead8]/55">
+          Independent 5e compatible open-source tool powered by SRD 5.1 &amp; SRD 5.2.1 (CC-BY-4.0). Not affiliated with Wizards of the Coast.
+        </p>
+        <noscript>
+          <p class="rounded border border-[#f3ead8]/20 px-4 py-3 text-sm text-[#f3ead8]">
+            Please enable JavaScript to open your interactive RollPageGear character sheet.
+          </p>
+        </noscript>
+      </main>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
