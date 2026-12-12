@@ -4,6 +4,14 @@ All notable changes to RollPageGear are documented in this file.
 
 The format follows [Conventional Commits](https://www.conventionalcommits.org/) and [Semantic Versioning](https://semver.org/).
 
+## [v1.1.1] - 2026-12-12
+
+### Bug Fixes
+- **ux**: open focused RollPageGear JSON import dialog from Import Character (349155b)
+
+### Other Changes
+- **compliance**: remove third-party spell name examples from comments (f795b9d)
+
 ## [v1.1.0] - 2026-12-12
 
 ### Features
