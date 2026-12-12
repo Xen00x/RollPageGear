@@ -4,6 +4,14 @@ All notable changes to RollPageGear are documented in this file.
 
 The format follows [Conventional Commits](https://www.conventionalcommits.org/) and [Semantic Versioning](https://semver.org/).
 
+## [v1.4.0] - 2026-12-12
+
+### Features
+- **seo**: add robots.txt, sitemap, JSON-LD, and search metadata (63450d4)
+
+### Bug Fixes
+- **security**: harden headers, parsers, cloud sync, CI, and add ESLint (1e7ba3d)
+
 ## [v1.3.1] - 2026-12-12
 
 ### Styling & UX
