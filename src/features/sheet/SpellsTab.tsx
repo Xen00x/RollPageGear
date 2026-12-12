@@ -171,6 +171,10 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
       displayText: string;
     };
   } | null>(null);
+  const isDiceToastVisible = useRollStore(
+    (s) => s.toastVisible && Boolean(s.lastRoll) && !s.isTrayOpen,
+  );
+  const diceToastHeight = useRollStore((s) => s.diceToastHeight);
   const [customPreviewSpell, setCustomPreviewSpell] =
     React.useState<CustomSpell | null>(null);
   const [isCustomSpellOpen, setIsCustomSpellOpen] = React.useState(false);
@@ -608,18 +612,6 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
         : '';
     const typeTag = dmg.damageType ? ` ${dmg.damageType}` : '';
     return `${spell.name}${levelTag}${typeTag} damage`;
-  };
-
-  const handleRollSpellDamage = (
-    spell: DisplaySpell,
-    castLevel: number,
-    dmg: ComputedSpellDamage,
-  ): void => {
-    useRollStore.getState().rollFormulaAction({
-      label: buildSpellRollLabel(spell, castLevel, dmg),
-      formula: dmg.rollFormula,
-      characterId: character.id,
-    });
   };
 
   const getAvailableCastSlots = (minLevel: number): Array<{ key: string; label: string; max: number; slotLevel: number; isPact: boolean }> => {
@@ -1071,7 +1063,15 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
         <div
           role="status"
           aria-live="polite"
-          className="pointer-events-none fixed inset-x-3 bottom-[calc(5.25rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-xl lg:inset-x-auto lg:bottom-5 lg:right-6 lg:mx-0 lg:w-96"
+          data-stacked-above-dice={isDiceToastVisible ? 'true' : 'false'}
+          style={
+            isDiceToastVisible
+              ? {
+                  transform: `translateY(-${(diceToastHeight > 0 ? diceToastHeight : 76) + 10}px)`,
+                }
+              : undefined
+          }
+          className="pointer-events-none fixed inset-x-0 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-md px-3 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] transition-transform duration-200 lg:inset-x-auto lg:bottom-5 lg:right-6 lg:mx-0 lg:w-96 lg:max-w-none lg:px-0"
         >
           <div
             className={cn(
@@ -1093,8 +1093,8 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                     formula: action.formula,
                     characterId: character.id,
                   });
-                  setCastFeedback(null);
                 }}
+                aria-label={`Roll ${castFeedback.rollAction.label} (${castFeedback.rollAction.displayText})`}
                 className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-[2px] border border-emerald-400/50 bg-emerald-900/60 px-2 font-mono text-[11px] font-bold text-emerald-100 hover:bg-emerald-800/70 touch-manipulation"
               >
                 <Dices className="h-3.5 w-3.5 shrink-0" />
@@ -1560,7 +1560,7 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                             <>
                               {SPELL_SCHOOL_LABELS[spell.school]} • {spell.castingTime} •{' '}
                               {spell.range}
-                              {baseDamage && (mode === 'class' || (mode === 'known' && !isPrepared && !isCantrip)) ? (
+                              {baseDamage ? (
                                 <span className="font-mono font-semibold text-[var(--fantasy-gold)]">
                                   {' '}• {baseDamage.displayText}
                                 </span>
@@ -1593,20 +1593,6 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                               className="fantasy-btn-iron mr-auto inline-flex min-h-[40px] items-center justify-center rounded-[2px] px-2.5 text-[11px] font-semibold transition-all touch-manipulation active:scale-[0.97]"
                             >
                               Unprepare
-                            </button>
-                          ) : null}
-                          {baseDamage ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleRollSpellDamage(spell, defaultCardLevel, baseDamage)
-                              }
-                              aria-label={`Roll ${spell.name} damage (${baseDamage.displayText})`}
-                              title={`Roll ${baseDamage.rollFormula} (${baseDamage.displayText})`}
-                              className="fantasy-btn-iron inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-[2px] px-2.5 font-mono text-xs font-semibold text-foreground transition-all hover:text-[var(--fantasy-gold)] touch-manipulation active:scale-[0.97]"
-                            >
-                              <Dices className="h-3.5 w-3.5 shrink-0 text-[var(--fantasy-gold)]" />
-                              <span>{baseDamage.displayText}</span>
                             </button>
                           ) : null}
                           {spell.ritual && ritualCaps.canCastPreparedRitual ? (
@@ -1652,20 +1638,6 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                               >
                                 {isCantrip ? 'Cantrip' : 'Prepared'}
                               </Badge>
-                              {baseDamage ? (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleRollSpellDamage(spell, defaultCardLevel, baseDamage)
-                                  }
-                                  aria-label={`Roll ${spell.name} damage (${baseDamage.displayText})`}
-                                  title={`Roll ${baseDamage.rollFormula} (${baseDamage.displayText})`}
-                                  className="fantasy-btn-iron inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-[2px] px-2.5 font-mono text-xs font-semibold text-foreground transition-all hover:text-[var(--fantasy-gold)] touch-manipulation active:scale-[0.97]"
-                                >
-                                  <Dices className="h-3.5 w-3.5 shrink-0 text-[var(--fantasy-gold)]" />
-                                  <span>{baseDamage.displayText}</span>
-                                </button>
-                              ) : null}
                               {spell.ritual && ritualCaps.canCastPreparedRitual ? (
                                 <Button
                                   type="button"
@@ -1885,14 +1857,13 @@ export function SpellsTab({ api }: SpellsTabProps): React.JSX.Element {
                       {slotDamage ? (
                         <span
                           className={cn(
-                            'inline-flex shrink-0 items-center gap-1 font-mono text-xs font-bold',
+                            'shrink-0 font-mono text-xs font-bold',
                             slotDamage.isScaledUp
                               ? 'text-[var(--fantasy-gold)]'
                               : 'text-white/90',
                           )}
                         >
-                          <Dices className="h-3.5 w-3.5 shrink-0 opacity-85" />
-                          <span>{slotDamage.displayText}</span>
+                          {slotDamage.displayText}
                         </span>
                       ) : slotOpt.slotLevel > upcastPickerSpell.level ? (
                         <Badge

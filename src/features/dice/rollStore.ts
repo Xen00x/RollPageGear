@@ -67,8 +67,10 @@ export interface RollStoreState {
   lastRoll: DiceRollResult | null;
   lastRollRequest: LastRollRequest | null;
   toastVisible: boolean;
+  diceToastHeight: number;
   setTrayOpen: (open: boolean) => void;
   setAdvantageMode: (mode: AdvantageMode, options?: { oneShot?: boolean }) => void;
+  setDiceToastHeight: (height: number) => void;
   dismissToast: () => void;
   rollFormulaAction: (options: {
     label: string;
@@ -108,7 +110,7 @@ export const useRollStore = create<RollStoreState>((set, get) => {
     });
     toastDismissTimer = setTimeout(() => {
       toastDismissTimer = null;
-      set({ toastVisible: false });
+      set({ toastVisible: false, diceToastHeight: 0 });
     }, TOAST_AUTO_DISMISS_MS);
 
     void persistRollToHistory(result, characterId);
@@ -122,9 +124,13 @@ export const useRollStore = create<RollStoreState>((set, get) => {
     lastRoll: null,
     lastRollRequest: null,
     toastVisible: false,
+    diceToastHeight: 0,
 
     setTrayOpen: (open) => {
-      set({ isTrayOpen: open });
+      set((state) => ({
+        isTrayOpen: open,
+        diceToastHeight: open ? 0 : state.diceToastHeight,
+      }));
     },
 
     setAdvantageMode: (mode, options) => {
@@ -134,9 +140,16 @@ export const useRollStore = create<RollStoreState>((set, get) => {
       });
     },
 
+    setDiceToastHeight: (height) => {
+      const normalized = Number.isFinite(height) && height > 0 ? Math.ceil(height) : 0;
+      if (get().diceToastHeight !== normalized) {
+        set({ diceToastHeight: normalized });
+      }
+    },
+
     dismissToast: () => {
       clearToastTimer();
-      set({ toastVisible: false });
+      set({ toastVisible: false, diceToastHeight: 0 });
     },
 
     rollFormulaAction: (options) => {

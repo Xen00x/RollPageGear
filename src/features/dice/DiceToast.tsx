@@ -66,8 +66,34 @@ export function DiceToast(): React.JSX.Element | null {
   const isTrayOpen = useRollStore((s) => s.isTrayOpen);
   const setTrayOpen = useRollStore((s) => s.setTrayOpen);
   const dismissToast = useRollStore((s) => s.dismissToast);
+  const setDiceToastHeight = useRollStore((s) => s.setDiceToastHeight);
+  const cardRef = React.useRef<HTMLDivElement | null>(null);
+  const isVisible = Boolean(toastVisible && lastRoll && !isTrayOpen);
 
-  if (!toastVisible || !lastRoll || isTrayOpen) {
+  React.useLayoutEffect(() => {
+    if (!isVisible || !cardRef.current) {
+      setDiceToastHeight(0);
+      return;
+    }
+    const el = cardRef.current;
+    const measure = (): void => {
+      setDiceToastHeight(el.getBoundingClientRect().height);
+    };
+    measure();
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(measure);
+      observer.observe(el);
+      return () => {
+        observer.disconnect();
+        setDiceToastHeight(0);
+      };
+    }
+    return () => {
+      setDiceToastHeight(0);
+    };
+  }, [isVisible, lastRoll, setDiceToastHeight]);
+
+  if (!isVisible || !lastRoll) {
     return null;
   }
 
@@ -83,6 +109,7 @@ export function DiceToast(): React.JSX.Element | null {
       className="pointer-events-none absolute inset-x-0 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-md px-3 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] lg:inset-x-auto lg:bottom-5 lg:right-6 lg:mx-0 lg:w-96 lg:max-w-none lg:px-0"
     >
       <div
+        ref={cardRef}
         className={cn(
           'fantasy-card pointer-events-auto flex items-center gap-2 rounded-[3px] p-2 pl-3 backdrop-blur-md transition-all',
           lastRoll.isCrit

@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
   CharacterRecord,
@@ -21,6 +21,7 @@ import type { ActiveCharacterApi } from '@/features/sheet/useActiveCharacter';
 
 afterEach(() => {
   cleanup();
+  useRollStore.getState().dismissToast();
   vi.restoreAllMocks();
 });
 
@@ -393,33 +394,68 @@ describe('Spell Damage Engine (RAW 2014 & 2024)', () => {
   });
 });
 
-describe('SpellsTab damage buttons & Upcast dice display', () => {
-  it('displays 1-tap damage roll buttons on offensive spell cards and upcast dice per slot level', () => {
+describe('SpellsTab damage labels, Upcast dice, and stacked cast/roll notifications', () => {
+  it('shows inline damage labels on cards, rolls from post-cast toast without overlapping DiceToast, and shows scaled dice in Upcast picker', async () => {
     const { api } = makeWizardFixture();
     const rollSpy = vi.spyOn(useRollStore.getState(), 'rollFormulaAction');
 
     render(<SpellsTab api={api} />);
 
-    // Level 17 wizard: Fire Bolt scales to 4d10 fire, Fireball shows 8d6 fire, Shield has no damage button
-    const fireBoltDmgBtn = screen.getByRole('button', { name: /Roll Fire Bolt damage \(4d10 fire\)/i });
-    const fireballDmgBtn = screen.getByRole('button', { name: /Roll Fireball damage \(8d6 fire\)/i });
-    expect(fireBoltDmgBtn).toBeVisible();
-    expect(fireballDmgBtn).toBeVisible();
-    expect(screen.queryByRole('button', { name: /Roll Shield damage/i })).not.toBeInTheDocument();
+    // Level 17 wizard: Fire Bolt shows inline 4d10 fire, Fireball shows inline 8d6 fire (labels, NOT buttons on cards)
+    expect(screen.getByText(/4d10 fire/i)).toBeVisible();
+    expect(screen.getByText(/8d6 fire/i)).toBeVisible();
+    expect(screen.queryByRole('button', { name: /Roll Fireball/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Roll Fire Bolt/i })).not.toBeInTheDocument();
 
-    // Tapping damage button rolls directly into dice store
-    fireEvent.click(fireballDmgBtn);
+    // Casting Fireball shows cast feedback with a roll button (and does not auto-roll)
+    const castButtons = screen.getAllByRole('button', { name: /^Cast$/i });
+    expect(castButtons.length).toBeGreaterThanOrEqual(2);
+    // Order in list: Fire Bolt (cantrip), Shield (1st), Fireball (3rd)
+    fireEvent.click(castButtons[2]!);
+    expect(rollSpy).not.toHaveBeenCalled();
+
+    const rollFromToastBtn = await screen.findByRole('button', {
+      name: /Roll Fireball fire damage \(8d6 fire\)/i,
+    });
+    expect(rollFromToastBtn).toBeVisible();
+
+    // Clicking roll inside cast toast rolls damage AND keeps cast feedback stacked above DiceToast
+    fireEvent.click(rollFromToastBtn);
     expect(rollSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         formula: '8d6',
       }),
     );
+    const castStatus = screen.getByRole('status');
+    expect(castStatus).toHaveAttribute('data-stacked-above-dice', 'true');
+    expect(castStatus).toHaveTextContent(/Cast "Fireball"/i);
+
+    // Casting another spell while DiceToast is visible keeps cast feedback stacked above DiceToast
+    fireEvent.click(castButtons[0]!);
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent(/Cast cantrip "Fire Bolt"/i);
+    });
+    expect(screen.getByRole('status')).toHaveAttribute('data-stacked-above-dice', 'true');
+    expect(useRollStore.getState().toastVisible).toBe(true);
 
     // Opening Upcast picker for Fireball shows scaled dice next to every slot level
+    rollSpy.mockClear();
     fireEvent.click(screen.getByRole('button', { name: /Upcast Fireball at higher slot level/i }));
     expect(screen.getByText('9d6 fire')).toBeVisible();
     expect(screen.getByText('10d6 fire')).toBeVisible();
     expect(screen.getByText('14d6 fire')).toBeVisible();
+
+    // Selecting 5th level slot expends slot without auto-rolling and provides 10d6 roll action in toast
+    fireEvent.click(screen.getByRole('button', { name: /5th Level/i }));
+    await waitFor(() => {
+      expect(api.expendSpellSlot).toHaveBeenCalledWith('5', 2);
+    });
+    expect(rollSpy).not.toHaveBeenCalled();
+    expect(
+      await screen.findByRole('button', {
+        name: /Roll Fireball \(5th Level\) fire damage \(10d6 fire\)/i,
+      }),
+    ).toBeVisible();
   });
 });
 
