@@ -51,7 +51,21 @@ jobs:
           VITE_APP_VERSION: ${{ github.ref_name }}
         run: npm run build
 
+      - name: Check Cloudflare deploy secrets
+        id: cf_check
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$CF_TOKEN" ] && [ -n "$CF_ACCOUNT" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID secrets are not set yet. Add them in Settings -> Secrets and variables -> Actions to enable automatic Cloudflare deploys on SemVer tags."
+          fi
+
       - name: Deploy to rollpagegear.com (Cloudflare Workers)
+        if: steps.cf_check.outputs.configured == 'true'
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
