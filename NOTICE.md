@@ -1,8 +1,10 @@
 # Legal Notices & Third-Party Attribution
 
-## 1. Application Source Code (MIT License)
+## 1. Application Source Code (GNU AGPL v3.0)
 
-The source code, original **RPG** crest icon, and ornamental SVG border frames of **RollPageGear (RPG)** (`https://rollpagegear.com/`) are licensed under the MIT License. See [LICENSE](./LICENSE) for full terms.
+Copyright (C) 2026 RollPageGear (`https://rollpagegear.com/`).
+
+The source code and ornamental SVG border frames of **RollPageGear (RPG)** are licensed under the **GNU Affero General Public License v3.0 (`AGPL-3.0-only`)**. See [LICENSE](./LICENSE) for full terms. Source code is publicly available at `https://github.com/Xen00x/RollPageGear`. Any modified or hosted network version must make its complete corresponding source code available under AGPL-3.0 (Section 13). The **RollPageGear** name and original **RPG** crest emblem remain original project branding and do not grant trademark rights.
 
 ## 2. System Reference Document 5.1 & 5.2.1 Content (CC-BY-4.0)
 

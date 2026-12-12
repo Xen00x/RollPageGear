@@ -1395,7 +1395,7 @@ export function BackupSheet({
                   Licenses &amp; Credits
                 </h3>
                 <p className="text-xs text-muted-foreground">
-                  MIT, SRD 5.1/5.2 CC BY 4.0 attribution, fonts, and open-source notices.
+                  AGPL-3.0, SRD 5.1/5.2 CC BY 4.0 attribution, fonts, and open-source notices.
                 </p>
               </div>
               <Button

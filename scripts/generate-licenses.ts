@@ -98,16 +98,22 @@ const SRD_AND_PROJECT_HEADER = `ROLLPAGEGEAR (RPG) -- LICENSES, CREDITS & LEGAL 
 Website: https://rollpagegear.com/
 Source:  https://github.com/Xen00x/RollPageGear
 
-1. APPLICATION SOURCE CODE & ORIGINAL ASSETS (MIT LICENSE)
+1. APPLICATION SOURCE CODE & ORIGINAL ASSETS (GNU AGPL v3.0 / AGPL-3.0-only)
 ------------------------------------------------------------------------
+Copyright (C) 2026 RollPageGear (https://rollpagegear.com/)
+
+RollPageGear (RPG) is licensed under the GNU Affero General Public License
+Version 3 (AGPL-3.0-only). Full license text: /LICENSE (and reproduced below).
+Corresponding source code: https://github.com/Xen00x/RollPageGear
+
 ${rootLicense}
 
 RollPageGear (RPG) is an independent, 5E compatible open-source application.
 It is not affiliated with, endorsed by, or sponsored by Wizards of the Coast LLC.
 
-The RollPageGear ("RPG") emblem icon (icon-192.png, icon-512.png,
-apple-touch-icon.png) and all ornamental SVG card border frames were originally
-created for RollPageGear and are distributed under the MIT License above.
+The RollPageGear ("RPG") name and emblem icon (icon-192.png, icon-512.png,
+apple-touch-icon.png) remain original project branding; ornamental SVG card
+border frames and application source code are distributed under GNU AGPL v3.0.
 
 2. BUILT-IN RULES COMPENDIUM -- CREATIVE COMMONS ATTRIBUTION 4.0 (CC BY 4.0)
 ------------------------------------------------------------------------
@@ -182,6 +188,7 @@ installed packages resolved in package-lock.json.
 ${fullLicenseSections.join('\n\n')}
 `;
 
+fs.writeFileSync(path.join(ROOT, 'public', 'LICENSE'), `${rootLicense}\n`, 'utf8');
 fs.writeFileSync(path.join(ROOT, 'public', 'licenses.txt'), fullLicensesTxt, 'utf8');
 fs.writeFileSync(path.join(ROOT, 'public', 'NOTICE'), `${UTF8_BOM}${noticeBody}`, 'utf8');
 fs.writeFileSync(

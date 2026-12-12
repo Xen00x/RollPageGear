@@ -99,12 +99,12 @@ RollPageGear builds to a 100% static SPA in `dist/` and can be hosted anywhere (
 
 - [Architecture Overview](./docs/ARCHITECTURE.md) — storage isolation, calculation pipeline, worker search, and code-splitting.
 - [Compendium Pack & Backup Specification](./docs/COMPENDIUM_PACK_SPEC.md) — JSON format for custom/homebrew compendium packs and character backups.
-- [Legal Notices & Third-Party Attribution](./NOTICE.md) — MIT license, CC-BY-4.0 SRD 5.1/5.2 attribution, and SIL OFL 1.1 font credits.
+- [Legal Notices & Third-Party Attribution](./NOTICE.md) — GNU AGPL-3.0 license, CC-BY-4.0 SRD 5.1/5.2 attribution, and SIL OFL 1.1 font credits.
 
 ---
 
 ## License & Attribution
 
-- **Source Code:** [MIT License](./LICENSE).
+- **Source Code:** [GNU Affero General Public License v3.0 (AGPL-3.0-only)](./LICENSE). Hosted forks or modified deployments must publish their corresponding source code under AGPL-3.0.
 - **Bundled Rules Data (`public/compendium/`):** Derived from the System Reference Document 5.1 and 5.2 under **CC-BY-4.0**. See [NOTICE.md](./NOTICE.md) for the complete attribution notice.
 - **Fonts:** `Cinzel`, `Cinzel Decorative`, and `Almendra` under the **SIL Open Font License 1.1**.

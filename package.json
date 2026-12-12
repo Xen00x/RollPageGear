@@ -2,7 +2,7 @@
   "name": "rollpagegear",
   "description": "RollPageGear (RPG) — Local-first offline 5E compatible character sheet, dice roller, and custom compendium PWA (SRD 5.1 & 5.2)",
   "homepage": "https://rollpagegear.com/",
-  "license": "MIT",
+  "license": "AGPL-3.0-only",
   "private": true,
   "version": "1.4.0",
   "type": "module",

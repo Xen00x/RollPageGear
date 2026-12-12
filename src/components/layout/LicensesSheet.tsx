@@ -94,7 +94,7 @@ export function LicensesSheet({
           {/* App Identity & Independence */}
           <section className="fantasy-card space-y-2 rounded-[3px] p-3.5">
             <h3 className="font-fantasy text-xs font-bold uppercase tracking-wider text-[var(--fantasy-gold)]">
-              RollPageGear (RPG) — MIT License
+              RollPageGear (RPG) — GNU AGPL v3.0
             </h3>
             <p>
               Copyright &copy; 2026 RollPageGear (
@@ -106,8 +106,26 @@ export function LicensesSheet({
               >
                 rollpagegear.com
               </a>
-              ). Application source code, original RPG crest icon, and ornamental
-              SVG border frames are licensed under the MIT License.
+              ). Application source code and ornamental SVG border frames are
+              licensed under the{' '}
+              <a
+                href="/LICENSE"
+                target="_blank"
+                rel="noreferrer"
+                className="text-[var(--fantasy-gold)] underline underline-offset-2"
+              >
+                GNU Affero General Public License v3.0 (AGPL-3.0-only)
+              </a>
+              . Corresponding source code is available at{' '}
+              <a
+                href="https://github.com/Xen00x/RollPageGear"
+                target="_blank"
+                rel="noreferrer"
+                className="text-[var(--fantasy-gold)] underline underline-offset-2"
+              >
+                github.com/Xen00x/RollPageGear
+              </a>
+              .
             </p>
             <p className="text-[var(--fantasy-muted)]">
               RollPageGear is an independent 5E compatible project and is not
