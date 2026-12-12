@@ -13,6 +13,8 @@ import {
 } from '@/components/ui/drawer';
 
 declare const __APP_BUILD_SHA__: string | undefined;
+declare const __APP_VERSION__: string | undefined;
+declare const __APP_ENV__: string | undefined;
 
 export interface LicensesSheetProps {
   open: boolean;
@@ -57,9 +59,16 @@ export function LicensesSheet({
                 <span>Licenses &amp; Credits</span>
               </DrawerTitle>
               <DrawerDescription>
-                RollPageGear (RPG) · 5E Compatible · Offline Legal Notices
+                RollPageGear (RPG)
+                {typeof __APP_VERSION__ === 'string' && __APP_VERSION__
+                  ? ` v${__APP_VERSION__}`
+                  : ''}
+                {' · 5E Compatible · Offline Legal Notices'}
                 {typeof __APP_BUILD_SHA__ === 'string' && __APP_BUILD_SHA__
                   ? ` · Build ${__APP_BUILD_SHA__}`
+                  : ''}
+                {typeof __APP_ENV__ === 'string' && __APP_ENV__ === 'staging'
+                  ? ' · STAGING'
                   : ''}
               </DrawerDescription>
             </div>

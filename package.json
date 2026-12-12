@@ -13,7 +13,10 @@
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "hooks:install": "git config core.hooksPath .githooks",
+    "commit:check": "node scripts/check-commit-msg.mjs",
+    "release": "node scripts/release.mjs"
   },
   "dependencies": {
     "@fontsource/almendra": "^5.3.1",
