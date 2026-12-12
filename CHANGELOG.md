@@ -4,6 +4,11 @@ All notable changes to RollPageGear are documented in this file.
 
 The format follows [Conventional Commits](https://www.conventionalcommits.org/) and [Semantic Versioning](https://semver.org/).
 
+## [v1.3.1] - 2026-12-12
+
+### Styling & UX
+- **branding**: update app icons to gold gothic D20 RPG emblem (18511c2)
+
 ## [v1.3.0] - 2026-12-12
 
 ### Features
