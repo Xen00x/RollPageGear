@@ -93,7 +93,7 @@ export interface ActiveCharacterApi {
   reorderInventoryItem?: (
     sourceId: string,
     targetId: string | null,
-    options?: { targetEquipped?: boolean },
+    options?: { targetEquipped?: boolean; position?: 'before' | 'after' },
   ) => Promise<InventoryActionFeedback | void>;
   addCompendiumItem: (item: CompendiumItem) => Promise<void>;
   addCustomItem?: (item: Omit<CustomItem, 'id'>) => Promise<void>;
@@ -103,7 +103,7 @@ export interface ActiveCharacterApi {
   reorderCustomItem?: (
     sourceId: string,
     targetId: string | null,
-    options?: { targetEquipped?: boolean },
+    options?: { targetEquipped?: boolean; position?: 'before' | 'after' },
   ) => Promise<void>;
   addCustomSpell?: (spell: Omit<CustomSpell, 'id'>) => Promise<void>;
   removeCustomSpell?: (customSpellId: string) => Promise<void>;
@@ -917,7 +917,7 @@ function meetsItemAttunementPrereq(
     async (
       sourceId: string,
       targetId: string | null,
-      options?: { targetEquipped?: boolean },
+      options?: { targetEquipped?: boolean; position?: 'before' | 'after' },
     ): Promise<InventoryActionFeedback> => {
       const unequippedNames: string[] = [];
       let equippedItemName = '';
@@ -994,7 +994,13 @@ function meetsItemAttunementPrereq(
           const newTargetIdx = workingList.findIndex((e) => e.id === targetId);
           if (newTargetIdx !== -1) {
             const insertAt =
-              currentIdx < originalTargetIdx ? newTargetIdx + 1 : newTargetIdx;
+              options?.position === 'before'
+                ? newTargetIdx
+                : options?.position === 'after'
+                  ? newTargetIdx + 1
+                  : currentIdx < originalTargetIdx
+                    ? newTargetIdx + 1
+                    : newTargetIdx;
             workingList.splice(insertAt, 0, moved);
           } else {
             workingList.push(moved);
@@ -1196,7 +1202,7 @@ function meetsItemAttunementPrereq(
     async (
       sourceId: string,
       targetId: string | null,
-      options?: { targetEquipped?: boolean },
+      options?: { targetEquipped?: boolean; position?: 'before' | 'after' },
     ) => {
       await mutateCharacter((prev) => {
         const list = [...prev.custom.items];
@@ -1217,7 +1223,13 @@ function meetsItemAttunementPrereq(
           const newTargetIdx = list.findIndex((item) => item.id === targetId);
           if (newTargetIdx !== -1) {
             const insertAt =
-              currentIdx < originalTargetIdx ? newTargetIdx + 1 : newTargetIdx;
+              options?.position === 'before'
+                ? newTargetIdx
+                : options?.position === 'after'
+                  ? newTargetIdx + 1
+                  : currentIdx < originalTargetIdx
+                    ? newTargetIdx + 1
+                    : newTargetIdx;
             list.splice(insertAt, 0, moved);
           } else {
             list.push(moved);

@@ -475,19 +475,46 @@ describe('InventoryTab Equipped / Unequipped split & Gear Reordering', () => {
       targetEquipped: true,
     });
 
-    // Drag Unequipped item (Hempen Rope) and drop onto Equipped section -> equips & moves
-    const ropeCard = document.querySelector('[data-gear-card-key="inventory:inv_rope"]') as HTMLElement;
+    // Drag Unequipped item (Hempen Rope) via pointer drag handle into Equipped section -> live preview + floating overlay + commit
+    const ropeHandle = screen.getByRole('button', { name: 'Drag to reorder Hempen Rope' });
     const equippedSection = document.querySelector('[data-gear-section="equipped"]') as HTMLElement;
-    expect(ropeCard).not.toBeNull();
     expect(equippedSection).not.toBeNull();
 
-    const dataTransfer = { effectAllowed: '', setData: vi.fn(), getData: vi.fn() };
-    fireEvent.dragStart(ropeCard, { dataTransfer });
-    fireEvent.dragOver(equippedSection, { dataTransfer });
-    fireEvent.drop(equippedSection, { dataTransfer });
+    const originalElementFromPoint = document.elementFromPoint;
+    document.elementFromPoint = vi.fn().mockReturnValue(equippedSection);
 
-    expect(api.reorderInventoryItem).toHaveBeenCalledWith('inv_rope', null, {
-      targetEquipped: true,
-    });
+    try {
+      fireEvent.pointerDown(ropeHandle, {
+        pointerId: 1,
+        pointerType: 'mouse',
+        button: 0,
+        clientX: 100,
+        clientY: 300,
+      });
+      // Move past activation threshold over Equipped section
+      fireEvent.pointerMove(window, {
+        pointerId: 1,
+        pointerType: 'mouse',
+        clientX: 100,
+        clientY: 120,
+      });
+
+      // Floating drag overlay should appear with live "→ Equip" indicator and live updated section counts
+      const overlay = document.querySelector('[data-gear-drag-overlay="true"]');
+      expect(overlay).not.toBeNull();
+      expect(overlay).toHaveTextContent(/→ Equip/i);
+      expect(screen.getByText('Equipped (4)')).toBeVisible();
+      expect(screen.getByText('Unequipped (1)')).toBeVisible();
+
+      // Release pointer to commit move into Equipped after Dagger
+      fireEvent.pointerUp(window, { pointerId: 1, pointerType: 'mouse' });
+      expect(document.querySelector('[data-gear-drag-overlay="true"]')).toBeNull();
+      expect(api.reorderInventoryItem).toHaveBeenCalledWith('inv_rope', 'inv_dagger', {
+        targetEquipped: true,
+        position: 'after',
+      });
+    } finally {
+      document.elementFromPoint = originalElementFromPoint;
+    }
   });
 });

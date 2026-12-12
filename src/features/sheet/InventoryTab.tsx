@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { createPortal } from 'react-dom';
 import {
   Backpack,
   Check,
@@ -155,15 +156,379 @@ export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
   const [customQty, setCustomQty] = React.useState('1');
   const [customNotes, setCustomNotes] = React.useState('');
 
-  type DragGearItem = { kind: 'inventory' | 'custom'; id: string; equipped: boolean };
-  const [draggingGear, setDraggingGear] = React.useState<DragGearItem | null>(null);
-  const [dragOverCardKey, setDragOverCardKey] = React.useState<string | null>(null);
-  const [dragOverSection, setDragOverSection] = React.useState<'equipped' | 'unequipped' | null>(null);
-  const touchDragRef = React.useRef<{
-    item: DragGearItem;
-    overCardKey: string | null;
-    overSection: 'equipped' | 'unequipped' | null;
+  interface DragGearPayload {
+    kind: 'inventory' | 'custom';
+    id: string;
+    name: string;
+    typeLabel?: string;
+    rarityLabel?: string;
+    weightLabel: string;
+    quantity: number;
+    initialEquipped: boolean;
+    isCustom?: boolean;
+    width: number;
+    offsetX: number;
+    offsetY: number;
+    initialX: number;
+    initialY: number;
+  }
+
+  interface PreviewGearOrder {
+    kind: 'inventory' | 'custom';
+    ids: string[];
+    targetEquipped: boolean;
+  }
+
+  const [activeDrag, setActiveDrag] = React.useState<DragGearPayload | null>(null);
+  const [previewOrder, setPreviewOrder] = React.useState<PreviewGearOrder | null>(null);
+
+  const cardNodesRef = React.useRef<Map<string, HTMLElement>>(new Map());
+  const pendingFlipRectsRef = React.useRef<Map<string, DOMRect> | null>(null);
+  const overlayRef = React.useRef<HTMLDivElement | null>(null);
+  const lastSwapRef = React.useRef<{ key: string; time: number }>({ key: '', time: 0 });
+  const autoScrollRafRef = React.useRef<number | null>(null);
+  const activeDragRef = React.useRef<{
+    payload: DragGearPayload;
+    ids: string[];
+    initialIds: string[];
+    initialEquippedById: Map<string, boolean>;
+    targetEquipped: boolean;
+    clientY: number;
   } | null>(null);
+  const pendingDragRef = React.useRef<{
+    pointerId: number;
+    pointerType: string;
+    startX: number;
+    startY: number;
+    threshold: number;
+    payload: DragGearPayload;
+    initialIds: string[];
+    initialEquippedById: Map<string, boolean>;
+  } | null>(null);
+  const apiRef = React.useRef(api);
+  apiRef.current = api;
+
+  const registerCardNode = React.useCallback((key: string, el: HTMLElement | null) => {
+    if (el) {
+      cardNodesRef.current.set(key, el);
+    } else {
+      cardNodesRef.current.delete(key);
+    }
+  }, []);
+
+  const captureFlipRects = React.useCallback(() => {
+    const rects = new Map<string, DOMRect>();
+    cardNodesRef.current.forEach((el, key) => {
+      rects.set(key, el.getBoundingClientRect());
+    });
+    pendingFlipRectsRef.current = rects;
+  }, []);
+
+  React.useLayoutEffect(() => {
+    const prevRects = pendingFlipRectsRef.current;
+    if (!prevRects || prevRects.size === 0) return;
+    pendingFlipRectsRef.current = null;
+
+    const activeKey = activeDragRef.current
+      ? `${activeDragRef.current.payload.kind}:${activeDragRef.current.payload.id}`
+      : null;
+
+    cardNodesRef.current.forEach((el, key) => {
+      if (key === activeKey) return;
+      const prev = prevRects.get(key);
+      if (!prev) return;
+      const next = el.getBoundingClientRect();
+      const dx = prev.left - next.left;
+      const dy = prev.top - next.top;
+      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return;
+
+      el.style.transition = 'none';
+      el.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+      void el.getBoundingClientRect();
+      el.style.transition = 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)';
+      el.style.transform = '';
+    });
+  }, [previewOrder]);
+
+  const stopAutoScroll = React.useCallback(() => {
+    if (autoScrollRafRef.current !== null) {
+      window.cancelAnimationFrame(autoScrollRafRef.current);
+      autoScrollRafRef.current = null;
+    }
+  }, []);
+
+  const startAutoScrollLoop = React.useCallback(() => {
+    if (autoScrollRafRef.current !== null) return;
+    const step = (): void => {
+      const drag = activeDragRef.current;
+      if (!drag) {
+        autoScrollRafRef.current = null;
+        return;
+      }
+      const scrollEl = document.querySelector<HTMLElement>('main');
+      if (scrollEl) {
+        const rect = scrollEl.getBoundingClientRect();
+        const edge = 72;
+        let delta = 0;
+        if (drag.clientY < rect.top + edge) {
+          const ratio = Math.max(0, (rect.top + edge - drag.clientY) / edge);
+          delta = -Math.ceil(ratio * 14);
+        } else if (drag.clientY > rect.bottom - edge) {
+          const ratio = Math.max(0, (drag.clientY - (rect.bottom - edge)) / edge);
+          delta = Math.ceil(ratio * 14);
+        }
+        if (delta !== 0) {
+          scrollEl.scrollTop += delta;
+        }
+      }
+      autoScrollRafRef.current = window.requestAnimationFrame(step);
+    };
+    autoScrollRafRef.current = window.requestAnimationFrame(step);
+  }, []);
+
+  const cleanupDragSession = React.useCallback(() => {
+    stopAutoScroll();
+    pendingDragRef.current = null;
+    activeDragRef.current = null;
+    pendingFlipRectsRef.current = null;
+    setActiveDrag(null);
+    setPreviewOrder(null);
+    if (typeof document !== 'undefined') {
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    }
+  }, [stopAutoScroll]);
+
+  React.useEffect(() => {
+    const activatePendingDrag = (clientX: number, clientY: number): void => {
+      const pending = pendingDragRef.current;
+      if (!pending) return;
+      pendingDragRef.current = null;
+
+      const x = clientX - pending.payload.offsetX;
+      const y = clientY - pending.payload.offsetY;
+      const startedPayload: DragGearPayload = {
+        ...pending.payload,
+        initialX: x,
+        initialY: y,
+      };
+
+      activeDragRef.current = {
+        payload: startedPayload,
+        ids: [...pending.initialIds],
+        initialIds: [...pending.initialIds],
+        initialEquippedById: pending.initialEquippedById,
+        targetEquipped: startedPayload.initialEquipped,
+        clientY,
+      };
+      lastSwapRef.current = { key: '', time: 0 };
+      setActiveDrag(startedPayload);
+      setPreviewOrder({
+        kind: startedPayload.kind,
+        ids: [...pending.initialIds],
+        targetEquipped: startedPayload.initialEquipped,
+      });
+      if (typeof document !== 'undefined') {
+        document.body.style.cursor = 'grabbing';
+        document.body.style.userSelect = 'none';
+      }
+      if (
+        pending.pointerType !== 'mouse' &&
+        typeof navigator !== 'undefined' &&
+        typeof navigator.vibrate === 'function'
+      ) {
+        navigator.vibrate(10);
+      }
+      startAutoScrollLoop();
+    };
+
+    const handleWindowPointerMove = (event: PointerEvent): void => {
+      if (pendingDragRef.current) {
+        if (event.pointerId !== pendingDragRef.current.pointerId) return;
+        const dist = Math.hypot(
+          event.clientX - pendingDragRef.current.startX,
+          event.clientY - pendingDragRef.current.startY,
+        );
+        if (dist < pendingDragRef.current.threshold) return;
+        event.preventDefault();
+        activatePendingDrag(event.clientX, event.clientY);
+      }
+
+      const drag = activeDragRef.current;
+      if (!drag) return;
+      event.preventDefault();
+
+      const x = event.clientX - drag.payload.offsetX;
+      const y = event.clientY - drag.payload.offsetY;
+      drag.clientY = event.clientY;
+      if (overlayRef.current) {
+        overlayRef.current.style.transform = `translate3d(${x}px, ${y}px, 0) scale(1.025) rotate(0.65deg)`;
+      }
+
+      const hit =
+        typeof document.elementFromPoint === 'function'
+          ? document.elementFromPoint(event.clientX, event.clientY)
+          : null;
+      const cardEl = hit?.closest<HTMLElement>('[data-gear-card-key]') ?? null;
+      const sectionEl = hit?.closest<HTMLElement>('[data-gear-section]') ?? null;
+      const overCardKey = cardEl?.dataset.gearCardKey ?? null;
+      const overSection =
+        (sectionEl?.dataset.gearSection as 'equipped' | 'unequipped' | undefined) ?? null;
+
+      const selfKey = `${drag.payload.kind}:${drag.payload.id}`;
+      const now = performance.now();
+
+      if (overCardKey && overCardKey !== selfKey && cardEl) {
+        const [overKind, ...rest] = overCardKey.split(':');
+        const overId = rest.join(':');
+        if (overKind === drag.payload.kind && overId) {
+          if (
+            lastSwapRef.current.key === overCardKey &&
+            now - lastSwapRef.current.time < 170
+          ) {
+            return;
+          }
+          const nextEquipped =
+            overSection === 'equipped'
+              ? true
+              : overSection === 'unequipped'
+                ? false
+                : drag.targetEquipped;
+          const nextIds = [...drag.ids];
+          const fromIdx = nextIds.indexOf(drag.payload.id);
+          const origTargetIdx = nextIds.indexOf(overId);
+          if (fromIdx !== -1 && origTargetIdx !== -1) {
+            nextIds.splice(fromIdx, 1);
+            const newTargetIdx = nextIds.indexOf(overId);
+            const crossSection = nextEquipped !== drag.targetEquipped;
+            let insertAt: number;
+            if (crossSection) {
+              const targetRect = cardEl.getBoundingClientRect();
+              const insertAfter =
+                targetRect.height > 0
+                  ? event.clientY > targetRect.top + targetRect.height / 2
+                  : false;
+              insertAt = insertAfter ? newTargetIdx + 1 : newTargetIdx;
+            } else {
+              insertAt = fromIdx < origTargetIdx ? newTargetIdx + 1 : newTargetIdx;
+            }
+            nextIds.splice(insertAt, 0, drag.payload.id);
+
+            const orderChanged =
+              nextEquipped !== drag.targetEquipped ||
+              nextIds.some((id, i) => id !== drag.ids[i]);
+            if (orderChanged) {
+              captureFlipRects();
+              drag.ids = nextIds;
+              drag.targetEquipped = nextEquipped;
+              lastSwapRef.current = { key: overCardKey, time: now };
+              setPreviewOrder({
+                kind: drag.payload.kind,
+                ids: nextIds,
+                targetEquipped: nextEquipped,
+              });
+            }
+          }
+          return;
+        }
+      }
+
+      if (overSection) {
+        const nextEquipped = overSection === 'equipped';
+        if (nextEquipped !== drag.targetEquipped) {
+          const secSwapKey = `section:${overSection}`;
+          if (
+            lastSwapRef.current.key === secSwapKey &&
+            now - lastSwapRef.current.time < 170
+          ) {
+            return;
+          }
+          const nextIds = drag.ids
+            .filter((id) => id !== drag.payload.id)
+            .concat(drag.payload.id);
+          captureFlipRects();
+          drag.ids = nextIds;
+          drag.targetEquipped = nextEquipped;
+          lastSwapRef.current = { key: secSwapKey, time: now };
+          setPreviewOrder({
+            kind: drag.payload.kind,
+            ids: nextIds,
+            targetEquipped: nextEquipped,
+          });
+        }
+      }
+    };
+
+    const handleWindowPointerUp = (): void => {
+      if (pendingDragRef.current) {
+        pendingDragRef.current = null;
+        return;
+      }
+      const drag = activeDragRef.current;
+      if (!drag) return;
+
+      const { payload, ids, initialIds, initialEquippedById, targetEquipped } = drag;
+      cleanupDragSession();
+
+      const orderChanged =
+        targetEquipped !== payload.initialEquipped ||
+        ids.some((id, i) => id !== initialIds[i]);
+      if (!orderChanged) return;
+
+      const sectionIds = ids.filter((id) => {
+        const eq =
+          id === payload.id ? targetEquipped : Boolean(initialEquippedById.get(id));
+        return eq === targetEquipped;
+      });
+      const myIdx = sectionIds.indexOf(payload.id);
+      const nextId = myIdx >= 0 ? (sectionIds[myIdx + 1] ?? null) : null;
+      const prevId = myIdx > 0 ? (sectionIds[myIdx - 1] ?? null) : null;
+
+      if (payload.kind === 'inventory') {
+        const reorder = apiRef.current.reorderInventoryItem;
+        if (!reorder) return;
+        const promise = nextId
+          ? reorder(payload.id, nextId, { targetEquipped, position: 'before' })
+          : prevId
+            ? reorder(payload.id, prevId, { targetEquipped, position: 'after' })
+            : reorder(payload.id, null, { targetEquipped });
+        void promise.then((res) => {
+          if (res && res.message) {
+            setGearFeedback({ message: res.message, isError: !res.ok });
+          }
+        });
+      } else {
+        const reorderCustom = apiRef.current.reorderCustomItem;
+        if (!reorderCustom) return;
+        if (nextId) {
+          void reorderCustom(payload.id, nextId, { targetEquipped, position: 'before' });
+        } else if (prevId) {
+          void reorderCustom(payload.id, prevId, { targetEquipped, position: 'after' });
+        } else {
+          void reorderCustom(payload.id, null, { targetEquipped });
+        }
+      }
+    };
+
+    const handleWindowKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape' && (activeDragRef.current || pendingDragRef.current)) {
+        event.preventDefault();
+        cleanupDragSession();
+      }
+    };
+
+    window.addEventListener('pointermove', handleWindowPointerMove, { passive: false });
+    window.addEventListener('pointerup', handleWindowPointerUp);
+    window.addEventListener('pointercancel', cleanupDragSession);
+    window.addEventListener('keydown', handleWindowKeyDown);
+    return () => {
+      window.removeEventListener('pointermove', handleWindowPointerMove);
+      window.removeEventListener('pointerup', handleWindowPointerUp);
+      window.removeEventListener('pointercancel', cleanupDragSession);
+      window.removeEventListener('keydown', handleWindowKeyDown);
+      cleanupDragSession();
+    };
+  }, [captureFlipRects, cleanupDragSession, startAutoScrollLoop]);
 
   React.useEffect(() => {
     if (!gearFeedback) return;
@@ -273,46 +638,155 @@ export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
     }
   });
 
-  const equippedInventory = filteredInventory.filter((e) => e.equipped);
-  const unequippedInventory = filteredInventory.filter((e) => !e.equipped);
-  const equippedCustomItems = filteredCustomItems.filter((i) => i.equipped);
-  const unequippedCustomItems = filteredCustomItems.filter((i) => !i.equipped);
+  const displayInventory = (() => {
+    if (!previewOrder || previewOrder.kind !== 'inventory' || !activeDrag) {
+      return filteredInventory;
+    }
+    const byId = new Map(filteredInventory.map((e) => [e.id, e]));
+    const ordered: typeof filteredInventory = [];
+    for (const id of previewOrder.ids) {
+      const item = byId.get(id);
+      if (!item) continue;
+      ordered.push(
+        id === activeDrag.id
+          ? { ...item, equipped: previewOrder.targetEquipped }
+          : item,
+      );
+      byId.delete(id);
+    }
+    byId.forEach((item) => ordered.push(item));
+    return ordered;
+  })();
+
+  const displayCustomItems = (() => {
+    if (!previewOrder || previewOrder.kind !== 'custom' || !activeDrag) {
+      return filteredCustomItems;
+    }
+    const byId = new Map(filteredCustomItems.map((i) => [i.id, i]));
+    const ordered: typeof filteredCustomItems = [];
+    for (const id of previewOrder.ids) {
+      const item = byId.get(id);
+      if (!item) continue;
+      ordered.push(
+        id === activeDrag.id
+          ? { ...item, equipped: previewOrder.targetEquipped }
+          : item,
+      );
+      byId.delete(id);
+    }
+    byId.forEach((item) => ordered.push(item));
+    return ordered;
+  })();
+
+  const equippedInventory = displayInventory.filter((e) => e.equipped);
+  const unequippedInventory = displayInventory.filter((e) => !e.equipped);
+  const equippedCustomItems = displayCustomItems.filter((i) => i.equipped);
+  const unequippedCustomItems = displayCustomItems.filter((i) => !i.equipped);
 
   const equippedTotalCount = equippedInventory.length + equippedCustomItems.length;
   const unequippedTotalCount = unequippedInventory.length + unequippedCustomItems.length;
 
-  const clearDragState = (): void => {
-    setDraggingGear(null);
-    setDragOverCardKey(null);
-    setDragOverSection(null);
-    touchDragRef.current = null;
-  };
-
-  const commitGearDrop = async (
-    source: DragGearItem,
-    targetKind: 'inventory' | 'custom' | null,
-    targetId: string | null,
-    targetEquipped: boolean,
-  ): Promise<void> => {
-    clearDragState();
-    if (source.kind === 'inventory') {
-      if (!api.reorderInventoryItem) return;
-      const effectiveTargetId = targetKind === 'inventory' ? targetId : null;
-      if (effectiveTargetId === source.id && source.equipped === targetEquipped) return;
-      const res = await api.reorderInventoryItem(source.id, effectiveTargetId, {
-        targetEquipped,
-      });
-      if (res && res.message) {
-        setGearFeedback({ message: res.message, isError: !res.ok });
-      }
-    } else if (source.kind === 'custom') {
-      if (!api.reorderCustomItem) return;
-      const effectiveTargetId = targetKind === 'custom' ? targetId : null;
-      if (effectiveTargetId === source.id && source.equipped === targetEquipped) return;
-      await api.reorderCustomItem(source.id, effectiveTargetId, {
-        targetEquipped,
-      });
+  const beginCardDrag = (
+    event: React.PointerEvent<HTMLElement>,
+    source: {
+      kind: 'inventory' | 'custom';
+      id: string;
+      name: string;
+      typeLabel?: string;
+      rarityLabel?: string;
+      weightLabel: string;
+      quantity: number;
+      equipped: boolean;
+      isCustom?: boolean;
+    },
+    fromHandle: boolean,
+  ): void => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    if (!fromHandle) {
+      // On touch/pen, allow native page scroll across cards; only handle initiates drag
+      if (event.pointerType !== 'mouse') return;
+      const targetEl = event.target as HTMLElement | null;
+      if (targetEl?.closest('button, a, input, select, textarea')) return;
     }
+
+    const cardKey = `${source.kind}:${source.id}`;
+    const cardEl =
+      cardNodesRef.current.get(cardKey) ??
+      (event.currentTarget.closest<HTMLElement>('[data-gear-card-key]') as HTMLElement | null);
+    const rect = cardEl?.getBoundingClientRect();
+    const width = rect && rect.width > 0 ? rect.width : 320;
+    const offsetX = rect && rect.width > 0 ? event.clientX - rect.left : width / 2;
+    const offsetY = rect && rect.height > 0 ? event.clientY - rect.top : 24;
+
+    const initialIds =
+      source.kind === 'inventory'
+        ? filteredInventory.map((e) => e.id)
+        : filteredCustomItems.map((i) => i.id);
+    const initialEquippedById = new Map<string, boolean>(
+      source.kind === 'inventory'
+        ? filteredInventory.map((e) => [e.id, e.equipped])
+        : filteredCustomItems.map((i) => [i.id, i.equipped]),
+    );
+
+    const payload: DragGearPayload = {
+      kind: source.kind,
+      id: source.id,
+      name: source.name,
+      typeLabel: source.typeLabel,
+      rarityLabel: source.rarityLabel,
+      weightLabel: source.weightLabel,
+      quantity: source.quantity,
+      initialEquipped: source.equipped,
+      isCustom: source.isCustom,
+      width,
+      offsetX,
+      offsetY,
+      initialX: event.clientX - offsetX,
+      initialY: event.clientY - offsetY,
+    };
+
+    const isTouchLike = event.pointerType !== 'mouse';
+    if (fromHandle && isTouchLike) {
+      event.preventDefault();
+      // Immediately lift card under finger for crisp tactile feedback
+      activeDragRef.current = {
+        payload,
+        ids: [...initialIds],
+        initialIds: [...initialIds],
+        initialEquippedById,
+        targetEquipped: source.equipped,
+        clientY: event.clientY,
+      };
+      lastSwapRef.current = { key: '', time: 0 };
+      setActiveDrag(payload);
+      setPreviewOrder({
+        kind: source.kind,
+        ids: [...initialIds],
+        targetEquipped: source.equipped,
+      });
+      if (typeof document !== 'undefined') {
+        document.body.style.userSelect = 'none';
+      }
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(10);
+      }
+      startAutoScrollLoop();
+      return;
+    }
+
+    if (fromHandle) {
+      event.preventDefault();
+    }
+    pendingDragRef.current = {
+      pointerId: event.pointerId,
+      pointerType: event.pointerType,
+      startX: event.clientX,
+      startY: event.clientY,
+      threshold: fromHandle ? 3 : 6,
+      payload,
+      initialIds,
+      initialEquippedById,
+    };
   };
 
   const handleMoveInventoryAdjacent = async (
@@ -324,6 +798,7 @@ export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
     const source = listInSection[index];
     const neighbor = listInSection[index + delta];
     if (!source || !neighbor) return;
+    captureFlipRects();
     await api.reorderInventoryItem(source.id, neighbor.id, {
       targetEquipped: source.equipped,
     });
@@ -338,65 +813,10 @@ export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
     const source = listInSection[index];
     const neighbor = listInSection[index + delta];
     if (!source || !neighbor) return;
+    captureFlipRects();
     await api.reorderCustomItem(source.id, neighbor.id, {
       targetEquipped: source.equipped,
     });
-  };
-
-  const handleHandlePointerDown = (
-    event: React.PointerEvent<HTMLButtonElement>,
-    item: DragGearItem,
-  ): void => {
-    // Only engage custom pointer-based dragging for touch/pen (desktop uses native HTML5 drag)
-    if (event.pointerType === 'mouse') return;
-    event.preventDefault();
-    event.currentTarget.setPointerCapture?.(event.pointerId);
-    touchDragRef.current = { item, overCardKey: null, overSection: null };
-    setDraggingGear(item);
-  };
-
-  const handleHandlePointerMove = (
-    event: React.PointerEvent<HTMLButtonElement>,
-  ): void => {
-    const active = touchDragRef.current;
-    if (!active || event.pointerType === 'mouse') return;
-    event.preventDefault();
-    const el = document.elementFromPoint(event.clientX, event.clientY);
-    const cardEl = el?.closest<HTMLElement>('[data-gear-card-key]');
-    const secEl = el?.closest<HTMLElement>('[data-gear-section]');
-    const nextCardKey = cardEl?.dataset.gearCardKey ?? null;
-    const nextSection =
-      (secEl?.dataset.gearSection as 'equipped' | 'unequipped' | undefined) ?? null;
-    active.overCardKey = nextCardKey;
-    active.overSection = nextSection;
-    setDragOverCardKey(nextCardKey);
-    setDragOverSection(nextSection);
-  };
-
-  const handleHandlePointerUp = (
-    event: React.PointerEvent<HTMLButtonElement>,
-  ): void => {
-    const active = touchDragRef.current;
-    if (!active || event.pointerType === 'mouse') return;
-    const { item, overCardKey, overSection } = active;
-    if (overCardKey) {
-      const [kindStr, ...rest] = overCardKey.split(':');
-      const targetId = rest.join(':');
-      const targetKind = kindStr === 'custom' ? 'custom' : 'inventory';
-      const targetEquipped =
-        overSection === 'equipped'
-          ? true
-          : overSection === 'unequipped'
-            ? false
-            : item.equipped;
-      void commitGearDrop(item, targetKind, targetId, targetEquipped);
-      return;
-    }
-    if (overSection) {
-      void commitGearDrop(item, null, null, overSection === 'equipped');
-      return;
-    }
-    clearDragState();
   };
 
   const openCurrencyDrawer = (mode: CurrencyMode = 'set'): void => {
@@ -731,43 +1151,51 @@ export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
               },
             ] as const
           )
-            .filter((sec) => sec.visible && (sec.total > 0 || draggingGear !== null))
+            .filter((sec) => sec.visible && (sec.total > 0 || activeDrag !== null))
             .map((section) => {
-              const isDropTargetSection =
-                draggingGear !== null && dragOverSection === section.key;
+              const isActiveDropSection =
+                activeDrag !== null &&
+                previewOrder !== null &&
+                previewOrder.targetEquipped === section.targetEquipped;
 
               return (
                 <section
                   key={section.key}
                   aria-label={section.title}
                   data-gear-section={section.key}
-                  onDragOver={(event) => {
-                    if (!draggingGear) return;
-                    event.preventDefault();
-                    if (dragOverSection !== section.key) {
-                      setDragOverSection(section.key);
-                    }
-                  }}
-                  onDrop={(event) => {
-                    if (!draggingGear) return;
-                    event.preventDefault();
-                    void commitGearDrop(draggingGear, null, null, section.targetEquipped);
-                  }}
-                  className={cn(
-                    'space-y-2.5 transition-colors',
-                    isDropTargetSection && 'rounded-[3px] ring-1 ring-[var(--fantasy-gold)]/55 ring-offset-2 ring-offset-transparent',
-                  )}
+                  className="space-y-2.5"
                 >
                   {/* Flat section heading + horizontal divider line */}
                   <div className="flex items-center gap-2.5 px-0.5">
-                    <h3 className="font-fantasy shrink-0 text-xs font-semibold uppercase tracking-widest text-[var(--fantasy-gold)]">
+                    <h3
+                      className={cn(
+                        'font-fantasy shrink-0 text-xs font-semibold uppercase tracking-widest transition-colors duration-200',
+                        isActiveDropSection
+                          ? 'text-[var(--fantasy-gold)] drop-shadow-[0_0_8px_var(--fantasy-accent-glow)]'
+                          : 'text-[var(--fantasy-gold)]',
+                      )}
+                    >
                       {section.title} ({section.total})
                     </h3>
-                    <div className="h-px flex-1 bg-[var(--fantasy-border-outer)]/75" />
+                    <div
+                      className={cn(
+                        'h-px flex-1 transition-colors duration-200',
+                        isActiveDropSection
+                          ? 'bg-[var(--fantasy-gold)]/70'
+                          : 'bg-[var(--fantasy-border-outer)]/75',
+                      )}
+                    />
                   </div>
 
                   {section.total === 0 ? (
-                    <div className="rounded-[3px] border border-dashed border-[var(--fantasy-border-outer)]/70 px-3 py-4 text-center text-xs text-[var(--fantasy-muted)]">
+                    <div
+                      className={cn(
+                        'rounded-[3px] border border-dashed px-3 py-5 text-center text-xs transition-colors duration-200',
+                        isActiveDropSection
+                          ? 'border-[var(--fantasy-gold)]/70 bg-[var(--fantasy-accent)]/10 text-[var(--fantasy-gold)]'
+                          : 'border-[var(--fantasy-border-outer)]/70 text-[var(--fantasy-muted)]',
+                      )}
+                    >
                       Drop an item here to {section.targetEquipped ? 'equip' : 'unequip'} it
                     </div>
                   ) : (
@@ -779,57 +1207,65 @@ export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
                         const canAttune =
                           Boolean(compItem?.attunement) || Boolean(entry.attuned);
                         const cardKey = `inventory:${entry.id}`;
-                        const dragItem: DragGearItem = {
-                          kind: 'inventory',
+                        const isDraggingSelf =
+                          activeDrag?.kind === 'inventory' &&
+                          activeDrag.id === entry.id;
+                        const canReorderInv = Boolean(api.reorderInventoryItem);
+                        const dragSource = {
+                          kind: 'inventory' as const,
                           id: entry.id,
+                          name: entry.name,
+                          typeLabel: compItem ? ITEM_TYPE_LABELS[compItem.type] : undefined,
+                          rarityLabel:
+                            compItem && compItem.rarity !== 'none'
+                              ? ITEM_RARITY_LABELS[compItem.rarity]
+                              : undefined,
+                          weightLabel: `${formatWeight(totalItemWeight)} lb`,
+                          quantity: entry.quantity,
                           equipped: entry.equipped,
                         };
-                        const isDraggingSelf =
-                          draggingGear?.kind === 'inventory' &&
-                          draggingGear.id === entry.id;
-                        const isDropTarget =
-                          dragOverCardKey === cardKey && !isDraggingSelf;
-                        const canReorderInv = Boolean(api.reorderInventoryItem);
+                        const isSwitchingSection =
+                          isDraggingSelf &&
+                          previewOrder !== null &&
+                          previewOrder.targetEquipped !== activeDrag.initialEquipped;
 
                         return (
                           <Card
                             key={entry.id}
+                            ref={(el) => registerCardNode(cardKey, el)}
                             data-gear-card-key={cardKey}
-                            draggable={canReorderInv}
-                            onDragStart={(event) => {
-                              if (!canReorderInv) return;
-                              event.dataTransfer.effectAllowed = 'move';
-                              event.dataTransfer.setData('text/plain', cardKey);
-                              setDraggingGear(dragItem);
-                            }}
-                            onDragOver={(event) => {
-                              if (!draggingGear) return;
-                              event.preventDefault();
-                              event.stopPropagation();
-                              if (dragOverCardKey !== cardKey) setDragOverCardKey(cardKey);
-                              if (dragOverSection !== section.key)
-                                setDragOverSection(section.key);
-                            }}
-                            onDrop={(event) => {
-                              if (!draggingGear) return;
-                              event.preventDefault();
-                              event.stopPropagation();
-                              void commitGearDrop(
-                                draggingGear,
-                                'inventory',
-                                entry.id,
-                                section.targetEquipped,
-                              );
-                            }}
-                            onDragEnd={clearDragState}
+                            onPointerDown={
+                              canReorderInv
+                                ? (e) => beginCardDrag(e, dragSource, false)
+                                : undefined
+                            }
                             className={cn(
-                              'rounded-[3px] p-3 transition-all',
-                              isDraggingSelf && 'opacity-50',
-                              isDropTarget &&
-                                'ring-2 ring-[var(--fantasy-gold)]/85',
+                              'group relative rounded-[3px] p-3',
+                              canReorderInv && !isDraggingSelf && 'md:cursor-grab',
+                              isDraggingSelf &&
+                                'border-dashed border-[var(--fantasy-gold)]/65 bg-[var(--fantasy-accent)]/[0.08] shadow-[inset_0_0_22px_var(--fantasy-accent-glow)]',
                             )}
                           >
-                            <div className="space-y-2.5">
+                            {isDraggingSelf ? (
+                              <div
+                                aria-hidden="true"
+                                className="pointer-events-none absolute inset-0 flex items-center justify-center"
+                              >
+                                <span className="font-fantasy text-[11px] font-semibold uppercase tracking-widest text-[var(--fantasy-gold)]/85">
+                                  {isSwitchingSection
+                                    ? section.targetEquipped
+                                      ? 'Drop to equip here'
+                                      : 'Drop to unequip here'
+                                    : 'Drop here'}
+                                </span>
+                              </div>
+                            ) : null}
+                            <div
+                              className={cn(
+                                'space-y-2.5',
+                                isDraggingSelf && 'pointer-events-none invisible',
+                              )}
+                            >
                               <div className="flex items-start justify-between gap-1.5">
                                 {canReorderInv ? (
                                   <button
@@ -837,12 +1273,9 @@ export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
                                     aria-label={`Drag to reorder ${entry.name}`}
                                     title="Drag to reorder or move between Equipped and Unequipped"
                                     onPointerDown={(e) =>
-                                      handleHandlePointerDown(e, dragItem)
+                                      beginCardDrag(e, dragSource, true)
                                     }
-                                    onPointerMove={handleHandlePointerMove}
-                                    onPointerUp={handleHandlePointerUp}
-                                    onPointerCancel={clearDragState}
-                                    className="mt-1 flex min-h-[36px] w-6 shrink-0 cursor-grab items-center justify-center rounded-[2px] text-[var(--fantasy-muted)]/75 hover:bg-white/5 hover:text-[var(--fantasy-gold)] active:cursor-grabbing touch-none"
+                                    className="mt-1 flex min-h-[40px] w-7 shrink-0 cursor-grab items-center justify-center rounded-[2px] text-[var(--fantasy-muted)]/65 transition-colors hover:bg-white/5 hover:text-[var(--fantasy-gold)] active:cursor-grabbing touch-none"
                                   >
                                     <GripVertical className="h-4 w-4" />
                                   </button>
@@ -928,7 +1361,7 @@ export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
                                               -1,
                                             )
                                           }
-                                          className="flex h-8 w-7 items-center justify-center rounded-[2px] text-[var(--fantasy-muted)] hover:bg-white/5 hover:text-foreground disabled:opacity-25 touch-manipulation"
+                                          className="flex h-8 w-7 items-center justify-center rounded-[2px] text-[var(--fantasy-muted)] opacity-45 transition-opacity hover:bg-white/5 hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100 disabled:opacity-20 touch-manipulation"
                                         >
                                           <ChevronUp className="h-3.5 w-3.5" />
                                         </button>
@@ -943,7 +1376,7 @@ export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
                                               1,
                                             )
                                           }
-                                          className="flex h-8 w-7 items-center justify-center rounded-[2px] text-[var(--fantasy-muted)] hover:bg-white/5 hover:text-foreground disabled:opacity-25 touch-manipulation"
+                                          className="flex h-8 w-7 items-center justify-center rounded-[2px] text-[var(--fantasy-muted)] opacity-45 transition-opacity hover:bg-white/5 hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100 disabled:opacity-20 touch-manipulation"
                                         >
                                           <ChevronDown className="h-3.5 w-3.5" />
                                         </button>
@@ -1068,57 +1501,62 @@ export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
                       {section.customList.map((customItem, idx) => {
                         const customDelKey = `custom:${customItem.id}`;
                         const cardKey = `custom:${customItem.id}`;
-                        const dragItem: DragGearItem = {
-                          kind: 'custom',
-                          id: customItem.id,
-                          equipped: customItem.equipped,
-                        };
                         const isDraggingSelf =
-                          draggingGear?.kind === 'custom' &&
-                          draggingGear.id === customItem.id;
-                        const isDropTarget =
-                          dragOverCardKey === cardKey && !isDraggingSelf;
+                          activeDrag?.kind === 'custom' &&
+                          activeDrag.id === customItem.id;
                         const canReorderCustom = Boolean(api.reorderCustomItem);
+                        const dragSource = {
+                          kind: 'custom' as const,
+                          id: customItem.id,
+                          name: customItem.name,
+                          typeLabel: ITEM_TYPE_LABELS[customItem.type],
+                          weightLabel: `${formatWeight(customItem.weight * customItem.quantity)} lb`,
+                          quantity: customItem.quantity,
+                          equipped: customItem.equipped,
+                          isCustom: true,
+                        };
+                        const isSwitchingSection =
+                          isDraggingSelf &&
+                          previewOrder !== null &&
+                          previewOrder.targetEquipped !== activeDrag.initialEquipped;
 
                         return (
                           <Card
                             key={`custom-${customItem.id}`}
+                            ref={(el) => registerCardNode(cardKey, el)}
                             data-gear-card-key={cardKey}
-                            draggable={canReorderCustom}
-                            onDragStart={(event) => {
-                              if (!canReorderCustom) return;
-                              event.dataTransfer.effectAllowed = 'move';
-                              event.dataTransfer.setData('text/plain', cardKey);
-                              setDraggingGear(dragItem);
-                            }}
-                            onDragOver={(event) => {
-                              if (!draggingGear) return;
-                              event.preventDefault();
-                              event.stopPropagation();
-                              if (dragOverCardKey !== cardKey) setDragOverCardKey(cardKey);
-                              if (dragOverSection !== section.key)
-                                setDragOverSection(section.key);
-                            }}
-                            onDrop={(event) => {
-                              if (!draggingGear) return;
-                              event.preventDefault();
-                              event.stopPropagation();
-                              void commitGearDrop(
-                                draggingGear,
-                                'custom',
-                                customItem.id,
-                                section.targetEquipped,
-                              );
-                            }}
-                            onDragEnd={clearDragState}
+                            onPointerDown={
+                              canReorderCustom
+                                ? (e) => beginCardDrag(e, dragSource, false)
+                                : undefined
+                            }
                             className={cn(
-                              'rounded-[3px] p-3 transition-all',
-                              isDraggingSelf && 'opacity-50',
-                              isDropTarget &&
-                                'ring-2 ring-[var(--fantasy-gold)]/85',
+                              'group relative rounded-[3px] p-3',
+                              canReorderCustom && !isDraggingSelf && 'md:cursor-grab',
+                              isDraggingSelf &&
+                                'border-dashed border-[var(--fantasy-gold)]/65 bg-[var(--fantasy-accent)]/[0.08] shadow-[inset_0_0_22px_var(--fantasy-accent-glow)]',
                             )}
                           >
-                            <div className="space-y-2.5">
+                            {isDraggingSelf ? (
+                              <div
+                                aria-hidden="true"
+                                className="pointer-events-none absolute inset-0 flex items-center justify-center"
+                              >
+                                <span className="font-fantasy text-[11px] font-semibold uppercase tracking-widest text-[var(--fantasy-gold)]/85">
+                                  {isSwitchingSection
+                                    ? section.targetEquipped
+                                      ? 'Drop to equip here'
+                                      : 'Drop to unequip here'
+                                    : 'Drop here'}
+                                </span>
+                              </div>
+                            ) : null}
+                            <div
+                              className={cn(
+                                'space-y-2.5',
+                                isDraggingSelf && 'pointer-events-none invisible',
+                              )}
+                            >
                               <div className="flex items-start justify-between gap-1.5">
                                 {canReorderCustom ? (
                                   <button
@@ -1126,12 +1564,9 @@ export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
                                     aria-label={`Drag to reorder ${customItem.name}`}
                                     title="Drag to reorder or move between Equipped and Unequipped"
                                     onPointerDown={(e) =>
-                                      handleHandlePointerDown(e, dragItem)
+                                      beginCardDrag(e, dragSource, true)
                                     }
-                                    onPointerMove={handleHandlePointerMove}
-                                    onPointerUp={handleHandlePointerUp}
-                                    onPointerCancel={clearDragState}
-                                    className="mt-1 flex min-h-[36px] w-6 shrink-0 cursor-grab items-center justify-center rounded-[2px] text-[var(--fantasy-muted)]/75 hover:bg-white/5 hover:text-[var(--fantasy-gold)] active:cursor-grabbing touch-none"
+                                    className="mt-1 flex min-h-[40px] w-7 shrink-0 cursor-grab items-center justify-center rounded-[2px] text-[var(--fantasy-muted)]/65 transition-colors hover:bg-white/5 hover:text-[var(--fantasy-gold)] active:cursor-grabbing touch-none"
                                   >
                                     <GripVertical className="h-4 w-4" />
                                   </button>
@@ -1204,7 +1639,7 @@ export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
                                                 -1,
                                               )
                                             }
-                                            className="flex h-8 w-7 items-center justify-center rounded-[2px] text-[var(--fantasy-muted)] hover:bg-white/5 hover:text-foreground disabled:opacity-25 touch-manipulation"
+                                            className="flex h-8 w-7 items-center justify-center rounded-[2px] text-[var(--fantasy-muted)] opacity-45 transition-opacity hover:bg-white/5 hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100 disabled:opacity-20 touch-manipulation"
                                           >
                                             <ChevronUp className="h-3.5 w-3.5" />
                                           </button>
@@ -1219,7 +1654,7 @@ export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
                                                 1,
                                               )
                                             }
-                                            className="flex h-8 w-7 items-center justify-center rounded-[2px] text-[var(--fantasy-muted)] hover:bg-white/5 hover:text-foreground disabled:opacity-25 touch-manipulation"
+                                            className="flex h-8 w-7 items-center justify-center rounded-[2px] text-[var(--fantasy-muted)] opacity-45 transition-opacity hover:bg-white/5 hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100 disabled:opacity-20 touch-manipulation"
                                           >
                                             <ChevronDown className="h-3.5 w-3.5" />
                                           </button>
@@ -1684,6 +2119,71 @@ export function InventoryTab({ api }: InventoryTabProps): React.JSX.Element {
           </form>
         </DrawerContent>
       </Drawer>
+
+      {/* Live Floating Drag Overlay (follows cursor/finger at 60fps via transform) */}
+      {activeDrag && typeof document !== 'undefined'
+        ? createPortal(
+            <div
+              ref={overlayRef}
+              aria-hidden="true"
+              data-gear-drag-overlay="true"
+              style={{
+                width: `${activeDrag.width}px`,
+                transform: `translate3d(${activeDrag.initialX}px, ${activeDrag.initialY}px, 0) scale(1.025) rotate(0.65deg)`,
+              }}
+              className="pointer-events-none fixed left-0 top-0 z-50 will-change-transform"
+            >
+              <div className="fantasy-card rounded-[3px] border border-[var(--fantasy-gold)]/80 bg-[var(--fantasy-surface)]/95 p-3 shadow-[0_22px_48px_rgba(0,0,0,0.82),0_0_24px_var(--fantasy-accent-glow)] backdrop-blur-md">
+                <div className="flex items-start gap-2">
+                  <div className="mt-1 flex h-8 w-6 shrink-0 items-center justify-center text-[var(--fantasy-gold)]">
+                    <GripVertical className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-sm font-semibold text-foreground">
+                        {activeDrag.name}
+                      </span>
+                      {previewOrder &&
+                      previewOrder.targetEquipped !== activeDrag.initialEquipped ? (
+                        <Badge
+                          variant={previewOrder.targetEquipped ? 'emerald' : 'secondary'}
+                          className="shrink-0 rounded-[2px] px-1.5 py-0 text-[10px] font-bold uppercase tracking-wider"
+                        >
+                          {previewOrder.targetEquipped ? '→ Equip' : '→ Unequip'}
+                        </Badge>
+                      ) : (
+                        <Badge
+                          variant={activeDrag.initialEquipped ? 'emerald' : 'secondary'}
+                          className="shrink-0 rounded-[2px] px-1.5 py-0 text-[10px]"
+                        >
+                          {activeDrag.initialEquipped ? 'Equipped' : 'Unequipped'}
+                        </Badge>
+                      )}
+                    </div>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                      {activeDrag.isCustom ? <Badge variant="outline">Custom</Badge> : null}
+                      {activeDrag.typeLabel ? (
+                        <Badge variant="item">{activeDrag.typeLabel}</Badge>
+                      ) : null}
+                      {activeDrag.rarityLabel ? (
+                        <Badge variant="outline">{activeDrag.rarityLabel}</Badge>
+                      ) : null}
+                      <Badge variant="secondary" className="font-mono">
+                        {activeDrag.weightLabel}
+                      </Badge>
+                      {activeDrag.quantity > 1 ? (
+                        <Badge variant="secondary" className="font-mono">
+                          ×{activeDrag.quantity}
+                        </Badge>
+                      ) : null}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }
