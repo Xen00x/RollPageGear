@@ -4,6 +4,11 @@ All notable changes to RollPageGear are documented in this file.
 
 The format follows [Conventional Commits](https://www.conventionalcommits.org/) and [Semantic Versioning](https://semver.org/).
 
+## [v1.4.1] - 2026-12-12
+
+### Other Changes
+- **license**: relicense application source code under GNU AGPL-3.0 (cfd5cd9)
+
 ## [v1.4.0] - 2026-12-12
 
 ### Features
