@@ -4,6 +4,16 @@ All notable changes to RollPageGear are documented in this file.
 
 The format follows [Conventional Commits](https://www.conventionalcommits.org/) and [Semantic Versioning](https://semver.org/).
 
+## [v1.3.0] - 2026-12-12
+
+### Features
+- **ui**: add live FLIP drag-and-drop overlay for gear cards (06948ea)
+- **sheet**: add spell damage rolls, upcast dice totals, and gear sorting (53e68ec)
+
+### Bug Fixes
+- **ui**: show spell damage as inline text and stack cast and roll toasts (eddbb4d)
+- **ux**: match Ctrl+K and Alt shortcuts by physical key code for non-Latin layouts (20ef0fd)
+
 ## [v1.2.0] - 2026-12-12
 
 ### Features
