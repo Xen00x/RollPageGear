@@ -698,6 +698,21 @@
   width: 0 !important;
 }
 
+/* Allow native vertical touch scrolling on handle-only (top/side) drawers on iOS & Android */
+[data-vaul-drawer][data-drawer-handle-only='true'] {
+  touch-action: pan-y;
+}
+
+/* Confine drag-handle touch capture to the handle bar strip so it never blocks footer buttons */
+[data-vaul-handle].rpg-drawer-handle {
+  touch-action: none;
+}
+[data-vaul-handle].rpg-drawer-handle [data-vaul-handle-hitarea] {
+  width: max(100%, 4.5rem);
+  height: 1.75rem;
+  touch-action: none;
+}
+
 /* Smooth in-place modal transition on desktop for centered dialogs (avoids flying up from bottom edge) */
 @keyframes rpgModalIn {
   from {

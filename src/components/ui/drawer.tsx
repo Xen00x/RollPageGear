@@ -7,6 +7,7 @@ const DrawerFocusContext = React.createContext<React.RefObject<HTMLElement | nul
 );
 type DrawerDirection = 'bottom' | 'top' | 'left' | 'right';
 const DrawerDirectionContext = React.createContext<DrawerDirection>('bottom');
+const DrawerHandleOnlyContext = React.createContext<boolean>(false);
 
 function restoreFocusSafely(opener: HTMLElement | null): boolean {
   if (opener && typeof opener.focus === 'function' && document.contains(opener)) {
@@ -26,9 +27,15 @@ function restoreFocusSafely(opener: HTMLElement | null): boolean {
 function Drawer({
   shouldScaleBackground = false,
   direction = 'bottom',
+  handleOnly,
   open,
   ...props
 }: React.ComponentProps<typeof DrawerPrimitive.Root>): React.JSX.Element {
+  // Vaul's `shouldDrag()` only checks `scrollTop !== 0` (bottom-sheet logic), so top/side
+  // drawers hijack upward scroll gestures at scrollTop=0 on iOS/Android as dismiss swipes.
+  // Defaulting top/side drawers to `handleOnly` keeps scrolling 100% native while keeping
+  // the dedicated drag handle swipeable.
+  const resolvedHandleOnly = handleOnly ?? direction !== 'bottom';
   const openerRef = React.useRef<HTMLElement | null>(null);
   const wasOpenRef = React.useRef<boolean>(Boolean(open));
 
@@ -63,12 +70,15 @@ function Drawer({
   return (
     <DrawerFocusContext.Provider value={openerRef}>
       <DrawerDirectionContext.Provider value={direction}>
-        <DrawerPrimitive.Root
-          shouldScaleBackground={shouldScaleBackground}
-          direction={direction}
-          open={open}
-          {...props}
-        />
+        <DrawerHandleOnlyContext.Provider value={resolvedHandleOnly}>
+          <DrawerPrimitive.Root
+            shouldScaleBackground={shouldScaleBackground}
+            direction={direction}
+            handleOnly={resolvedHandleOnly}
+            open={open}
+            {...props}
+          />
+        </DrawerHandleOnlyContext.Provider>
       </DrawerDirectionContext.Provider>
     </DrawerFocusContext.Provider>
   );
@@ -108,6 +118,7 @@ const DrawerContent = React.forwardRef<
 >(({ className, children, onCloseAutoFocus, desktopCenter, overlayClassName, ...props }, ref) => {
   const openerRef = React.useContext(DrawerFocusContext);
   const direction = React.useContext(DrawerDirectionContext);
+  const handleOnly = React.useContext(DrawerHandleOnlyContext);
   const isCenteredDesktop =
     desktopCenter ?? (direction === 'bottom');
 
@@ -137,6 +148,7 @@ const DrawerContent = React.forwardRef<
         ref={ref}
         data-drawer-direction={direction}
         data-drawer-centered={isCenteredDesktop ? 'true' : undefined}
+        data-drawer-handle-only={handleOnly ? 'true' : undefined}
         onCloseAutoFocus={(event) => {
           onCloseAutoFocus?.(event);
           if (!event.defaultPrevented && openerRef) {
@@ -148,17 +160,21 @@ const DrawerContent = React.forwardRef<
         {...props}
       >
         {direction === 'bottom' ? (
-          <div
-            aria-hidden="true"
-            className="mx-auto mt-3 mb-2 h-1.5 w-12 shrink-0 rounded-[1px] bg-[var(--fantasy-border-inner)] md:hidden"
-          />
+          <div className="flex h-6 shrink-0 items-center justify-center overflow-hidden touch-none md:hidden">
+            <DrawerPrimitive.Handle
+              preventCycle
+              className="rpg-drawer-handle !h-1.5 !w-12 !rounded-[1px] !bg-[var(--fantasy-border-inner)] !opacity-100"
+            />
+          </div>
         ) : null}
         {children}
         {direction === 'top' ? (
-          <div
-            aria-hidden="true"
-            className="mx-auto mt-2 mb-1 h-1.5 w-12 shrink-0 rounded-[1px] bg-[var(--fantasy-border-inner)] md:hidden"
-          />
+          <div className="mt-1 flex h-7 shrink-0 items-center justify-center overflow-hidden touch-none md:hidden">
+            <DrawerPrimitive.Handle
+              preventCycle
+              className="rpg-drawer-handle !h-1.5 !w-12 !rounded-[1px] !bg-[var(--fantasy-border-inner)] !opacity-100"
+            />
+          </div>
         ) : null}
       </DrawerPrimitive.Content>
     </DrawerPortal>
@@ -185,9 +201,16 @@ function DrawerBody({
   className,
   ...props
 }: React.HTMLAttributes<HTMLDivElement>): React.JSX.Element {
+  const direction = React.useContext(DrawerDirectionContext);
+  const blockBodyDrag = direction !== 'bottom';
+
   return (
     <div
-      className={cn('min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3', className)}
+      data-vaul-no-drag={blockBodyDrag ? '' : undefined}
+      className={cn(
+        'min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain px-4 py-3',
+        className,
+      )}
       {...props}
     />
   );

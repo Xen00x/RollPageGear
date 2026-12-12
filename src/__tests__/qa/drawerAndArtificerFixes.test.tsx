@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ThemeSettingsSheet } from '@/components/layout/ThemeSettingsSheet';
-import { Drawer, DrawerContent } from '@/components/ui/drawer';
+import { Drawer, DrawerBody, DrawerContent } from '@/components/ui/drawer';
 import { DEFAULT_THEME_CONFIG } from '@/theme/themeConfig';
 import type {
   CharacterRecord,
@@ -457,6 +457,35 @@ describe('Vaul drawer grey-bleed fix & desktop centered modals', () => {
     expect(hybridDialog.getAttribute('data-drawer-direction')).toBe('top');
     expect(hybridDialog.getAttribute('data-drawer-centered')).toBe('true');
     expect(hybridDialog.className).toContain('md:inset-0');
+  });
+
+  it('prevents top and side drawers from dismissing on upward body scroll gestures while keeping the drag handle swipeable', () => {
+    const onOpenChange = vi.fn();
+    render(
+      <Drawer direction="top" open onOpenChange={onOpenChange}>
+        <DrawerContent>
+          <DrawerBody data-testid="top-drawer-body">
+            <div>Scrollable content</div>
+          </DrawerBody>
+        </DrawerContent>
+      </Drawer>,
+    );
+
+    const dialog = screen.getByRole('dialog');
+    const body = screen.getByTestId('top-drawer-body');
+    const handle = dialog.querySelector('[data-vaul-handle]');
+
+    expect(dialog.getAttribute('data-drawer-handle-only')).toBe('true');
+    expect(body.hasAttribute('data-vaul-no-drag')).toBe(true);
+    expect(body.className).toContain('touch-pan-y');
+    expect(handle).not.toBeNull();
+
+    // Simulate fast upward touch-scroll gesture on the scrollable body from scrollTop=0
+    fireEvent.pointerDown(body, { pointerId: 1, pointerType: 'touch', clientY: 400, pageY: 400 });
+    fireEvent.pointerMove(body, { pointerId: 1, pointerType: 'touch', clientY: 120, pageY: 120 });
+    fireEvent.pointerUp(body, { pointerId: 1, pointerType: 'touch', clientY: 120, pageY: 120 });
+
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
   });
 
   it('anchors ThemeSettingsSheet to top on mobile and right on desktop for spatial flow + live preview', () => {
